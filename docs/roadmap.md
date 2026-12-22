@@ -85,12 +85,20 @@ in Tern, and use nvim as editor.
 - [ ] Start a new omp session in the project
 - [ ] Open the project in nvim
 - [ ] Open the repository page, when there is a remote
+- [ ] Go to the agent's tab when one is already running in the project, instead of starting a second one
+- [ ] Show in the list which projects have an agent working or waiting for the user
 
-Proposed, not agreed yet:
+Planned behavior, told to the user:
 
-- Go to the agent's tab when one is already running in the project, instead of starting a second one
-- Show in the list which projects have an agent working or waiting for the user
-- Give a new session Sidestack's summary, so it knows where the project stands
+- One main button. An agent is running in the project: go to it, one that waits for the user first. Otherwise:
+  continue the newest session, in the folder and the tool it was started in. No session: start omp.
+- A session whose transcript or folder is gone can't be continued, so the button starts omp instead.
+- Status covers agents in Tern only. It is refreshed while the window is open, not while it is closed.
+
+Try first, because the rest depends on it: whether Tern comes to the front, what happens with no Tern window
+open, and whether Tern reports a state for Claude Code typed in a shell. The manual names only omp and Tern's
+own agent chats, so Claude Code may need Settings › Agents › ACP chats. This opens tabs on the user's screen,
+so ask first.
 
 Done when: the user gets from a project in Sidestack to its last conversation with one click.
 
@@ -101,9 +109,18 @@ outside the groups at once, before looking at anything but the folder. By the ma
 `claude --resume` an id. `sessions.json` is keyed by transcript path but holds no ids. Of 27 sessions, 23
 are Claude Code's. The terminal button still opens Ghostty.
 
+## Milestone 5: a new project view
+
+The user wants to change how the window shows a project. What to change is not discussed yet: ask first.
+
+## Milestone 6: closer to the agent
+
+- [ ] Give a new session Sidestack's summary, so it knows where the project stands. Tell the agent to check it
+      against the project, because summaries can be wrong
+- [ ] Sidestack inside Tern, as a plugin
+
 ## Later, not planned in detail
 
-- [ ] Sidestack inside Tern, as a plugin
 - [ ] Tickets of the user's own ticket system as a plan source: one project moved there, and its `tickets/` folder
       is frozen
 - [ ] GitHub repositories that aren't cloned, only ones the user picks
