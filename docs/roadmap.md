@@ -78,14 +78,16 @@ the first notification. Notifications only work from the app bundle.
 
 ## Milestone 4: continue where you left off
 
-After this, one click in Sidestack puts the user back to work on a project. They mostly want a coding agent,
-in Tern, and use nvim as editor.
+After this, one click in Sidestack puts the user back to work on a project. They mostly want a coding agent
+and use nvim as editor. They switch between terminals: Tern and Ghostty, often with one tmux session per
+project that keeps Claude Code running for weeks.
 
-- [ ] Continue the project's last agent session in a new Tern tab
+- [ ] Choose Tern or Ghostty next to the buttons; the last choice is remembered
+- [ ] Continue the project's last agent session in a new tab
 - [ ] Start a new omp session in the project
 - [ ] Open the project in nvim
 - [ ] Open the repository page, when there is a remote
-- [ ] Go to the agent's tab when one is already running in the project, instead of starting a second one
+- [ ] Go to the agent when one is already running in the project, in any terminal, instead of starting a second one
 - [ ] Show in the list which projects have an agent working or waiting for the user
 
 Planned behavior, told to the user:
@@ -93,12 +95,14 @@ Planned behavior, told to the user:
 - One main button. An agent is running in the project: go to it, one that waits for the user first. Otherwise:
   continue the newest session, in the folder and the tool it was started in. No session: start omp.
 - A session whose transcript or folder is gone can't be continued, so the button starts omp instead.
-- Status covers agents in Tern only. It is refreshed while the window is open, not while it is closed.
+- Running agents are found by process and folder, whatever terminal they are in. Status is refreshed while the
+  window is open, not while it is closed.
+- An agent in a tmux session no terminal shows: open a tab attached to that session.
+- An agent in a terminal that can't be told to show a tab: say where it runs, don't start a second one.
 
-Try first, because the rest depends on it: whether Tern comes to the front, what happens with no Tern window
-open, and whether Tern reports a state for Claude Code typed in a shell. The manual names only omp and Tern's
-own agent chats, so Claude Code may need Settings › Agents › ACP chats. This opens tabs on the user's screen,
-so ask first.
+Try first, because the rest depends on it: whether Tern comes to the front, and what happens with no Tern
+window open. The user allows opening test tabs in Tern, closing only those, and one short message to Claude.
+Ghostty needs macOS's permission to be controlled, which shows a prompt: ask first.
 
 Done when: the user gets from a project in Sidestack to its last conversation with one click.
 
@@ -107,7 +111,14 @@ agents with folder, state and omp session file, also from outside Tern. It cover
 outside the groups at once, before looking at anything but the folder. By the manual, not tried:
 `tern new tab --cwd DIR -- COMMAND` and `tern focus BLOCK`. `omp --resume` takes an id or a path,
 `claude --resume` an id. `sessions.json` is keyed by transcript path but holds no ids. Of 27 sessions, 23
-are Claude Code's. The terminal button still opens Ghostty.
+are Claude Code's. The terminal button opens Ghostty.
+
+Claude Code 2.1.345 keeps `~/.claude/sessions/PID.json` for each running session: folder, session id, `status`
+(only `idle` seen so far) and its place in tmux. It is undocumented, so do without it when it is missing or
+different. The folder holds every project's files: get the process's folder first and open only those in the
+groups. omp has no such file found; its status comes from Tern. Ghostty 1.4.0 can be scripted: `Ghostty.sdef`
+in its bundle has terminals with `tty`, `pid` and `focus`. For tmux, match the agent's tty with
+`tmux list-panes -a`, then the client's tty with the terminal's tab.
 
 ## Milestone 5: a new project view
 
