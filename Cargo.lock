@@ -212,6 +212,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "foldhash"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1042,6 +1048,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "rune-notify"
+version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=262dce6c23b5cdd3ef2771a4d24cbdef64733c21#262dce6c23b5cdd3ef2771a4d24cbdef64733c21"
+dependencies = [
+ "js-sys",
+ "rune-core",
+ "rune-dbus",
+ "rune-objc",
+ "rune-win32",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "rune-objc"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=262dce6c23b5cdd3ef2771a4d24cbdef64733c21#262dce6c23b5cdd3ef2771a4d24cbdef64733c21"
@@ -1547,6 +1566,8 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
+ "foldhash",
+ "indexmap",
  "itoa",
  "memchr",
  "serde",
@@ -1578,7 +1599,9 @@ dependencies = [
  "jiff",
  "rune",
  "rune-kit",
+ "rune-notify",
  "serde",
+ "serde_json",
  "sidestack-core",
  "tempfile",
 ]

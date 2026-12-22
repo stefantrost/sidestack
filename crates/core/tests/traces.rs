@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
-use jiff::{SignedDuration, Timestamp};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde_json::{Value, json};
-use sidestack_core::config::Provider;
+use sidestack_core::config::{Day, Provider, Reminder};
+use sidestack_core::reminder::{self, Log};
 use sidestack_core::{Config, Facts, Project, Sidestack, Status, docs, facts, git, project};
 use tempfile::TempDir;
 
@@ -453,4 +454,95 @@ fn project_data_stays_on_this_computer_unless_allowed() {
         let error = world.sidestack.briefing(&facts, false).unwrap_err().to_string();
         assert!(error.contains("allow_remote"), "{url}: {error}");
     }
+}
+
+#[test]
+fn changing_a_setting_keeps_the_rest_of_the_file() {
+    let world = World::new();
+    let file = world.write(
+        "dotfiles/config.json",
+        r#"{"groups": ["mine"], "llm": {"model": "m", "allow_remote": true}}"#,
+    );
+    let link = world.dir.path().join(".config/sidestack/config.json");
+    fs::create_dir_all(link.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&file, &link).unwrap();
+
+    let changes = json!({"reminder": {"day": "monday", "time": "09:30"}, "llm": {"model": null}});
+    let config = world.sidestack.change_config(changes).unwrap().config;
+    assert_eq!((config.reminder.day, config.reminder.time_label().as_str()), (Day::Monday, "09:30"));
+    assert_eq!((&config.groups[..], config.llm.allow_remote), (&["mine".to_owned()][..], true));
+    assert_eq!(config.llm.model, Config::default().llm.model);
+    let written: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        written,
+        json!({"groups": ["mine"], "llm": {"allow_remote": true}, "reminder": {"day": "monday", "time": "09:30"}})
+    );
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+
+    let before = fs::read_to_string(&file).unwrap();
+    for bad in [json!({"reminder": {"time": "25:00"}}), json!({"reminder": {"day": "someday"}})] {
+        assert!(world.sidestack.change_config(bad).is_err());
+    }
+    assert_eq!(fs::read_to_string(&file).unwrap(), before);
+}
+
+#[test]
+fn a_reminder_is_due_once_after_its_time() {
+    let zoned = |text: &str| text.parse::<ZonedDateTime>().unwrap();
+    let reminder = Reminder::default(); // Fridays at 16:00. 2026-01-09 is a Friday.
+    let due = |last: &str, now: &str| {
+        let mut log = Log::default();
+        log.restart(zoned(last).timestamp());
+        reminder::is_due(&reminder, &log, &zoned(now)).unwrap()
+    };
+    let berlin = |time: &str| format!("{time}[Europe/Berlin]");
+    let last = berlin("2026-01-02T16:00:00");
+    assert!(!due(&last, &berlin("2026-01-09T15:59:00")));
+    assert!(due(&last, &berlin("2026-01-09T16:00:00")));
+    // The Mac was off on Friday, or for weeks.
+    assert!(due(&last, &berlin("2026-01-12T08:00:00")));
+    assert!(due(&last, &berlin("2026-02-04T08:00:00")));
+    assert!(!due(&berlin("2026-02-04T08:00:00"), &berlin("2026-02-06T15:00:00")));
+    // Summer time began in between.
+    assert!(!due(&berlin("2026-03-27T16:00:00"), &berlin("2026-04-03T15:30:00")));
+    assert!(due(&berlin("2026-03-27T16:00:00"), &berlin("2026-04-03T16:00:00")));
+
+    let now = zoned(&berlin("2026-01-09T17:00:00"));
+    assert!(!reminder::is_due(&reminder, &Log::default(), &now).unwrap());
+    let off = Reminder { enabled: false, ..reminder };
+    let mut log = Log::default();
+    log.restart(zoned(&last).timestamp());
+    assert!(!reminder::is_due(&off, &log, &now).unwrap());
+}
+
+#[test]
+fn reminders_take_turns_among_projects_left_hanging() {
+    let world = World::new();
+    let now = Timestamp::now();
+    let touched = |path: &str, text: &str, days: u64| {
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+        let file = world.write(&format!("Projects/{path}"), text);
+        fs::File::options().write(true).open(file).unwrap().set_modified(then).unwrap();
+    };
+    for (path, days) in [("personal/a", 10), ("personal/b", 20), ("personal/twin", 30), ("personal/d", 90)] {
+        touched(&format!("{path}/file"), "", days);
+    }
+    touched("playground/twin/file", "", 2);
+    let all = world.scan();
+    let mut log = Log::default();
+    let names = |log: &Log| -> Vec<String> {
+        reminder::choose(&all, log, now).iter().map(|f| f.project.key()).collect()
+    };
+    assert_eq!(names(&log), ["personal/a", "personal/b", "personal/twin"]);
+    let message = reminder::message(&reminder::choose(&all, &log, now), &all, now).unwrap();
+    assert_eq!((message.title.as_str(), message.project.as_str()), ("3 projects left hanging", "personal/a"));
+    assert!(message.body.starts_with("a: 10 days ago, no git\n"), "{}", message.body);
+    assert!(message.body.contains("personal/twin: 30 days ago"), "{}", message.body);
+
+    log.record(reminder::choose(&all, &log, now).into_iter().map(|f| &f.project), now);
+    assert_eq!(names(&log), ["personal/d", "personal/a", "personal/b"]);
+    log.save(&world.dir.path().join("data")).unwrap();
+    assert_eq!(names(&Log::load(&world.dir.path().join("data")).unwrap()), names(&log));
+    assert!(reminder::message::<Facts>(&[], &all, now).is_none());
 }

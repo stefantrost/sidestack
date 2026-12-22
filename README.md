@@ -19,7 +19,8 @@ In the window, ⌘R reads your projects again. It also does that when you switch
 
 ## Settings
 
-`~/.config/sidestack/config.json` is optional. These are the defaults:
+In the app, ⌘, opens the settings. They are kept in `~/.config/sidestack/config.json`, which you can also
+edit by hand; the app reads it when it starts. These are the defaults:
 
     {
       "root": "~/Projects",
@@ -30,7 +31,8 @@ In the window, ⌘R reads your projects again. It also does that when you switch
         "model": "qwen/qwen3.6-35b-a3b",
         "reasoning_effort": "none",
         "allow_remote": false
-      }
+      },
+      "reminder": { "enabled": true, "day": "friday", "time": "16:00" }
     }
 
 Every folder directly inside a group is a project. To have Claude write the summaries with your Claude

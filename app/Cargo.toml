@@ -8,7 +8,9 @@ anyhow.workspace = true
 jiff.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
+rune-notify.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sidestack-core.workspace = true
 
 [dev-dependencies]

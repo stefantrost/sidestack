@@ -2,7 +2,7 @@
 
 use rune::login_item::LoginItemStatus;
 use rune::{AppHandle, Tray, TrayError, TrayEvent, TrayIcon, TrayItem, TraySpec};
-use sidestack_core::describe::risks;
+use sidestack_core::describe::{name, risks};
 
 use crate::state::App;
 
@@ -10,6 +10,7 @@ const PROJECTS: usize = 5;
 /// Menu ids: `PROJECT` is followed by the project's key.
 const PROJECT: &str = "project:";
 const OPEN: &str = "open";
+const SETTINGS: &str = "settings";
 const LOGIN: &str = "login";
 const QUIT: &str = "quit";
 
@@ -28,6 +29,7 @@ pub fn new(app: AppHandle<App>) -> Result<Tray, TrayError> {
         TrayEvent::Activate { .. } => app.open(),
         TrayEvent::Menu(id) => match id.as_str() {
             OPEN => app.open(),
+            SETTINGS => app.update(|s, _| s.show_settings()),
             LOGIN => app.update(|s, _| s.toggle_login()),
             QUIT => app.quit(),
             id => {
@@ -53,10 +55,7 @@ pub fn menu(s: &App) -> Vec<TrayItem> {
         };
         menu.push(TrayItem::action("title", title).enabled(false));
         for facts in at_risk.iter().take(PROJECTS) {
-            let name = &facts.project.name;
-            let shared = projects.iter().filter(|f| f.project.name == *name).count() > 1;
-            let name = if shared { facts.project.key() } else { name.clone() };
-            let label = format!("{name}: {}", risks(facts).join(", "));
+            let label = format!("{}: {}", name(facts, projects), risks(facts).join(", "));
             menu.push(TrayItem::action(format!("{PROJECT}{}", facts.project.key()), label));
         }
         if at_risk.len() > PROJECTS {
@@ -66,11 +65,9 @@ pub fn menu(s: &App) -> Vec<TrayItem> {
         menu.push(TrayItem::Separator);
     }
     menu.push(TrayItem::action(OPEN, "Open Sidestack"));
-    // Only an installed app can start at login.
-    let known =
-        s.login.is_some_and(|l| !matches!(l, LoginItemStatus::NotFound | LoginItemStatus::Unsupported));
+    menu.push(TrayItem::action(SETTINGS, "Settings…"));
     let on = s.login.is_some_and(LoginItemStatus::is_enabled);
-    menu.push(TrayItem::check(LOGIN, "Start at Login", on).enabled(known));
+    menu.push(TrayItem::check(LOGIN, "Start at Login", on).enabled(s.can_start_at_login()));
     menu.push(TrayItem::Separator);
     menu.push(TrayItem::action(QUIT, "Quit Sidestack"));
     menu

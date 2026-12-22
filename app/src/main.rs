@@ -1,4 +1,6 @@
+mod outside;
 mod placement;
+mod settings;
 mod state;
 mod terminal;
 mod tray;
@@ -8,6 +10,7 @@ use rune::{AppSpec, Chrome, KeyEvent, MenuItem, Shortcut, Tx};
 use rune_kit::shell;
 use sidestack_core::Sidestack;
 
+use outside::Outside;
 use state::{App, News};
 
 fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
@@ -25,10 +28,12 @@ fn app(state: App) -> rune::App<App> {
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 17.0)), drag_regions: true };
     let outbox = state.outbox();
     let placement = state.placement;
-    let mut refresh = MenuItem::new("Refresh", |s: &mut App, _| s.scan()).menu("View");
-    if let Ok(shortcut) = "mod+r".parse::<Shortcut>() {
-        refresh = refresh.key_equivalent(shortcut);
-    }
+    let with_key = |item: MenuItem<App>, key: &str| match key.parse::<Shortcut>() {
+        Ok(shortcut) => item.key_equivalent(shortcut),
+        Err(_) => item,
+    };
+    let refresh = with_key(MenuItem::new("Refresh", |s: &mut App, _| s.scan()).menu("View"), "mod+r");
+    let settings = with_key(MenuItem::new("Settings…", |s: &mut App, _| s.show_settings()), "mod+,");
     let spec = AppSpec {
         setup: Some(App::start),
         poll: Some(|s, _, _| s.receive()),
@@ -38,6 +43,7 @@ fn app(state: App) -> rune::App<App> {
     let app = spec
         .with_state(state)
         .chrome(chrome)
+        .menu_item(settings)
         .menu_item(refresh)
         // The icon in the top bar stays when the window is closed.
         .keep_running()
@@ -64,9 +70,18 @@ fn main() {
         sidestack.config.llm.login_shell = true;
         sidestack
     });
-    let app = app(App::new(sidestack, terminal::open));
-    // Debug builds can draw the window to a file. That needs no icon.
-    if !std::env::args().any(|arg| arg == "--snap") {
+    // Debug builds can draw the window to a file. That needs no icon and must not send reminders.
+    let drawing = std::env::args().any(|arg| arg == "--snap");
+    let outside = Outside::real();
+    let app = app(App::new(sidestack, if drawing { Outside { notify: None, ..outside } } else { outside }));
+    if !drawing {
+        let clicked = app.handle();
+        rune_notify::on_click(move |click| {
+            if let Some(key) = click.get(outside::PROJECT).map(str::to_owned) {
+                clicked.update(|s, _| s.select(key));
+            }
+            clicked.open();
+        });
         let handle = app.handle();
         match tray::new(handle.clone()) {
             Ok(tray) => app.handle().update(|s, _| s.attach(tray, handle)),
@@ -80,26 +95,26 @@ fn main() {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     use std::{fs, io, thread};
 
     use rune::{Env, Runtime, TrayItem};
+    use serde_json::{Value, json};
     use sidestack_core::Config;
-    use sidestack_core::config::Provider;
+    use sidestack_core::config::{Day, Provider};
     use tempfile::TempDir;
 
     static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
-    fn record(dir: &Path) -> io::Result<()> {
-        OPENED.lock().unwrap().push(dir.to_owned());
-        Ok(())
-    }
-
-    fn refuse(_: &Path) -> io::Result<()> {
-        Err(io::Error::other("no such app"))
-    }
+    const RECORD: Outside = Outside {
+        open_terminal: |dir| {
+            OPENED.lock().unwrap().push(dir.to_owned());
+            Ok(())
+        },
+        notify: None,
+    };
 
     struct Window {
         home: TempDir,
@@ -108,7 +123,11 @@ mod tests {
 
     impl Window {
         /// A window on two projects, whose summaries come from the shell script `claude`.
-        fn open(claude: &str, launch: state::Launch) -> Window {
+        fn open(claude: &str, outside: Outside) -> Window {
+            Window::with(outside, claude, app)
+        }
+
+        fn with(outside: Outside, claude: &str, app: impl Fn(App) -> rune::App<App>) -> Window {
             let home = tempfile::tempdir().unwrap();
             let write = |path: &str, text: &str| {
                 let file = home.path().join(path);
@@ -120,13 +139,12 @@ mod tests {
             write("Projects/playground/alpha/TODO.md", "- [ ] ship it");
             let command = write("claude", &format!("#!/bin/sh\ncat > /dev/null\n{claude}\n"));
             fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
-            let mut config = Config::default();
-            config.llm.provider = Provider::ClaudeCode;
-            config.llm.command = command.to_str().unwrap().into();
-            config.llm.allow_remote = true;
+            let llm = json!({"provider": "claude-code", "command": command, "allow_remote": true});
+            let config = write(".config/sidestack/config.json", &json!({"llm": llm}).to_string());
+            let config = Config::load(&config).unwrap();
             let sidestack = Sidestack::new(config, home.path().into(), home.path().join("data"));
             let env = Env { system_dark: true, scale: 2.0 };
-            let rt = app(App::new(Ok(sidestack), launch)).headless_runtime((1040.0, 680.0), env);
+            let rt = app(App::new(Ok(sidestack), outside)).headless_runtime((1040.0, 680.0), env);
             let mut window = Window { home, rt };
             window.until("the first scan", |s| s.projects.is_some());
             window
@@ -165,7 +183,7 @@ mod tests {
 
     #[test]
     fn a_summary_is_written_on_request_and_marked_once_the_project_changes() {
-        let mut window = Window::open(REPLY, record);
+        let mut window = Window::open(REPLY, RECORD);
         window.click("playground/alpha");
         assert!(window.shows("No summary yet.") && window.rt.find("briefing").is_none());
         window.click("write-summary");
@@ -182,7 +200,7 @@ mod tests {
 
     #[test]
     fn the_top_bar_menu_lists_work_at_risk() {
-        let mut window = Window::open(REPLY, record);
+        let mut window = Window::open(REPLY, RECORD);
         let labels = |s: &App| -> Vec<String> {
             let label = |item: TrayItem| match item {
                 TrayItem::Action { label, .. } => Some(label),
@@ -201,6 +219,7 @@ mod tests {
                 "alpha: no git",
                 "zeta: no git",
                 "Open Sidestack",
+                "Settings…",
                 "Start at Login false",
                 "Quit Sidestack"
             ]
@@ -224,7 +243,7 @@ mod tests {
     #[test]
     fn a_failed_summary_says_why_and_can_be_retried() {
         let mut window =
-            Window::open(r#"echo '{"is_error": true, "result": "Please log in"}'; exit 1"#, record);
+            Window::open(r#"echo '{"is_error": true, "result": "Please log in"}'; exit 1"#, RECORD);
         window.click("personal/zeta");
         window.click("write-summary");
         window.until("the failure", |s| s.writing.is_empty());
@@ -235,7 +254,7 @@ mod tests {
 
     #[test]
     fn the_terminal_opens_in_the_selected_project() {
-        let mut window = Window::open(REPLY, record);
+        let mut window = Window::open(REPLY, RECORD);
         window.click("personal/zeta");
         window.click("open-terminal");
         window.until("the terminal", |_| !OPENED.lock().unwrap().is_empty());
@@ -244,9 +263,89 @@ mod tests {
 
     #[test]
     fn a_terminal_that_does_not_open_is_reported() {
-        let mut window = Window::open(REPLY, refuse);
+        let mut window = Window::open(
+            REPLY,
+            Outside { open_terminal: |_| Err(io::Error::other("no such app")), ..RECORD },
+        );
         window.click("open-terminal");
         window.until("the error", |s| s.error.is_some());
         assert!(window.shows("no such app"));
+    }
+
+    static SENT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+    /// The settings window, with notifications going to [`SENT`].
+    fn settings_window() -> Window {
+        let outside = Outside {
+            notify: Some(|m| SENT.lock().unwrap().push((m.title.clone(), m.body.clone()))),
+            ..RECORD
+        };
+        Window::with(outside, REPLY, |state| {
+            let spec = AppSpec {
+                setup: Some(App::start),
+                poll: Some(|s, _, _| s.receive()),
+                ..AppSpec::new("Settings", (520.0, 700.0), || unreachable!(), settings::view)
+            };
+            spec.with_state(state)
+        })
+    }
+
+    fn saved(window: &Window) -> Value {
+        let file = window.home.path().join(".config/sidestack/config.json");
+        serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn settings_are_saved_and_applied_at_once() {
+        let mut window = settings_window();
+        window.click(&format!("{}-trigger", settings::DAY));
+        window.click(&format!("{}-option-monday", settings::DAY));
+        let reminder = |w: &Window| w.rt.state.config().unwrap().reminder;
+        assert_eq!(reminder(&window).day, Day::Monday);
+        window.click("reminder");
+        assert!(!reminder(&window).enabled && window.rt.find("reminder-day-trigger").is_none());
+        assert_eq!(saved(&window)["reminder"], json!({"day": "monday", "enabled": false}));
+
+        window.click(&format!("{}-trigger", settings::WRITER));
+        window.click(&format!("{}-option-local", settings::WRITER));
+        let llm = &window.rt.state.config().unwrap().llm;
+        assert_eq!((llm.provider, llm.allow_remote), (Provider::Openai, false));
+        window.click(&format!("{}-trigger", settings::WRITER));
+        window.click(&format!("{}-option-claude", settings::WRITER));
+        let llm = &window.rt.state.config().unwrap().llm;
+        assert_eq!((llm.provider, llm.allow_remote), (Provider::ClaudeCode, true));
+        assert!(llm.command.ends_with("/claude"), "unrelated settings are kept");
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_saved_is_reported() {
+        let mut window = settings_window();
+        fs::write(window.home.path().join(".config/sidestack/config.json"), "{ not json").unwrap();
+        window.click("reminder");
+        assert!(window.rt.find("settings-problem").is_some());
+        assert!(window.rt.state.config().unwrap().reminder.enabled);
+    }
+
+    #[test]
+    fn a_due_reminder_is_sent_once() {
+        let mut window = settings_window();
+        for file in ["personal/zeta/README.md", "playground/alpha/TODO.md"] {
+            let then = std::time::SystemTime::now() - Duration::from_secs(10 * 86_400);
+            let file = fs::File::options().write(true).open(window.home.path().join("Projects").join(file));
+            file.unwrap().set_modified(then).unwrap();
+        }
+        let next_week = jiff::ZonedDateTime::now().checked_add(jiff::Span::new().days(7)).unwrap();
+        window.rt.state.tick(&next_week);
+        window.until("the reminder", |_| !SENT.lock().unwrap().is_empty());
+        {
+            let sent = SENT.lock().unwrap();
+            assert_eq!((sent.len(), sent[0].0.as_str()), (1, "2 projects left hanging"));
+            assert!(sent[0].1.contains("zeta: 10 days ago, no git"), "{}", sent[0].1);
+        }
+        assert!(window.home.path().join("data/reminder.json").exists());
+
+        window.click("remind-now");
+        window.until("the one asked for", |s| s.reminder_answer.is_some());
+        assert_eq!(SENT.lock().unwrap().len(), 2);
     }
 }

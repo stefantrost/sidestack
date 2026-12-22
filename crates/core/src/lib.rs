@@ -9,6 +9,7 @@ pub mod facts;
 pub mod git;
 pub mod llm;
 pub mod project;
+pub mod reminder;
 pub mod sessions;
 pub mod store;
 pub mod summary;
@@ -18,14 +19,17 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use jiff::Timestamp;
+use serde_json::Value;
 
 pub use config::Config;
 pub use facts::{Facts, Status};
 pub use project::Project;
 pub use summary::{Briefing, Stored};
 
+#[derive(Clone)]
 pub struct Sidestack {
     pub config: Config,
+    config_file: PathBuf,
     home: PathBuf,
     data: PathBuf,
 }
@@ -34,13 +38,25 @@ impl Sidestack {
     /// Loads the user's config, or the defaults when there is none.
     pub fn load() -> Result<Sidestack> {
         let home = std::env::var_os("HOME").map(PathBuf::from).context("HOME is not set")?;
-        let config = Config::load(&config::config_file(&home))?;
+        let config_file = config::config_file(&home);
+        let config = Config::load(&config_file)?;
         let data = config::data_dir(&home);
-        Ok(Sidestack::new(config, home, data))
+        Ok(Sidestack { config_file, ..Sidestack::new(config, home, data) })
     }
 
     pub fn new(config: Config, home: PathBuf, data: PathBuf) -> Sidestack {
-        Sidestack { config, home, data }
+        Sidestack { config, config_file: config::default_file(&home), home, data }
+    }
+
+    /// Changes the user's config file; see [`Config::change`].
+    pub fn change_config(&self, changes: Value) -> Result<Sidestack> {
+        let mut config = Config::change(&self.config_file, changes)?;
+        config.llm.login_shell = self.config.llm.login_shell;
+        Ok(Sidestack { config, ..self.clone() })
+    }
+
+    pub fn config_file(&self) -> &Path {
+        &self.config_file
     }
 
     /// Where Sidestack keeps its own files.

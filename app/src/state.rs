@@ -2,20 +2,26 @@
 
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::Duration;
 
 use anyhow::Result;
-use jiff::Timestamp;
+use jiff::{Timestamp, ZonedDateTime};
 use rune::login_item::{self, LoginItemError, LoginItemStatus};
-use rune::{AppHandle, Tray, TrayItem, Waker, WindowPlacement};
+use rune::{AppHandle, Tray, TrayItem, Waker, WindowHandle, WindowPlacement};
 use rune_kit::shell::PaneState;
-use sidestack_core::{Briefing, Facts, Sidestack, Stored};
+use rune_notify::Permission;
+use serde_json::Value;
+use sidestack_core::reminder::{self, Log};
+use sidestack_core::{Briefing, Config, Facts, Sidestack, Stored};
 
-use crate::{placement, tray};
+use crate::outside::Outside;
+use crate::{placement, settings, tray};
 
-pub type Launch = fn(&Path) -> io::Result<()>;
+/// How often to check whether the weekly reminder is due.
+const TICK: Duration = Duration::from_secs(60);
 
 pub enum News {
     Scanned(Result<Scan>),
@@ -25,6 +31,9 @@ pub enum News {
     },
     TerminalFailed(io::Error),
     Login(Result<LoginItemStatus, LoginItemError>),
+    Notifications(Permission),
+    /// Time has passed: the reminder may be due.
+    Tick,
     /// The window came to the front: projects may have changed meanwhile.
     Focused,
 }
@@ -58,8 +67,19 @@ pub struct App {
     tray: Option<(Tray, Vec<TrayItem>)>,
     /// Shows the window when something needs the user. `None` in tests.
     handle: Option<AppHandle<App>>,
+    /// Whether the system shows our notifications. `None` until known.
+    pub notifications: Option<Permission>,
+    /// The settings menu that is open, by key.
+    pub open_select: Option<&'static str>,
+    pub settings_problem: Option<String>,
+    /// What came of "Show one now".
+    pub reminder_answer: Option<String>,
+    settings_window: Option<WindowHandle>,
+    reminders: Log,
+    /// Why to send a reminder after the current scan.
+    remind: Option<Remind>,
     sidestack: Option<Arc<Sidestack>>,
-    open_terminal: Launch,
+    outside: Outside,
     scanning: bool,
     /// Whether something changed during the current scan.
     scan_again: bool,
@@ -68,12 +88,23 @@ pub struct App {
     waker: Option<Waker>,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Remind {
+    Due,
+    Asked,
+}
+
 impl App {
-    pub fn new(sidestack: Result<Sidestack>, open_terminal: Launch) -> App {
-        let (sidestack, error) = match sidestack {
+    pub fn new(sidestack: Result<Sidestack>, outside: Outside) -> App {
+        let (sidestack, mut error) = match sidestack {
             Ok(sidestack) => (Some(Arc::new(sidestack)), None),
             Err(e) => (None, Some(format!("Can't start: {e:#}"))),
         };
+        let reminders = sidestack.as_ref().map_or_else(|| Ok(Log::default()), |s| Log::load(s.data()));
+        let reminders = reminders.unwrap_or_else(|e| {
+            error = Some(format!("Can't tell which reminders were sent: {e:#}"));
+            Log::default()
+        });
         let (outbox, inbox) = mpsc::channel();
         App {
             sidebar: PaneState::new(270.0).range(200.0, 420.0),
@@ -88,8 +119,15 @@ impl App {
             login: None,
             tray: None,
             handle: None,
+            notifications: None,
+            open_select: None,
+            settings_problem: None,
+            reminder_answer: None,
+            settings_window: None,
+            reminders,
+            remind: None,
             sidestack,
-            open_terminal,
+            outside,
             scanning: false,
             scan_again: false,
             outbox,
@@ -102,6 +140,135 @@ impl App {
         self.waker = Some(waker);
         self.scan();
         self.background("check login items", || Some(News::Login(Ok(login_item::status()))));
+        if self.can_notify() {
+            if self.reminders.is_new() {
+                self.restart_reminders();
+            }
+            self.watch_time();
+        }
+    }
+
+    pub fn config(&self) -> Option<&Config> {
+        self.sidestack.as_ref().map(|s| &s.config)
+    }
+
+    pub fn config_path(&self) -> String {
+        self.sidestack.as_ref().map(|s| s.config_file().display().to_string()).unwrap_or_default()
+    }
+
+    pub fn can_notify(&self) -> bool {
+        self.outside.notify.is_some()
+    }
+
+    /// Only an installed app can.
+    pub fn can_start_at_login(&self) -> bool {
+        self.login.is_some_and(|l| !matches!(l, LoginItemStatus::NotFound | LoginItemStatus::Unsupported))
+    }
+
+    pub fn show_settings(&mut self) {
+        let Some(handle) = &self.handle else { return };
+        match &self.settings_window {
+            Some(window) if !window.is_closed() => window.open(),
+            _ => {
+                self.reminder_answer = None;
+                self.settings_window = Some(handle.open_shared_window(settings::window()));
+            }
+        }
+        self.check_notifications();
+    }
+
+    fn check_notifications(&self) {
+        let (outbox, waker) = (self.outbox.clone(), self.waker.clone());
+        rune_notify::permission(move |permission| deliver(&outbox, waker, News::Notifications(permission)));
+    }
+
+    /// Saves `changes` to the config file and applies them.
+    pub fn change_settings(&mut self, changes: Value) {
+        let Some(sidestack) = &self.sidestack else { return };
+        match sidestack.change_config(changes) {
+            Ok(changed) => {
+                self.settings_problem = None;
+                let rescheduled = changed.config.reminder != sidestack.config.reminder;
+                self.sidestack = Some(Arc::new(changed));
+                if rescheduled {
+                    self.restart_reminders();
+                }
+                // Whether a summary is current depends on who writes them.
+                self.scan();
+            }
+            Err(e) => self.settings_problem = Some(format!("Can't save this change: {e:#}")),
+        }
+    }
+
+    fn restart_reminders(&mut self) {
+        self.reminders.restart(Timestamp::now());
+        self.save_reminders();
+    }
+
+    fn save_reminders(&mut self) {
+        if let Some(sidestack) = &self.sidestack
+            && let Err(e) = self.reminders.save(sidestack.data())
+        {
+            self.error = Some(format!("Can't note that a reminder was sent: {e:#}"));
+        }
+    }
+
+    /// Ticks until the app ends.
+    fn watch_time(&mut self) {
+        let (outbox, waker) = (self.outbox.clone(), self.waker.clone());
+        let ticks = move || {
+            while outbox.send(News::Tick).is_ok() {
+                if let Some(wake) = &waker {
+                    wake();
+                }
+                thread::sleep(TICK);
+            }
+        };
+        if let Err(e) = thread::Builder::new().name("reminder clock".into()).spawn(ticks) {
+            self.error = Some(format!("Reminders are off: {e}"));
+        }
+    }
+
+    pub fn remind_now(&mut self) {
+        self.reminder_answer = None;
+        self.remind = Some(Remind::Asked);
+        self.scan();
+    }
+
+    pub fn tick(&mut self, now: &ZonedDateTime) {
+        let Some(config) = self.config() else { return };
+        match reminder::is_due(&config.reminder, &self.reminders, now) {
+            Ok(true) if self.remind.is_none() => {
+                self.remind = Some(Remind::Due);
+                self.scan();
+            }
+            Ok(_) => {}
+            Err(e) => self.error = Some(format!("Can't tell when the next reminder is due: {e:#}")),
+        }
+    }
+
+    /// Sends the reminder that was waiting for current facts.
+    fn send_reminder(&mut self) {
+        let (Some(why), Some(notify), Some(all)) = (self.remind.take(), self.outside.notify, &self.projects)
+        else {
+            return;
+        };
+        let chosen = reminder::choose(all, &self.reminders, self.now);
+        let message = reminder::message(&chosen, all, self.now);
+        if let Some(message) = &message {
+            notify(message);
+        }
+        if why == Remind::Asked {
+            // Doesn't count: the weekly one still comes, with the same projects.
+            self.reminder_answer = Some(match message {
+                Some(_) => "Sent. If nothing appears, check notifications in System Settings.".into(),
+                None => "Nothing is left hanging right now.".into(),
+            });
+            self.check_notifications();
+        } else {
+            self.reminders.record(chosen.iter().map(|f| &f.project), self.now);
+            self.save_reminders();
+        }
     }
 
     pub fn attach(&mut self, tray: Tray, handle: AppHandle<App>) {
@@ -181,7 +348,7 @@ impl App {
 
     pub fn launch_terminal(&mut self) {
         let Some(facts) = self.project().cloned() else { return };
-        let open = self.open_terminal;
+        let open = self.outside.open_terminal;
         self.error = None;
         self.background("open terminal", move || open(&facts.project.path).err().map(News::TerminalFailed));
     }
@@ -190,12 +357,8 @@ impl App {
     fn background(&mut self, name: &str, work: impl FnOnce() -> Option<News> + Send + 'static) -> bool {
         let (outbox, waker) = (self.outbox.clone(), self.waker.clone());
         let started = rune::task::spawn(name.to_owned(), move || {
-            // Sending fails only when the window is gone.
-            if let Some(news) = work()
-                && outbox.send(news).is_ok()
-                && let Some(wake) = waker
-            {
-                wake();
+            if let Some(news) = work() {
+                deliver(&outbox, waker, news);
             }
         });
         if let Err(e) = &started {
@@ -208,8 +371,11 @@ impl App {
     pub fn receive(&mut self) -> bool {
         let mut changed = false;
         while let Ok(news) = self.inbox.try_recv() {
-            changed = true;
+            // Most ticks change nothing worth drawing.
+            changed |= !matches!(news, News::Tick);
             match news {
+                News::Tick => self.tick(&ZonedDateTime::now()),
+                News::Notifications(permission) => self.notifications = Some(permission),
                 News::Focused if !self.scanning => self.scan(),
                 News::Focused => {}
                 News::TerminalFailed(e) => self.error = Some(format!("Can't open a terminal: {e}")),
@@ -249,7 +415,10 @@ impl App {
                 News::Scanned(result) => {
                     self.scanning = false;
                     match result {
-                        Ok(scan) => self.show(scan),
+                        Ok(scan) => {
+                            self.show(scan);
+                            self.send_reminder();
+                        }
                         Err(e) => self.error = Some(format!("Can't read your projects: {e:#}")),
                     }
                     if std::mem::take(&mut self.scan_again) {
@@ -272,6 +441,15 @@ impl App {
             let first = self.projects.iter().flatten().next();
             self.selected = first.map(|f| f.project.key());
         }
+    }
+}
+
+fn deliver(outbox: &Sender<News>, waker: Option<Waker>, news: News) {
+    // Sending fails only when the app is gone.
+    if outbox.send(news).is_ok()
+        && let Some(wake) = waker
+    {
+        wake();
     }
 }
 

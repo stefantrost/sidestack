@@ -20,9 +20,11 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   good, with one wrong ticket number. The local Qwen model presents old news as current.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates it; Sidestack must not be running.
+- Settings (⌘,) and the weekly reminder are built and tested without the real system: no notification has
+  been shown yet, and the settings window was only drawn to a file. This version is not installed yet.
 - Not tried yet: anything on Linux.
 
-**Next:** the user tries the open boxes of milestones 1 and 2, then milestone 3.
+**Next:** install it with the user's OK, then the user tries the open boxes of milestones 1 to 3.
 
 ## Milestone 1: a real Mac app
 
@@ -60,15 +62,17 @@ window, build a throwaway version that calls `AppHandle::close` and `open` from 
 
 After this, the user hears about forgotten projects without opening anything.
 
-- [ ] Once a week, one notification names up to three projects left hanging
-- [ ] Clicking it opens Sidestack on the first of them
-- [ ] A missed week is caught up once, not repeated
-- [ ] It can be turned off
+- [ ] Once a week, one notification names up to three projects left hanging (tested with a stand-in)
+- [ ] Clicking it opens Sidestack on the first of them (not tried)
+- [x] A missed week is caught up once, not repeated
+- [ ] A settings window for the reminder's day and time, turning it off, start at login, and who writes
+      summaries (tested; not opened for real yet)
 
 Done when: a reminder arrives from the installed app and its click opens the right project.
 
-Pointers: the `rune-notify` crate, which needs the bundle from `scripts/bundle.sh`. Choose projects with
-code from facts, so no data is sent anywhere without being asked.
+Pointers: `crates/core/src/reminder.rs` decides when and what, `app/src/state.rs` checks every minute.
+"Show one now" in the settings sends one without counting it as the weekly one. macOS asks for permission at
+the first notification. Notifications only work from the app bundle.
 
 ## Later, not planned in detail
 
@@ -79,6 +83,7 @@ code from facts, so no data is sent anywhere without being asked.
 - [ ] A full-screen terminal interface on the same core
 - [ ] Linux: open a terminal (`app/src/terminal.rs` only knows Ghostty on the Mac), then try the app
 - [ ] Links in READMEs and briefings that open when clicked
+- [ ] Choosing the project folders in the settings; for now only in the config file
 
 ## Known problems
 

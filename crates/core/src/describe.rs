@@ -1,5 +1,7 @@
 //! Facts in words, shared by the command and the window.
 
+use std::borrow::Borrow;
+
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
@@ -28,6 +30,12 @@ pub fn ago(time: Option<Timestamp>, now: Timestamp) -> String {
         _ => (minutes / 43_200, "month"),
     };
     format!("{count} {unit}{} ago", if count == 1 { "" } else { "s" })
+}
+
+/// The project's name, with its group when another project in `all` has the same name.
+pub fn name<F: Borrow<Facts>>(facts: &Facts, all: &[F]) -> String {
+    let same = |other: &&F| (*other).borrow().project.name == facts.project.name;
+    if all.iter().filter(same).count() > 1 { facts.project.key() } else { facts.project.name.clone() }
 }
 
 /// Where work could get lost, in a few words each.

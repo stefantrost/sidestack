@@ -56,3 +56,13 @@ an ad-hoc signature do the same. Consider `rune bundle` again for Linux packages
 ## 13. The top bar lists work at risk (user, 2026-12-22)
 Its menu shows up to five active or cooling projects whose work exists only on this computer: no git, no
 remote, or unpushed commits. `Facts::work_at_risk` decides. Dormant projects are left to the weekly reminder.
+
+## 14. Settings live in the config file, and the window edits it (user asked for settings, agent chose how, 2026-12-22)
+There is one place for settings, which people can also edit by hand. A change keeps everything else in the
+file and follows links into a dotfiles folder. Switching summaries back to the local model also takes back
+the permission to send data.
+
+## 15. What the reminder names (agent, 2026-12-22)
+Projects untouched for a week with unfinished work: open plan items, or anything uncommitted, unpushed or
+without a remote. Those not named for the longest time come first, so old projects get their turn. Changing
+the day or time starts counting anew, so that a new time earlier in the week doesn't send one at once.

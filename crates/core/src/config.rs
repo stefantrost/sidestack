@@ -2,7 +2,11 @@ use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
 use anyhow::{Context, Result};
-use serde::Deserialize;
+use jiff::civil::{Time, Weekday, time};
+use serde::{Deserialize, Deserializer, de};
+use serde_json::Value;
+
+use crate::store;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -12,6 +16,80 @@ pub struct Config {
     /// Folders under `root` whose direct children are projects.
     pub groups: Vec<String>,
     pub llm: Llm,
+    pub reminder: Reminder,
+}
+
+/// The weekly reminder of projects left hanging, in local time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Reminder {
+    pub enabled: bool,
+    pub day: Day,
+    /// Written as `16:00`.
+    #[serde(deserialize_with = "hours_and_minutes")]
+    pub time: Time,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Day {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+
+impl Day {
+    pub const ALL: [Day; 7] =
+        [Day::Monday, Day::Tuesday, Day::Wednesday, Day::Thursday, Day::Friday, Day::Saturday, Day::Sunday];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Day::Monday => "Monday",
+            Day::Tuesday => "Tuesday",
+            Day::Wednesday => "Wednesday",
+            Day::Thursday => "Thursday",
+            Day::Friday => "Friday",
+            Day::Saturday => "Saturday",
+            Day::Sunday => "Sunday",
+        }
+    }
+}
+
+impl From<Day> for Weekday {
+    fn from(day: Day) -> Weekday {
+        match day {
+            Day::Monday => Weekday::Monday,
+            Day::Tuesday => Weekday::Tuesday,
+            Day::Wednesday => Weekday::Wednesday,
+            Day::Thursday => Weekday::Thursday,
+            Day::Friday => Weekday::Friday,
+            Day::Saturday => Weekday::Saturday,
+            Day::Sunday => Weekday::Sunday,
+        }
+    }
+}
+
+const TIME: &str = "%H:%M";
+
+fn hours_and_minutes<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Time, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    Time::strptime(TIME, &text).map_err(|_| de::Error::custom(format!("{text:?} is not a time like 16:00")))
+}
+
+impl Reminder {
+    pub fn time_label(&self) -> String {
+        self.time.strftime(TIME).to_string()
+    }
+}
+
+impl Default for Reminder {
+    fn default() -> Reminder {
+        Reminder { enabled: true, day: Day::Friday, time: time(16, 0, 0, 0) }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -50,6 +128,7 @@ impl Default for Config {
             root: "~/Projects".into(),
             groups: ["personal", "playground", "techscene"].map(String::from).into(),
             llm: Llm::default(),
+            reminder: Reminder::default(),
         }
     }
 }
@@ -78,6 +157,18 @@ impl Config {
         serde_json::from_str(&text).with_context(|| format!("{} is not valid", file.display()))
     }
 
+    /// Changes `file` and returns the result. Everything else in the file stays; `null` removes a
+    /// setting, which brings back its default. Nothing is written when the result is not valid.
+    pub fn change(file: &Path, changes: Value) -> Result<Config> {
+        // The file may be a link into a folder of dotfiles: change the file behind it.
+        let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_owned());
+        let mut json = store::read(&file)?.unwrap_or_else(|| Value::Object(Default::default()));
+        merge(&mut json, changes);
+        let config = serde_json::from_value(json.clone()).context("these settings are not valid")?;
+        store::write_pretty(&file, &json)?;
+        Ok(config)
+    }
+
     pub fn root(&self, home: &Path) -> PathBuf {
         match self.root.strip_prefix("~/") {
             Some(rest) => home.join(rest),
@@ -86,10 +177,33 @@ impl Config {
     }
 }
 
+fn merge(into: &mut Value, changes: Value) {
+    match (into, changes) {
+        (Value::Object(into), Value::Object(changes)) => {
+            for (key, change) in changes {
+                if change.is_null() {
+                    into.shift_remove(&key);
+                } else {
+                    merge(into.entry(key).or_insert(Value::Null), change);
+                }
+            }
+        }
+        // An object replacing anything else starts empty, so that its nulls are dropped too.
+        (into, Value::Object(changes)) => {
+            *into = Value::Object(Default::default());
+            merge(into, Value::Object(changes));
+        }
+        (into, change) => *into = change,
+    }
+}
+
+/// `$SIDESTACK_CONFIG`, or [`default_file`].
 pub fn config_file(home: &Path) -> PathBuf {
-    env::var_os("SIDESTACK_CONFIG")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config/sidestack/config.json"))
+    env::var_os("SIDESTACK_CONFIG").map(PathBuf::from).unwrap_or_else(|| default_file(home))
+}
+
+pub fn default_file(home: &Path) -> PathBuf {
+    home.join(".config/sidestack/config.json")
 }
 
 pub fn data_dir(home: &Path) -> PathBuf {

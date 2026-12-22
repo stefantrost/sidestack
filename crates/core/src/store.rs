@@ -17,11 +17,22 @@ pub fn read<T: DeserializeOwned>(file: &Path) -> Result<Option<T>> {
 
 /// Replaces `file` in one step, readable by the user only: it holds excerpts of sessions.
 pub fn write<T: Serialize>(file: &Path, value: &T) -> Result<()> {
+    replace(file, serde_json::to_vec(value)?)
+}
+
+/// Like [`write`], laid out for people to read and edit.
+pub fn write_pretty<T: Serialize>(file: &Path, value: &T) -> Result<()> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    replace(file, bytes)
+}
+
+fn replace(file: &Path, bytes: Vec<u8>) -> Result<()> {
     let save = || -> io::Result<()> {
         let dir = file.parent().unwrap_or(Path::new("."));
         fs::create_dir_all(dir)?;
         let temp = file.with_extension(format!("{}.tmp", std::process::id()));
-        write_private(&temp, &serde_json::to_vec(value)?)?;
+        write_private(&temp, &bytes)?;
         fs::rename(&temp, file)
     };
     save().with_context(|| format!("can't write {}", file.display()))
