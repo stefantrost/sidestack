@@ -1,5 +1,8 @@
+use std::io::{Read, Write};
 use std::net::IpAddr;
-use std::time::Duration;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
@@ -7,7 +10,7 @@ use serde_json::{Value, json};
 use ureq::Agent;
 use ureq::http::Uri;
 
-use crate::config::Llm;
+use crate::config::{Llm, Provider};
 use crate::text;
 
 const CONNECT: Duration = Duration::from_secs(3);
@@ -30,6 +33,84 @@ struct Message {
 
 /// Asks for JSON matching `schema` and returns the answer's text.
 pub fn ask(llm: &Llm, system: &str, user: &str, schema: Value) -> Result<String> {
+    match llm.provider {
+        Provider::Openai => ask_endpoint(llm, system, user, schema),
+        Provider::ClaudeCode => ask_claude(llm, system, user, schema),
+    }
+}
+
+#[derive(Deserialize)]
+struct ClaudeReply {
+    #[serde(default)]
+    is_error: bool,
+    result: Option<String>,
+    structured_output: Option<Value>,
+}
+
+fn ask_claude(llm: &Llm, system: &str, user: &str, schema: Value) -> Result<String> {
+    if !llm.allow_remote {
+        bail!("Claude is not on this computer; set llm.allow_remote to send project data there");
+    }
+    let mut child = Command::new(&llm.command)
+        .args(["--print", "--output-format", "json", "--no-session-persistence"])
+        // A plain question: no tools, and none of the user's instructions, hooks or servers.
+        .args(["--safe-mode", "--strict-mcp-config", "--tools", ""])
+        .args(["--model", &llm.model, "--system-prompt", system, "--json-schema", &schema.to_string()])
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .with_context(|| format!("can't run {:?}", llm.command))?;
+    let mut stdin = child.stdin.take().context("no input to claude")?;
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (status, out, err) = thread::scope(|scope| {
+        // All three pipes at once, so that none can fill up and block the others. A command that
+        // quits early closes its input; its exit status then says why.
+        scope.spawn(move || stdin.write_all(user.as_bytes()));
+        let out = scope.spawn(|| drain(stdout));
+        let err = scope.spawn(|| drain(stderr));
+        let status = wait(&mut child, ANSWER);
+        (status, out.join().unwrap_or_default(), err.join().unwrap_or_default())
+    });
+    let status = status?;
+    let reply: Option<ClaudeReply> = serde_json::from_str(&out).ok();
+    match reply {
+        Some(ClaudeReply { is_error: false, structured_output: Some(answer), .. }) if status.success() => {
+            Ok(answer.to_string())
+        }
+        reply => {
+            let detail = reply.and_then(|r| r.result).filter(|r| !r.is_empty()).unwrap_or(err);
+            bail!("claude gave no briefing ({status}): {}", text::clip(text::clean(&detail).trim(), 300))
+        }
+    }
+}
+
+fn drain(pipe: Option<impl Read>) -> String {
+    let mut bytes = Vec::new();
+    if let Some(mut pipe) = pipe {
+        // What arrived before an error is still worth reporting.
+        let _ = pipe.read_to_end(&mut bytes);
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn wait(child: &mut Child, limit: Duration) -> Result<ExitStatus> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(status);
+        }
+        if start.elapsed() > limit {
+            child.kill()?;
+            child.wait()?;
+            bail!("claude took longer than {} s", limit.as_secs());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn ask_endpoint(llm: &Llm, system: &str, user: &str, schema: Value) -> Result<String> {
     let base = llm.base_url.trim_end_matches('/');
     let uri: Uri = base.parse().with_context(|| format!("{base:?} is not a URL"))?;
     let local = is_local(&uri);

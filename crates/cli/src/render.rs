@@ -43,14 +43,19 @@ impl Style {
     }
 }
 
-/// `text` led by its date, so that old news doesn't read as current.
+/// `text` led by its date unless it names one, so that old news doesn't read as current.
 fn dated(as_of: Option<Timestamp>, text: &str) -> String {
+    let is_date = |word: &str| {
+        let word = word.trim_matches(|c: char| !c.is_ascii_digit());
+        word.len() == 10
+            && word.char_indices().all(|(i, c)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() })
+    };
     match as_of {
-        Some(time) => {
+        Some(time) if !text.split_whitespace().any(is_date) => {
             let day = time.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d");
             format!("As of {day}: {text}")
         }
-        None => text.to_owned(),
+        _ => text.to_owned(),
     }
 }
 
@@ -260,4 +265,20 @@ fn paragraph(out: &mut String, marker: &str, body: &str) {
         empty = false;
     }
     let _ = writeln!(out, "{line}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_date_is_added_only_when_the_text_has_none() {
+        let time: Timestamp = "2026-01-02T12:00:00Z".parse().unwrap();
+        assert_eq!(
+            dated(Some(time), "The loop ran 1234567890 times."),
+            "As of 2026-01-02: The loop ran 1234567890 times."
+        );
+        assert_eq!(dated(Some(time), "Ran on 2026-01-01, then stopped."), "Ran on 2026-01-01, then stopped.");
+        assert_eq!(dated(None, "Ship it."), "Ship it.");
+    }
 }

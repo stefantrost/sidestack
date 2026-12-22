@@ -9,6 +9,7 @@ use std::thread;
 
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
+use sidestack_core::config::Provider;
 use sidestack_core::{Config, Facts, Project, Sidestack, Status, docs, facts, git, project};
 use tempfile::TempDir;
 
@@ -367,6 +368,44 @@ fn statements_carry_the_date_of_their_oldest_session() {
     assert_eq!(day(briefing.state.as_of).as_deref(), Some("2026-01-01"));
     assert_eq!(day(briefing.last.as_of).as_deref(), Some("2026-01-05"));
     assert_eq!(day(briefing.next[0].as_of), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn claude_writes_briefings_only_when_allowed_and_its_errors_are_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut world = World::new();
+    world.write("Projects/personal/app/TODO.md", &"- [ ] ship it\n".repeat(20_000));
+    let command = |name: &str, script: &str| {
+        let file = world.write(name, &format!("#!/bin/sh\n{script}\n"));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        file.to_str().unwrap().to_owned()
+    };
+    let part = json!({"text": "Fine.", "sources": ["S1"]});
+    let reply = json!({"is_error": false, "structured_output": {"state": part, "last": part, "next": []}});
+    let seen = world.dir.path().join("seen");
+    let good = command("good", &format!("cat > '{}'; echo '{reply}'", seen.display()));
+    // Quits without reading its input, as a logged-out `claude` may.
+    let bad = command("bad", r#"echo '{"is_error": true, "result": "Please log in"}'; exit 1"#);
+    let facts = world.facts("personal/app");
+    world.sidestack.config.llm.provider = Provider::ClaudeCode;
+
+    world.sidestack.config.llm.command = good;
+    let error = world.sidestack.briefing(&facts, false).unwrap_err().to_string();
+    assert!(error.contains("allow_remote") && !seen.exists(), "{error}");
+    world.sidestack.config.llm.allow_remote = true;
+    let briefing = world.sidestack.briefing(&facts, false).unwrap().unwrap();
+    assert_eq!(
+        (briefing.state.text.as_str(), &briefing.state.sources[..]),
+        ("Fine.", &["TODO.md".into()][..])
+    );
+    assert!(fs::read_to_string(seen).unwrap().contains("ship it"));
+
+    world.sidestack.config.llm.command = bad;
+    let error = world.sidestack.briefing(&facts, true).unwrap_err().to_string();
+    assert!(error.contains("Please log in"), "{error}");
+    world.sidestack.config.llm.command = "/missing/claude".into();
+    assert!(world.sidestack.briefing(&facts, true).is_err());
 }
 
 #[test]

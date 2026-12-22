@@ -14,16 +14,28 @@ pub struct Config {
     pub llm: Llm,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Provider {
+    /// Any OpenAI-compatible endpoint, such as LM Studio.
+    Openai,
+    /// The `claude` command with the user's own login. Always remote.
+    ClaudeCode,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Llm {
-    /// An OpenAI-compatible endpoint, up to and including `/v1`.
-    pub base_url: String,
+    pub provider: Provider,
     pub model: String,
-    /// Sent when set. Qwen in LM Studio answers in the wrong field unless this is `none`.
+    /// `openai`: the endpoint, up to and including `/v1`.
+    pub base_url: String,
+    /// `openai`: sent when set. Qwen in LM Studio answers in the wrong field unless this is `none`.
     pub reasoning_effort: Option<String>,
-    /// Environment variable holding the API key.
+    /// `openai`: environment variable holding the API key.
     pub api_key_env: Option<String>,
+    /// `claude-code`: name or path of the command.
+    pub command: String,
     /// Project data only leaves this computer when this is true.
     pub allow_remote: bool,
 }
@@ -41,10 +53,12 @@ impl Default for Config {
 impl Default for Llm {
     fn default() -> Llm {
         Llm {
-            base_url: "http://localhost:1234/v1".into(),
+            provider: Provider::Openai,
             model: "qwen/qwen3.6-35b-a3b".into(),
+            base_url: "http://localhost:1234/v1".into(),
             reasoning_effort: Some("none".into()),
             api_key_env: None,
+            command: "claude".into(),
             allow_remote: false,
         }
     }
