@@ -1,8 +1,8 @@
 use rune::{Color, Cx, El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Kit, Markdown, MissingImage, Select, SelectAppearance, SelectOption,
-    Spinner,
+    Button, ButtonVariant, ControlSize, Kit, Markdown, Menu, MenuItem, MissingImage, Select,
+    SelectAppearance, SelectOption, Spinner,
 };
 use sidestack_core::describe::{agent_name, ago, busy, dated, history, risks, running, state};
 use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
@@ -10,6 +10,8 @@ use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
 use crate::state::App;
 
 pub const TERMINAL: &str = "terminal";
+const NEW: &str = "new-session";
+const OTHER: &str = "other-sessions";
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = Kit::neutral(cx.system_dark());
@@ -120,16 +122,39 @@ fn actions(s: &App, facts: &Facts, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
     let terminal = s.terminal()?;
     let last = facts.sessions.first().filter(|session| session.id.is_some());
     let main = match (s.agent(), last) {
-        (Some(agent), _) => format!("Go to {}", agent_name(agent)),
-        (None, Some(last)) => format!("Continue in {}", last.tool.label()),
-        (None, None) => "Start omp".into(),
+        (Some(agent), _) => Some(format!("Go to {}", agent_name(agent))),
+        (None, Some(last)) => Some(format!("Continue in {}", last.tool.label())),
+        (None, None) => s.tools.first().map(|tool| format!("Start {}", tool.label())),
     };
-    let starts = s.agent().is_none() && last.is_none();
     let mut first = row().w_full().items_center().gap(8.0);
-    first = first.child(button(&main, ButtonVariant::Contrast, App::resume, k).key("resume"));
-    if !starts {
-        let new = button("New omp session", ButtonVariant::Outline, App::start_agent, k);
-        first = first.child(new.key("start-agent"));
+    if let Some(main) = main {
+        first = first.child(button(&main, ButtonVariant::Contrast, App::resume, k).key("resume"));
+    }
+    if !s.tools.is_empty() {
+        let items = s.tools.iter().map(|&tool| {
+            let start = move |s: &mut App| {
+                s.open_select = None;
+                s.start_agent(tool);
+            };
+            MenuItem::new(tool.label()).key(format!("new-{}", tool.command())).on_select(start)
+        });
+        first = first.child(menu(s, NEW, "New session…", items, k).build(k, layer));
+    }
+    let others = s.other_sessions();
+    if !others.is_empty() {
+        let items = others.into_iter().filter_map(|session| {
+            let (dir, command) = (session.cwd.clone(), session.resume()?);
+            let about = format!("{}, {}", session.tool.label(), ago(Some(session.ended), s.now));
+            let item = MenuItem::new(session.base_title().unwrap_or("untitled"))
+                .key(format!("continue-{}", session.id.as_ref()?))
+                .description(about)
+                .on_select(move |s: &mut App| {
+                    s.open_select = None;
+                    s.continue_session(dir.clone(), command.clone());
+                });
+            Some(item)
+        });
+        first = first.child(menu(s, OTHER, "Other sessions…", items, k).max_width(420.0).build(k, layer));
     }
     let mut second = row().w_full().items_center().gap(8.0);
     second = second.child(button("Edit in nvim", ButtonVariant::Outline, App::edit, k).key("edit"));
@@ -168,6 +193,19 @@ fn actions(s: &App, facts: &Facts, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
             actions.child(small(&format!("Last session: {title}, {}", ago(Some(last.ended), s.now)), k));
     }
     Some(actions)
+}
+
+/// A button that opens a menu.
+fn menu(s: &App, key: &'static str, label: &str, items: impl IntoIterator<Item = MenuItem>, k: &Kit) -> Menu {
+    let open = s.open_select == Some(key);
+    let trigger = Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Regular)
+        .expanded(open)
+        .on_press(move |s: &mut App| s.open_select = (s.open_select != Some(key)).then_some(key))
+        .build(k);
+    let menu = Menu::new(key).trigger(trigger).open(open).on_close(|s: &mut App| s.open_select = None);
+    items.into_iter().fold(menu, Menu::item)
 }
 
 /// What stands between the user and a current summary, with the way to get one.

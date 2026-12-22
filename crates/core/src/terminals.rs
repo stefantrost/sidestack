@@ -33,7 +33,8 @@ impl Terminal {
     fn app(self) -> Option<PathBuf> {
         let name = format!("{}.app", self.label());
         let home = env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"));
-        let folders = [Some(PathBuf::from("/Applications")), home];
+        // The user's own copy first, which also lets tests stand in for the real one.
+        let folders = [home, Some(PathBuf::from("/Applications"))];
         folders.into_iter().flatten().map(|dir| dir.join(&name)).find(|app| app.exists())
     }
 
@@ -43,7 +44,7 @@ impl Terminal {
 
     /// Starts the terminal, or brings it to the front.
     fn activate(self) -> Result<()> {
-        run(Command::new("/usr/bin/open").args(["-a", self.label()])).map(drop)
+        run(Command::new("open").args(["-a", self.label()])).map(drop)
     }
 }
 
@@ -81,7 +82,7 @@ pub fn open(terminal: Terminal, dir: &Path, command: Option<&str>) -> Result<()>
         }
         // Needs no permission, unlike the script.
         (Terminal::Ghostty, None) => {
-            run(Command::new("/usr/bin/open").args(["-a", terminal.label()]).arg(dir)).map(drop)
+            run(Command::new("open").args(["-a", terminal.label()]).arg(dir)).map(drop)
         }
         (Terminal::Ghostty, Some(command)) => {
             ghostty(OPEN_IN_GHOSTTY, [dir.as_os_str(), command.as_ref()]).map(drop)
@@ -318,7 +319,7 @@ const SHOW_IN_GHOSTTY: &str = r#"on run argv
 end run"#;
 
 fn ghostty<S: AsRef<std::ffi::OsStr>>(script: &str, args: impl IntoIterator<Item = S>) -> Result<String> {
-    run(Command::new("/usr/bin/osascript").args(["-e", script]).args(args)).map_err(|e| {
+    run(Command::new("osascript").args(["-e", script]).args(args)).map_err(|e| {
         if e.to_string().contains("-1743") {
             anyhow!(
                 "macOS doesn't let Sidestack control Ghostty. Allow it in System Settings under \
@@ -368,15 +369,25 @@ fn tmux<const N: usize>(args: [&str; N]) -> Result<String> {
     run(Command::new(tool("tmux")).args(args))
 }
 
-/// Finds a command that apps started from the Dock don't have on their search path.
+/// The path of a command, or its name when it can't be found.
 fn tool(name: &str) -> PathBuf {
+    find(name).unwrap_or(name.into())
+}
+
+/// Finds a command, also where apps started from the Dock don't search.
+fn find(name: &str) -> Option<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
     let usual = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/sbin"].map(PathBuf::from);
-    env::split_paths(&path)
-        .chain(usual)
-        .map(|dir| dir.join(name))
-        .find(|p| p.is_file())
-        .unwrap_or(name.into())
+    let home = env::var_os("HOME").map(PathBuf::from);
+    // Where installers of coding agents put them.
+    let own = [".local/bin", "bin", ".bun/bin", ".opencode/bin", ".npm-global/bin", ".cargo/bin"];
+    let own = home.iter().flat_map(|home| own.map(|dir| home.join(dir)));
+    env::split_paths(&path).chain(usual).chain(own).map(|dir| dir.join(name)).find(|p| p.is_file())
+}
+
+/// The coding agents installed, in the order they are offered.
+pub fn agents_installed() -> Vec<Tool> {
+    Tool::ALL.into_iter().filter(|tool| find(tool.command()).is_some()).collect()
 }
 
 /// For a shell to read back as one word.

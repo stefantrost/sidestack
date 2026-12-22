@@ -23,4 +23,4 @@ ureq = { version = "3", features = ["json"] }
 # Rune is pre-release: all its entries must stay on the same revision.
 rune = { git = "https://github.com/anomalyco/rune", rev = "262dce6c23b5cdd3ef2771a4d24cbdef64733c21" }
 rune-notify = { git = "https://github.com/anomalyco/rune", rev = "262dce6c23b5cdd3ef2771a4d24cbdef64733c21" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "262dce6c23b5cdd3ef2771a4d24cbdef64733c21", default-features = false, features = ["markdown", "shell-layout"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "262dce6c23b5cdd3ef2771a4d24cbdef64733c21", default-features = false, features = ["markdown", "menu", "shell-layout"] }

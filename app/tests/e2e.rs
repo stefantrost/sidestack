@@ -1,0 +1,230 @@
+//! The real app from click to command: its own process, without a screen, in a made-up home folder.
+//! Stand-ins take the place of everything it would open, and note how they were called.
+#![cfg(target_os = "macos")]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const LIMIT: Duration = Duration::from_secs(40);
+
+struct World {
+    home: TempDir,
+}
+
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // It may have ended already.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl World {
+    /// A home folder with the project `personal/app`.
+    fn new() -> World {
+        let world = World { home: tempfile::tempdir().unwrap() };
+        world.write("Projects/personal/app/README.md", "# App");
+        world.program("Applications/Tern.app/Contents/MacOS/tern", TERN);
+        world.program("stubs/open", r#"echo "open $*" >> "$HOME/calls""#);
+        // Its first two arguments are the script.
+        world.program("stubs/osascript", r#"shift 2; echo "ghostty $*" >> "$HOME/calls""#);
+        // No agent of the computer the test runs on is looked at.
+        world.program("stubs/ps", "exit 0");
+        for agent in ["omp", "claude", "opencode", "hermes"] {
+            world.program(&format!(".local/bin/{agent}"), "exit 1");
+        }
+        fs::create_dir_all(world.path("Applications/Ghostty.app")).unwrap();
+        world
+    }
+
+    fn path(&self, path: &str) -> PathBuf {
+        // Agents report their folder with links resolved.
+        self.home.path().canonicalize().unwrap().join(path)
+    }
+
+    fn app(&self) -> PathBuf {
+        self.path("Projects/personal/app")
+    }
+
+    fn write(&self, path: &str, text: &str) -> PathBuf {
+        let file = self.path(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, text).unwrap();
+        file
+    }
+
+    fn program(&self, path: &str, script: &str) -> PathBuf {
+        let file = self.write(path, &format!("#!/bin/sh\n{script}\n"));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        file
+    }
+
+    fn claude_session(&self, id: &str, day: u32) {
+        let folder: String = self.app().to_str().unwrap().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let line = |role: &str| {
+            json!({"type": role, "timestamp": format!("2026-02-{day:02}T10:00:00Z"), "cwd": self.app(),
+                   "message": {"role": role, "content": format!("Plan {id}")}})
+        };
+        let text = format!("{}\n{}\n", line("user"), line("assistant"));
+        self.write(&format!(".claude/projects/{folder}/{id}.jsonl"), &text);
+    }
+
+    fn opencode_session(&self, id: &str) {
+        let file = self.write(".local/share/opencode/opencode.db", "");
+        let sql = format!(
+            r#"CREATE TABLE session_v2 (id, directory, title, time_updated, parent_id, time_busy, time_idle);
+               CREATE TABLE session_message (session_id, type, data, time_created, seq);
+               INSERT INTO session_v2 VALUES ('{id}', '{}', 'Old idea', 1767261600000, NULL, 1, 2);
+               INSERT INTO session_message VALUES
+                 ('{id}', 'user', '{{"text": "Try it"}}', 1767261600000, 1),
+                 ('{id}', 'assistant', '{{"content": [{{"type": "text", "text": "Done"}}]}}', 1767261600000, 2);"#,
+            self.app().display()
+        );
+        assert!(Command::new("/usr/bin/sqlite3").arg(file).arg(sql).status().unwrap().success());
+    }
+
+    /// Starts the app and clicks `keys` in turn, each once it is on screen.
+    fn click(&self, keys: &[&str]) -> Running {
+        let steps = keys.iter().enumerate();
+        let steps: Vec<Value> =
+            steps.map(|(i, key)| json!({"t": 1.0 + i as f64 * 0.5, "key": key, "wait_s": 20})).collect();
+        let script = self.write("clicks.json", &Value::from(steps).to_string());
+        let app = Command::new(env!("CARGO_BIN_EXE_sidestack-app"))
+            .args(["--realtime", "--at", "60", "--size", "1040x860", "--snap"])
+            .arg(self.path("window.png"))
+            .arg("--script")
+            .arg(script)
+            .env_clear()
+            .env("HOME", self.path(""))
+            .env("PATH", format!("{}:/usr/bin:/bin", self.path("stubs").display()))
+            .stdout(Stdio::null())
+            .stderr(fs::File::create(self.path("errors")).unwrap())
+            .spawn();
+        Running(app.unwrap())
+    }
+
+    /// Waits until the stand-ins were called like this, and in no other way.
+    fn expect(&self, mut app: Running, calls: &[String]) {
+        let read = |file: &str| fs::read_to_string(self.path(file)).unwrap_or_default();
+        let start = Instant::now();
+        while read("calls").lines().count() < calls.len() {
+            let ended = app.0.try_wait().unwrap();
+            assert!(
+                ended.is_none() && start.elapsed() < LIMIT,
+                "called only:\n{}\nended: {ended:?}\n{}",
+                read("calls"),
+                read("errors")
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        // Time for a call too many.
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(read("calls").lines().collect::<Vec<_>>(), calls);
+    }
+
+    fn in_tern(&self, command: &str) -> Vec<String> {
+        vec![
+            "open -a Tern".into(),
+            format!("tern new tab --json --cwd {}", self.app().display()),
+            "tern focus 7".into(),
+            format!("tern run 7 {command}"),
+        ]
+    }
+}
+
+const TERN: &str = r#"case "$1" in
+    agents) sleep "$(cat "$HOME/delay" 2>/dev/null || echo 0)"
+        cat "$HOME/agents.json" 2>/dev/null || echo '[]'
+        exit ;;
+    new) echo '{"block": 7}' ;;
+esac
+echo "tern $*" >> "$HOME/calls""#;
+
+fn wait_for(file: &Path) -> String {
+    let start = Instant::now();
+    loop {
+        match fs::read_to_string(file) {
+            Ok(text) => return text,
+            Err(e) => assert!(start.elapsed() < LIMIT, "{}: {e}", file.display()),
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn an_old_session_of_another_agent_can_be_continued() {
+    let world = World::new();
+    for (id, day) in [("aa-1", 1), ("aa-2", 2), ("aa-3", 3), ("aa-4", 4)] {
+        world.claude_session(id, day);
+    }
+    world.opencode_session("ses_1");
+    let app = world.click(&["personal/app", "other-sessions-trigger", "continue-ses_1"]);
+    world.expect(app, &world.in_tern("opencode --session ses_1"));
+}
+
+#[test]
+fn the_main_button_continues_the_newest_session() {
+    let world = World::new();
+    world.claude_session("aa-1", 1);
+    world.opencode_session("ses_1");
+    world.expect(world.click(&["personal/app", "resume"]), &world.in_tern("claude --resume aa-1"));
+}
+
+#[test]
+fn an_agent_never_used_in_the_project_can_be_started_in_the_other_terminal() {
+    let world = World::new();
+    world.claude_session("aa-1", 1);
+    let choose = ["terminal-trigger", "terminal-option-Ghostty"];
+    let start = ["new-session-trigger", "new-hermes"];
+    let app = world.click(&[&["personal/app"][..], &choose, &start].concat());
+    world.expect(app, &[format!("ghostty {} hermes", world.app().display())]);
+    let config = fs::read_to_string(world.path(".config/sidestack/config.json")).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&config).unwrap(), json!({"terminal": "ghostty"}));
+}
+
+#[test]
+fn a_running_agent_is_shown_instead_of_started_again() {
+    let world = World::new();
+    world.claude_session("aa-1", 1);
+    let agents = json!([{"pane": 9, "cwd": world.app(), "state": "waiting", "command": "claude"}]);
+    world.write("agents.json", &agents.to_string());
+    // The click comes before the app knows about the agent.
+    world.write("delay", "4");
+    let app = world.click(&["personal/app", "resume"]);
+    world.expect(app, &["tern focus 9".into(), "open -a Tern".into()]);
+}
+
+#[test]
+fn a_summary_is_written_and_the_repository_page_opens() {
+    let world = World::new();
+    let git = |args: &[&str]| {
+        let git = Command::new("/usr/bin/git").arg("-C").arg(world.app()).args(args).status().unwrap();
+        assert!(git.success());
+    };
+    git(&["init", "--quiet"]);
+    git(&["remote", "add", "origin", "git@github.com:someone/app.git"]);
+    let summary = json!({"structured_output": {
+        "state": {"text": "Half done.", "sources": ["S1"]},
+        "last": {"text": "Planned it.", "sources": ["S1"]},
+        "next": []}});
+    world.claude_session("aa-1", 1);
+    let claude = world.program("claude", &format!("cat > /dev/null\necho '{summary}'"));
+    let llm = json!({"llm": {"provider": "claude-code", "command": claude, "allow_remote": true}});
+    world.write(".config/sidestack/config.json", &llm.to_string());
+
+    let app = world.click(&["personal/app", "write-summary", "briefing", "browse"]);
+    world.expect(app, &["open https://github.com/someone/app".into()]);
+    let briefings = world.path("Library/Application Support/sidestack/briefings");
+    let file = fs::read_dir(&briefings).unwrap().next().unwrap().unwrap().path();
+    let file = if file.is_dir() { fs::read_dir(file).unwrap().next().unwrap().unwrap().path() } else { file };
+    assert!(wait_for(&file).contains("Half done."));
+}

@@ -21,17 +21,19 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates it; Sidestack must not be running.
 - The user tried the menus, the top bar icon, the settings and clicking a notification in the installed app:
-  all work. The user set the reminder to Wednesday 15:00, so the first weekly one is due 2026-12-23.
+  all work. A weekly reminder came by itself on 2026-12-22 at 17:00, the time the user had set.
 - To see what macOS did with a notification: `/usr/bin/log show --last 15m --predicate 'process ==
   "NotificationCenter" AND eventMessage CONTAINS "sidestack"'`. "displaying as banner" means it was shown.
 - Not tried yet: anything on Linux.
 
-- Milestone 4 is installed, and the user tried its buttons in Tern and Ghostty: they work. After that came
-  opencode, Hermes, and showing tmux sessions in the chosen terminal: installed, but not yet tried by the user.
+- Milestone 4 is installed, and the user tried its buttons in Tern and Ghostty: they work, also for tmux
+  sessions shown in the chosen terminal. The menus "New session…" and "Other sessions…" came after that and
+  are not installed yet.
 - The user plans to install Hermes on this Mac. Check its sessions, resuming and finding it against real data then.
 
-**Next:** discuss milestone 5 with the user. Also see whether the weekly reminder arrives by itself, the only open
-box of milestones 1 to 3.
+**Next:** install the new version with the user's OK, then discuss milestone 5 with the user. Open the app with a
+clean environment: `env -i HOME="$HOME" PATH=/usr/bin:/bin /usr/bin/open -a /Applications/Sidestack.app`. `open`
+hands its own environment to the app, and a leftover `SIDESTACK_DATA` once made it use a temporary data folder.
 
 ## Milestone 1: a real Mac app
 
@@ -67,8 +69,7 @@ window, build a throwaway version that calls `AppHandle::close` and `open` from 
 
 After this, the user hears about forgotten projects without opening anything.
 
-- [x] Once a week, one notification names up to three projects left hanging (the notification works, sent
-      with "Show one now"; none has come by itself yet)
+- [x] Once a week, one notification names up to three projects left hanging
 - [x] Clicking it opens Sidestack on the first of them
 - [x] A missed week is caught up once, not repeated
 - [x] A settings window for the reminder's day and time, turning it off, start at login, and who writes
@@ -88,7 +89,8 @@ project that keeps Claude Code running for weeks.
 
 - [x] Choose Tern or Ghostty next to the buttons; the last choice is remembered
 - [x] Continue the project's last agent session in a new tab
-- [x] Start a new omp session in the project
+- [x] Start a new session in the project with any installed agent, also one never used there (end-to-end test)
+- [x] Continue any earlier session, not only the newest (end-to-end test)
 - [x] Open the project in nvim
 - [x] Open the repository page, when there is a remote
 - [x] Go to the agent when one is already running in the project, in any terminal, instead of starting a second one
@@ -100,8 +102,9 @@ project that keeps Claude Code running for weeks.
 Planned behavior, told to the user:
 
 - One main button. An agent is running in the project: go to it, one that waits for the user first. Otherwise:
-  continue the newest session, in the folder and the tool it was started in. No session: start omp.
-- A session whose transcript or folder is gone can't be continued, so the button starts omp instead.
+  continue the newest session, in the folder and the tool it was started in. No session: start omp, or the
+  first agent installed. Running agents are looked up again at the click.
+- A session whose transcript or folder is gone can't be continued, so the button starts a new one instead.
 - Running agents are found by process and folder, whatever terminal they are in. Status is refreshed while the
   window is open, not while it is closed.
 - An agent in tmux is shown in the chosen terminal, in a new tab when that terminal doesn't show it yet. Other

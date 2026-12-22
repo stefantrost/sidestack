@@ -49,17 +49,31 @@ pub struct Session {
     pub id: Option<String>,
 }
 
+impl Tool {
+    /// In the order they are offered.
+    pub const ALL: [Tool; 5] = [Tool::Omp, Tool::Claude, Tool::Opencode, Tool::Pi, Tool::Hermes];
+
+    /// The command that starts a new session.
+    pub fn command(self) -> &'static str {
+        match self {
+            Tool::Claude => "claude",
+            Tool::Omp => "omp",
+            Tool::Pi => "pi",
+            Tool::Opencode => "opencode",
+            Tool::Hermes => "hermes",
+        }
+    }
+}
+
 impl Session {
     /// The command that continues it, to run in its folder.
     pub fn resume(&self) -> Option<String> {
         let id = self.id.as_ref()?;
-        Some(match self.tool {
-            Tool::Claude => format!("claude --resume {id}"),
-            Tool::Omp => format!("omp --resume {id}"),
-            Tool::Pi => format!("pi --session {id}"),
-            Tool::Opencode => format!("opencode --session {id}"),
-            Tool::Hermes => format!("hermes --resume {id}"),
-        })
+        let flag = match self.tool {
+            Tool::Claude | Tool::Omp | Tool::Hermes => "--resume",
+            Tool::Pi | Tool::Opencode => "--session",
+        };
+        Some(format!("{} {flag} {id}", self.tool.command()))
     }
 
     /// The title without the marks added when a session is forked.
@@ -193,12 +207,14 @@ fn id(tool: Tool, transcript: &Path) -> Option<String> {
     safe.then(|| id.to_owned())
 }
 
-/// Keeps the newest of sessions with the same folder and title. Expects newest first.
+/// Keeps the newest of a tool's sessions with the same folder and title. Expects newest first.
 fn merge_forks(sessions: Vec<Session>) -> Vec<Session> {
     let mut kept: Vec<Session> = Vec::with_capacity(sessions.len());
     for session in sessions {
         let fork = session.title.is_some()
-            && kept.iter().any(|k| k.cwd == session.cwd && k.base_title() == session.base_title());
+            && kept.iter().any(|k| {
+                (k.tool, &k.cwd, k.base_title()) == (session.tool, &session.cwd, session.base_title())
+            });
         if !fork {
             kept.push(session);
         }

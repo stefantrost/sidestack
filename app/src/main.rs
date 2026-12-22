@@ -113,6 +113,7 @@ mod tests {
     /// An agent runs in alpha while the data folder has a file `agent`.
     const RECORD: Outside = Outside {
         terminals: || Terminal::ALL.to_vec(),
+        tools: || vec![Tool::Omp, Tool::Hermes],
         open: |terminal, dir, command| {
             OPENED.lock().unwrap().push((terminal, dir.to_owned(), command.map(str::to_owned)));
             Ok(())
@@ -188,6 +189,17 @@ mod tests {
             self.rt.pointer_down(x, y);
             self.rt.pointer_up(x, y);
             self.rt.frame(1.0 / 60.0);
+        }
+
+        /// Chooses from a menu, up to its end: while it fades out, the page can't be read.
+        fn choose_and_open(&mut self, menu: &str, item: &str) -> (Terminal, String, Option<String>) {
+            self.click(&format!("{menu}-trigger"));
+            let opened = self.click_and_open(item);
+            for _ in 0..60 {
+                self.rt.frame(1.0 / 60.0);
+            }
+            assert!(self.rt.find(item).is_none(), "{menu} is still open");
+            opened
         }
 
         /// What this window opened, with folders below its home.
@@ -311,8 +323,10 @@ mod tests {
         let mut window = Window::open(REPLY, RECORD);
         window.click("playground/alpha");
         let alpha = || "Projects/playground/alpha".to_owned();
-        assert!(window.shows("Start omp") && window.rt.find("start-agent").is_none());
+        assert!(window.shows("Start omp") && window.rt.find("other-sessions-trigger").is_none());
         assert_eq!(window.click_and_open("resume"), (Terminal::Tern, alpha(), Some("omp".into())));
+        let hermes = (Terminal::Tern, alpha(), Some("hermes".into()));
+        assert_eq!(window.choose_and_open("new-session", "new-hermes"), hermes);
 
         let home = window.home.path().to_owned();
         let cwd = home.join("Projects/playground/alpha/sub");
@@ -327,7 +341,8 @@ mod tests {
         fs::write(&transcript, format!("{}\n{}\n", line("user"), line("assistant"))).unwrap();
         window.rt.state.scan();
         window.until("the session", |s| s.project().is_some_and(|f| !f.sessions.is_empty()));
-        assert!(window.shows("Continue in Claude Code") && window.rt.find("start-agent").is_some());
+        assert!(window.shows("Continue in Claude Code"));
+        assert!(window.rt.find("other-sessions-trigger").is_none(), "there is only the one to continue");
         let resume = Some("claude --resume 11aa-22".to_owned());
         assert_eq!(window.click_and_open("resume"), (Terminal::Tern, alpha() + "/sub", resume));
 
@@ -337,6 +352,12 @@ mod tests {
         window.until("the agent", |s| !s.agents.is_empty());
         assert!(window.shows("Go to Claude Code") && window.shows("waiting for you · playground"));
         assert_eq!(window.click_and_open("resume"), (Terminal::Tern, "data".into(), Some("go to".into())));
+        // The agent runs in another folder, so the session isn't the one it has open.
+        let resume = (Terminal::Tern, alpha() + "/sub", Some("claude --resume 11aa-22".to_owned()));
+        assert_eq!(window.choose_and_open("other-sessions", "continue-11aa-22"), resume);
+        assert_eq!(window.rt.state.other_sessions().len(), 1);
+        window.rt.state.agents[0].cwd = cwd;
+        assert!(window.rt.state.other_sessions().is_empty(), "that would open it twice");
         window.click("personal/zeta");
         assert!(window.shows("Start omp"), "the agent runs in another project");
     }

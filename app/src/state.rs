@@ -1,6 +1,7 @@
 //! The window's state. Everything slow runs in the background and reports back as [`News`].
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -14,6 +15,7 @@ use rune_kit::shell::PaneState;
 use rune_notify::Permission;
 use serde_json::{Value, json};
 use sidestack_core::reminder::{self, Log};
+use sidestack_core::sessions::{Session, Tool};
 use sidestack_core::{Agent, Briefing, Config, Facts, Sidestack, Stored, Terminal};
 
 use crate::outside::Outside;
@@ -74,10 +76,12 @@ pub struct App {
     handle: Option<AppHandle<App>>,
     /// Whether the system shows our notifications. `None` until known.
     pub notifications: Option<Permission>,
-    /// The settings menu that is open, by key.
+    /// The menu that is open, by key.
     pub open_select: Option<&'static str>,
     /// The terminals installed.
     pub terminals: Vec<Terminal>,
+    /// The coding agents installed, looked up with every scan.
+    pub tools: Vec<Tool>,
     pub settings_problem: Option<String>,
     /// What came of "Show one now".
     pub reminder_answer: Option<String>,
@@ -131,6 +135,7 @@ impl App {
             notifications: None,
             open_select: None,
             terminals: (outside.terminals)(),
+            tools: Vec::new(),
             settings_problem: None,
             reminder_answer: None,
             settings_window: None,
@@ -335,26 +340,54 @@ impl App {
         self.error = self.settings_problem.take();
     }
 
-    /// Goes to the project's running agent, continues its last session or starts a new one.
-    pub fn resume(&mut self) {
-        let Some(terminal) = self.terminal() else { return };
-        if let Some(agent) = self.agent().cloned() {
-            let go_to = self.outside.go_to;
-            self.attempt("Can't show the agent", move || go_to(&agent, terminal));
-            return;
-        }
-        let last = self.project().and_then(|f| f.sessions.first());
-        match last.and_then(|s| Some((s.cwd.clone(), s.resume()?))) {
-            Some((dir, command)) => {
-                let open = self.outside.open;
-                self.attempt("Can't continue the session", move || open(terminal, &dir, Some(&command)));
+    /// Sessions to continue besides the one behind the main button. Leaves out those that seem to
+    /// be running: continuing one would open it twice.
+    pub fn other_sessions(&self) -> Vec<&Session> {
+        let Some(facts) = self.project() else { return Vec::new() };
+        let main = usize::from(self.agent().is_none());
+        let mut sessions: Vec<_> = facts.sessions.iter().skip(main).filter(|s| s.id.is_some()).collect();
+        for agent in self.agents_here() {
+            // An agent's newest session in its folder is most likely the one it has open.
+            let open = sessions.iter().position(|s| Some(s.tool) == agent.tool && s.cwd == agent.cwd);
+            if let Some(open) = open {
+                sessions.remove(open);
             }
-            None => self.start_agent(),
         }
+        sessions
     }
 
-    pub fn start_agent(&mut self) {
-        self.open(Some("omp"));
+    /// Goes to the project's running agent, continues its last session or starts a new one.
+    pub fn resume(&mut self) {
+        let (Some(terminal), Some(sidestack), Some(facts)) =
+            (self.terminal(), self.sidestack.clone(), self.project().cloned())
+        else {
+            return;
+        };
+        let start = self.tools.first().map(|tool| tool.command());
+        let Outside { agents, go_to, open, .. } = self.outside;
+        self.attempt("Can't continue", move || {
+            // Looked up anew: with one that has just been started, this would open it twice.
+            let key = facts.project.key();
+            if let Some(agent) = agents(&sidestack)?.into_iter().find(|a| a.project == key) {
+                return go_to(&agent, terminal);
+            }
+            let last = facts.sessions.first().and_then(|s| Some((&s.cwd, s.resume()?)));
+            match (last, start) {
+                (Some((dir, command)), _) => open(terminal, dir, Some(&command)),
+                (None, Some(command)) => open(terminal, &facts.project.path, Some(command)),
+                (None, None) => Ok(()),
+            }
+        });
+    }
+
+    pub fn continue_session(&mut self, dir: PathBuf, command: String) {
+        let Some(terminal) = self.terminal() else { return };
+        let open = self.outside.open;
+        self.attempt("Can't continue the session", move || open(terminal, &dir, Some(&command)));
+    }
+
+    pub fn start_agent(&mut self, tool: Tool) {
+        self.open(Some(tool.command()));
     }
 
     pub fn edit(&mut self) {
@@ -425,6 +458,7 @@ impl App {
 
     pub fn scan(&mut self) {
         self.find_agents();
+        self.tools = (self.outside.tools)();
         let Some(sidestack) = self.sidestack.clone() else { return };
         if self.scanning {
             self.scan_again = true;

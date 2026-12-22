@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use jiff::Timestamp;
 use rune_notify::Notification;
 use sidestack_core::reminder::Message;
+use sidestack_core::sessions::Tool;
 use sidestack_core::{Agent, Sidestack, Terminal, terminals};
 
 /// Where a click on the reminder finds the project to show.
@@ -15,6 +16,8 @@ pub const PROJECT: &str = "project";
 #[derive(Clone, Copy)]
 pub struct Outside {
     pub terminals: fn() -> Vec<Terminal>,
+    /// The coding agents installed.
+    pub tools: fn() -> Vec<Tool>,
     /// Opens a tab in a folder and runs a command there.
     pub open: fn(Terminal, &Path, Option<&str>) -> Result<()>,
     pub agents: fn(&Sidestack) -> Result<Vec<Agent>>,
@@ -29,6 +32,7 @@ impl Outside {
     pub fn real() -> Outside {
         Outside {
             terminals: || Terminal::ALL.into_iter().filter(|t| t.is_installed()).collect(),
+            tools: terminals::agents_installed,
             open: terminals::open,
             agents: Sidestack::agents,
             go_to: terminals::go_to,
@@ -39,7 +43,7 @@ impl Outside {
 }
 
 fn browse(page: &str) -> Result<()> {
-    let command = if cfg!(target_os = "macos") { "/usr/bin/open" } else { "xdg-open" };
+    let command = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     let status = Command::new(command).arg(page).status().with_context(|| format!("can't run {command}"))?;
     ensure!(status.success(), "no browser opened {page}");
     Ok(())

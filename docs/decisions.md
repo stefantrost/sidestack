@@ -80,3 +80,13 @@ come from file names, so only letters, digits and dashes are accepted.
 ## 18. Databases of agents are read with SQLite built in (agent, 2026-12-22)
 opencode and Hermes keep every project's sessions in one database. Queries name the group folders, so nothing
 about other projects is read. The `sqlite3` command would save a dependency, but isn't on every Linux computer.
+
+## 19. End-to-end tests run the app without a screen (user asked for them, 2026-12-22)
+They start the real app in a made-up home folder and click by Rune's `--script`. Stand-ins for Tern, `open`,
+`osascript`, `ps` and Claude note how they were called. So the app must call these by name, not by full path, and
+look in `~/Applications` first. macOS doesn't let the agent click in the installed app, so the menu bar, the
+top bar icon, notifications and what Tern and Ghostty do with a command still need a person.
+
+## 20. Installed agents are looked for in the usual folders (agent, 2026-12-22)
+Apps from the Dock don't get the user's search path. Asking an interactive shell would be exact, but takes half
+a second and runs whatever the user's profile starts. An agent in an unusual folder is missing from the menu.
