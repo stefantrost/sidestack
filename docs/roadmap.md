@@ -20,14 +20,14 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   good, with one wrong ticket number. The local Qwen model presents old news as current.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates it; Sidestack must not be running.
-- Settings (⌘,) and the weekly reminder are installed. "Show one now" asked for permission and showed a
-  banner. The user set the reminder to Wednesday 15:00, so the first weekly one is due 2026-12-23.
+- The user tried the menus, the top bar icon, the settings and clicking a notification in the installed app:
+  all work. The user set the reminder to Wednesday 15:00, so the first weekly one is due 2026-12-23.
 - To see what macOS did with a notification: `/usr/bin/log show --last 15m --predicate 'process ==
   "NotificationCenter" AND eventMessage CONTAINS "sidestack"'`. "displaying as banner" means it was shown.
 - Not tried yet: anything on Linux.
 
-**Next:** the user tries the open boxes of milestones 1 to 3. All of them are built; none needs more code
-unless a try fails.
+**Next:** see whether the weekly reminder arrives by itself, the only open box of milestones 1 to 3. Then agree
+with the user on milestone 4, from the list under "Later".
 
 ## Milestone 1: a real Mac app
 
@@ -36,7 +36,7 @@ After this, the user starts Sidestack from Applications or the Dock like any oth
 - [x] An app icon in the repository
 - [x] One command builds `Sidestack.app`, signed for this Mac
 - [x] Summaries work when started from the Dock (tried with the Dock's environment, not in the bundle)
-- [ ] A normal menu bar: About, Refresh, Close, Quit (the menus are there; choosing items is not tried)
+- [x] A normal menu bar: About, Refresh, Close, Quit
 - [x] The window reopens where it was, at the same size
 
 Done when: opened with a double click, it lists the projects and writes a summary.
@@ -49,10 +49,8 @@ user or a test. A full release build takes about 6 minutes, later ones seconds.
 After this, Sidestack is always one click away, even with its window closed.
 
 - [x] An icon in the top bar that suits light and dark
-- [ ] Its menu lists the projects that need attention; choosing one opens it in the window (tested without
-      the real menu)
-- [ ] The menu has Open Sidestack, Start at Login (off by default) and Quit (turning on Start at Login is
-      not tried)
+- [x] Its menu lists the projects that need attention; choosing one opens it in the window
+- [x] The menu has Open Sidestack, Start at Login (off by default) and Quit
 - [x] Closing the window keeps the icon; opening again brings the window back in the same place
 - [x] No measurable CPU use while the window is closed
 
@@ -67,10 +65,10 @@ After this, the user hears about forgotten projects without opening anything.
 
 - [ ] Once a week, one notification names up to three projects left hanging (the notification works, sent
       with "Show one now"; none has come by itself yet)
-- [ ] Clicking it opens Sidestack on the first of them (not confirmed)
+- [x] Clicking it opens Sidestack on the first of them
 - [x] A missed week is caught up once, not repeated
-- [ ] A settings window for the reminder's day and time, turning it off, start at login, and who writes
-      summaries (day and time work in the installed app; the other three are only tested)
+- [x] A settings window for the reminder's day and time, turning it off, start at login, and who writes
+      summaries
 
 Done when: a reminder arrives from the installed app and its click opens the right project.
 
