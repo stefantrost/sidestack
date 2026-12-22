@@ -27,13 +27,15 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Not tried yet: anything on Linux.
 
 - Milestone 4 is installed, and the user tried its buttons in Tern and Ghostty: they work, also for tmux
-  sessions shown in the chosen terminal. The menus "New session…" and "Other sessions…" came after that and
-  are not installed yet.
+  sessions shown in the chosen terminal. The menus "New session…" and "Other sessions…" came after that:
+  installed, but not yet tried by the user.
 - The user plans to install Hermes on this Mac. Check its sessions, resuming and finding it against real data then.
 
-**Next:** install the new version with the user's OK, then discuss milestone 5 with the user. Open the app with a
-clean environment: `env -i HOME="$HOME" PATH=/usr/bin:/bin /usr/bin/open -a /Applications/Sidestack.app`. `open`
-hands its own environment to the app, and a leftover `SIDESTACK_DATA` once made it use a temporary data folder.
+**Next:** discuss milestone 5 with the user.
+
+After an install, open the app with a clean environment:
+`env -i HOME="$HOME" PATH=/usr/bin:/bin /usr/bin/open -a /Applications/Sidestack.app`. `open` hands its own
+environment to the app, and a leftover `SIDESTACK_DATA` once made it use a temporary data folder.
 
 ## Milestone 1: a real Mac app
 
