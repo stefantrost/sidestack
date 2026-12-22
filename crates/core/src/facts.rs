@@ -44,6 +44,14 @@ pub struct Facts {
     pub problems: Vec<String>,
 }
 
+impl Facts {
+    /// Whether there is anything to summarize.
+    pub fn has_traces(&self) -> bool {
+        let git = self.git.as_ref().is_some_and(|g| !g.commits.is_empty() || !g.changed.is_empty());
+        git || !self.sessions.is_empty() || !self.plans.is_empty() || self.doc.is_some()
+    }
+}
+
 /// Facts for `projects` and for vanished projects found in `sessions`, most active first.
 pub fn collect(
     projects: Vec<Project>,

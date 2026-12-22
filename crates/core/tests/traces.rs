@@ -343,7 +343,8 @@ fn briefings_cite_real_sources_and_are_reused_until_something_changes() {
     world.write("Projects/personal/app/TODO.md", "- [ ] ship it twice");
     let facts = world.facts("personal/app");
     assert!(world.sidestack.briefing(&facts, false).is_err());
-    assert_eq!(world.sidestack.stored_briefing(&facts.project).unwrap().unwrap().last.text, "Wrote a plan.");
+    let stored = world.sidestack.stored_briefing(&facts).unwrap().unwrap();
+    assert_eq!((stored.briefing.last.text.as_str(), stored.current), ("Wrote a plan.", false));
 }
 
 #[test]

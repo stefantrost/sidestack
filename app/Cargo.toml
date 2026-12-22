@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+jiff.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
 sidestack-core.workspace = true

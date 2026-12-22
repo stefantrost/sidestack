@@ -3,6 +3,7 @@
 //! own data folder.
 
 pub mod config;
+pub mod describe;
 pub mod docs;
 pub mod facts;
 pub mod git;
@@ -21,7 +22,7 @@ use jiff::Timestamp;
 pub use config::Config;
 pub use facts::{Facts, Status};
 pub use project::Project;
-pub use summary::Briefing;
+pub use summary::{Briefing, Stored};
 
 pub struct Sidestack {
     pub config: Config,
@@ -58,11 +59,14 @@ impl Sidestack {
     /// The stored briefing when nothing changed since, otherwise a new one from the LLM.
     /// `None` when the project has nothing to summarize.
     pub fn briefing(&self, facts: &Facts, refresh: bool) -> Result<Option<Briefing>> {
-        summary::briefing(&self.config.llm, &self.data, facts, refresh)
+        match self.stored_briefing(facts)? {
+            Some(Stored { briefing, current: true }) if !refresh => Ok(Some(briefing)),
+            _ => summary::write(&self.config.llm, &self.data, facts),
+        }
     }
 
-    /// The last stored briefing, even when it is out of date.
-    pub fn stored_briefing(&self, project: &Project) -> Result<Option<Briefing>> {
-        store::read(&summary::file(&self.data, project))
+    /// The last briefing, even when it is out of date.
+    pub fn stored_briefing(&self, facts: &Facts) -> Result<Option<Stored>> {
+        summary::stored(&self.config.llm, &self.data, facts)
     }
 }

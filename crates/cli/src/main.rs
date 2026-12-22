@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use anyhow::{Result, bail};
 use jiff::Timestamp;
 use serde_json::json;
-use sidestack_core::{Sidestack, project};
+use sidestack_core::{Sidestack, Stored, project};
 
 const USAGE: &str = "\
 Sidestack: where your side projects stand.
@@ -70,22 +70,27 @@ fn run(args: &[String]) -> Result<String> {
     };
 
     let facts = project::find(&all, name, |f| &f.project)?;
-    let (briefing, problem) = if has("--facts") {
+    let (stored, problem) = if has("--facts") {
         (None, None)
     } else {
         if io::stderr().is_terminal() {
             eprint!("Reading {}…\r", facts.project.name);
         }
         match sidestack.briefing(facts, has("--refresh")) {
-            Ok(briefing) => (briefing, None),
+            Ok(briefing) => (briefing.map(|briefing| Stored { briefing, current: true }), None),
             // The facts are still worth showing, and so is the last summary.
-            Err(e) => (sidestack.stored_briefing(&facts.project)?, Some(format!("{e:#}"))),
+            Err(e) => (sidestack.stored_briefing(facts)?, Some(format!("{e:#}"))),
         }
     };
     if has("--json") {
-        return pretty(&json!({"facts": facts, "briefing": briefing, "briefing_problem": problem}));
+        return pretty(&json!({
+            "facts": facts,
+            "briefing": stored.as_ref().map(|s| &s.briefing),
+            "briefing_current": stored.as_ref().map(|s| s.current),
+            "briefing_problem": problem,
+        }));
     }
-    Ok(render::show(facts, briefing.as_ref(), problem.as_deref(), &style))
+    Ok(render::show(facts, stored.as_ref(), problem.as_deref(), &style))
 }
 
 fn pretty(value: &serde_json::Value) -> Result<String> {

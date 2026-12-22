@@ -77,15 +77,29 @@ struct Answer {
     next: Vec<Step>,
 }
 
-pub fn file(data: &Path, project: &Project) -> PathBuf {
+/// A briefing from an earlier run.
+pub struct Stored {
+    pub briefing: Briefing,
+    /// Whether the project, the model and the instructions are still the same.
+    pub current: bool,
+}
+
+struct Request {
+    sources: Vec<Source>,
+    user: String,
+    fingerprint: String,
+}
+
+fn file(data: &Path, project: &Project) -> PathBuf {
     data.join("briefings").join(&project.group).join(format!("{}.json", project.name))
 }
 
-pub fn briefing(llm: &Llm, data: &Path, facts: &Facts, refresh: bool) -> Result<Option<Briefing>> {
-    let sources = sources(facts);
-    if sources.is_empty() {
-        return Ok(None);
+/// `None` when the project has nothing to summarize.
+fn request(llm: &Llm, facts: &Facts) -> Option<Request> {
+    if !facts.has_traces() {
+        return None;
     }
+    let sources = sources(facts);
     let mut user = format!("Project: {}\n", facts.project.name);
     for (i, source) in sources.iter().enumerate() {
         let _ = write!(user, "\n=== S{}: {} ===\n{}\n", i + 1, source.label, source.text);
@@ -93,14 +107,20 @@ pub fn briefing(llm: &Llm, data: &Path, facts: &Facts, refresh: bool) -> Result<
     let mut hasher = DefaultHasher::new();
     (SYSTEM, &user, &llm.model).hash(&mut hasher);
     let fingerprint = format!("{:016x}", hasher.finish());
+    Some(Request { sources, user, fingerprint })
+}
 
-    let file = file(data, &facts.project);
-    if !refresh
-        && let Some(stored) = store::read::<Briefing>(&file)?
-        && stored.fingerprint == fingerprint
-    {
-        return Ok(Some(stored));
-    }
+pub fn stored(llm: &Llm, data: &Path, facts: &Facts) -> Result<Option<Stored>> {
+    let briefing: Option<Briefing> = store::read(&file(data, &facts.project))?;
+    Ok(briefing.map(|briefing| {
+        let current = request(llm, facts).is_some_and(|r| r.fingerprint == briefing.fingerprint);
+        Stored { briefing, current }
+    }))
+}
+
+/// Asks the LLM for a new briefing and stores it.
+pub fn write(llm: &Llm, data: &Path, facts: &Facts) -> Result<Option<Briefing>> {
+    let Some(Request { sources, user, fingerprint }) = request(llm, facts) else { return Ok(None) };
     let reply = llm::ask(llm, SYSTEM, &user, schema(&sources))?;
     let answer: Answer =
         serde_json::from_str(&reply).context("the LLM's briefing is not in the agreed format")?;
@@ -116,7 +136,7 @@ pub fn briefing(llm: &Llm, data: &Path, facts: &Facts, refresh: bool) -> Result<
         last: resolve(answer.last, &sources),
         next: next.take(STEPS).collect(),
     };
-    store::write(&file, &briefing)?;
+    store::write(&file(data, &facts.project), &briefing)?;
     Ok(Some(briefing))
 }
 
