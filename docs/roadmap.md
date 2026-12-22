@@ -27,10 +27,11 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Not tried yet: anything on Linux.
 
 - Milestone 4 is installed, and the user tried its buttons in Tern and Ghostty: they work. After that came
-  opencode, Hermes, and showing tmux sessions in the chosen terminal; this version is not installed yet.
+  opencode, Hermes, and showing tmux sessions in the chosen terminal: installed, but not yet tried by the user.
+- The user plans to install Hermes on this Mac. Check its sessions, resuming and finding it against real data then.
 
-**Next:** install the new version with the user's OK. Then discuss milestone 5 with the user. Also see whether the
-weekly reminder arrives by itself, the only open box of milestones 1 to 3.
+**Next:** discuss milestone 5 with the user. Also see whether the weekly reminder arrives by itself, the only open
+box of milestones 1 to 3.
 
 ## Milestone 1: a real Mac app
 
