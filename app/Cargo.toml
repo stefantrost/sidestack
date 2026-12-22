@@ -1,0 +1,12 @@
+[package]
+name = "sidestack-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "sidestack"
+path = "src/main.rs"
+
+[dependencies]
+rune.workspace = true
+rune-kit.workspace = true
