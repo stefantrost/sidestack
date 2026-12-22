@@ -1,0 +1,14 @@
+{
+  "fill": { "automatic-gradient": "display-p3:0.17000,0.24000,0.52000,1.00000" },
+  "groups": [
+    {
+      "layers": [
+        { "image-name": "side.svg", "name": "side" },
+        { "image-name": "stack.svg", "name": "stack" }
+      ],
+      "shadow": { "kind": "neutral", "opacity": 0.5 },
+      "translucency": { "enabled": false, "value": 0.5 }
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}

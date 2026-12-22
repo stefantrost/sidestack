@@ -12,6 +12,8 @@ It only reads your projects. It uses git, READMEs and plans, and sessions from C
     cargo run --release -- show my-app --facts   # the same without the LLM
     cargo run --release -p sidestack-app         # the window
 
+`scripts/bundle.sh` builds the window as a Mac app, `target/Sidestack.app`. It needs Xcode.
+
 In the window, ⌘R reads your projects again. It also does that when you switch back to it.
 
 ## Settings
@@ -31,7 +33,7 @@ In the window, ⌘R reads your projects again. It also does that when you switch
     }
 
 Every folder directly inside a group is a project. To have Claude write the summaries with your Claude
-Code login, set `"provider": "claude-code"`, `"model": "claude-sonnet-5-6"` and `"allow_remote": true`.
+Code login (never with an API key), set `"provider": "claude-code"`, `"model": "claude-sonnet-5-6"` and `"allow_remote": true`.
 Summaries then send session excerpts, commit messages, names of uncommitted files, plans and docs to
 Anthropic. What looks like a password or key is removed first, but that can miss some.
 

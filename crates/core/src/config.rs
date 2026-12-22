@@ -36,6 +36,10 @@ pub struct Llm {
     pub api_key_env: Option<String>,
     /// `claude-code`: name or path of the command.
     pub command: String,
+    /// `claude-code`: run the command through the user's login shell. Apps started from the Dock
+    /// need it: they don't get the search path and login token set in the shell's profile.
+    #[serde(skip)]
+    pub login_shell: bool,
     /// Project data only leaves this computer when this is true.
     pub allow_remote: bool,
 }
@@ -59,6 +63,7 @@ impl Default for Llm {
             reasoning_effort: Some("none".into()),
             api_key_env: None,
             command: "claude".into(),
+            login_shell: false,
             allow_remote: false,
         }
     }

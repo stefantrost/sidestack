@@ -1578,6 +1578,7 @@ dependencies = [
  "jiff",
  "rune",
  "rune-kit",
+ "serde",
  "sidestack-core",
  "tempfile",
 ]

@@ -10,11 +10,11 @@ pub mod git;
 pub mod llm;
 pub mod project;
 pub mod sessions;
-mod store;
+pub mod store;
 pub mod summary;
 pub mod text;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use jiff::Timestamp;
@@ -41,6 +41,11 @@ impl Sidestack {
 
     pub fn new(config: Config, home: PathBuf, data: PathBuf) -> Sidestack {
         Sidestack { config, home, data }
+    }
+
+    /// Where Sidestack keeps its own files.
+    pub fn data(&self) -> &Path {
+        &self.data
     }
 
     pub fn projects(&self) -> Result<Vec<Project>> {

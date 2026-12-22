@@ -18,27 +18,26 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   and a window with the project list and briefings.
 - The user's config uses Claude Sonnet 5.6 for summaries. Checked by hand on three projects:
   good, with one wrong ticket number. The local Qwen model presents old news as current.
-- Not tried yet: writing a summary by clicking in the real window (only with scripted clicks and a
-  stand-in for Claude), and anything on Linux.
-- The app only starts from a terminal. It has no icon, no menu and is not installed.
+- `scripts/bundle.sh` builds `target/Sidestack.app` with icon, menu bar and remembered window position.
+  It is not installed in Applications yet; that needs the user's OK.
+- Not tried yet: anything on Linux.
 
-**Next:** milestone 1.
+**Next:** the user tries the open box of milestone 1, then milestone 2.
 
 ## Milestone 1: a real Mac app
 
 After this, the user starts Sidestack from Applications or the Dock like any other app.
 
-- [ ] An app icon in the repository
-- [ ] One command builds `Sidestack.app`, signed for this Mac
-- [ ] Summaries work when started from the Dock, where `claude` is not on the search path
-- [ ] A normal menu bar: About, Refresh, Close, Quit
-- [ ] The window reopens where it was, at the same size
+- [x] An app icon in the repository
+- [x] One command builds `Sidestack.app`, signed for this Mac
+- [x] Summaries work when started from the Dock (tried with the Dock's environment, not in the bundle)
+- [ ] A normal menu bar: About, Refresh, Close, Quit (the menus are there; choosing items is not tried)
+- [x] The window reopens where it was, at the same size
 
 Done when: opened with a double click, it lists the projects and writes a summary.
 
-Pointers: `rune bundle` (from Rune's `rune-cli`, not installed yet) takes `--id`, `--icon` and
-`--sign-identity -`. Menus: `App::menu_item`. Window: `App::on_placement`, `App::window_placement`.
-Command lookup: `llm.command` in `crates/core/src/llm.rs`.
+Found out: macOS does not let agents script other apps' menus and windows here, so menu items need the
+user or a test. A full release build takes about 6 minutes, later ones seconds.
 
 ## Milestone 2: the top bar icon
 
@@ -69,7 +68,7 @@ After this, the user hears about forgotten projects without opening anything.
 
 Done when: a reminder arrives from the installed app and its click opens the right project.
 
-Pointers: the `rune-notify` crate, which needs the signed bundle from milestone 1. Choose projects with
+Pointers: the `rune-notify` crate, which needs the bundle from `scripts/bundle.sh`. Choose projects with
 code from facts, so no data is sent anywhere without being asked.
 
 ## Later, not planned in detail

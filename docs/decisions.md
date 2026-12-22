@@ -43,3 +43,12 @@ would otherwise send every project to Claude. The command writes one when it is 
 `AGENTS.md` stays short and points to the rest, one roadmap holds state and plan, one log holds decisions.
 Checkboxes and the name `docs/roadmap.md` let Sidestack read its own plan. Split the log into `docs/adr/`,
 as in another project of the user, when it gets too long to read in one go.
+
+## 11. The app runs `claude` through the login shell, and never with an API key (agent, 2026-12-22)
+The user's Claude login is a token in `~/.zprofile`, which apps started from the Dock don't read. Running
+the command through the login shell gets it without storing it. The same file sets `ANTHROPIC_API_KEY`, which
+Claude Code may prefer and bill per use, so Sidestack always removes it for its own calls.
+
+## 12. Our own bundle script (agent, 2026-12-22)
+`rune bundle` would need another tool built from Rune's source. For one Mac, a property list, two copies and
+an ad-hoc signature do the same. Consider `rune bundle` again for Linux packages or for giving the app away.

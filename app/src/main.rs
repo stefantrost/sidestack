@@ -1,8 +1,9 @@
+mod placement;
 mod state;
 mod terminal;
 mod view;
 
-use rune::{AppSpec, Chrome, KeyEvent, Tx};
+use rune::{AppSpec, Chrome, KeyEvent, MenuItem, Shortcut, Tx};
 use rune_kit::shell;
 use sidestack_core::Sidestack;
 
@@ -22,22 +23,44 @@ fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
 fn app(state: App) -> rune::App<App> {
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 17.0)), drag_regions: true };
     let outbox = state.outbox();
+    let placement = state.placement;
+    let mut refresh = MenuItem::new("Refresh", |s: &mut App, _| s.scan()).menu("View");
+    if let Ok(shortcut) = "mod+r".parse::<Shortcut>() {
+        refresh = refresh.key_equivalent(shortcut);
+    }
     let spec = AppSpec {
         setup: Some(App::start),
         poll: Some(|s, _, _| s.receive()),
         on_key: Some(on_key),
         ..AppSpec::new("Sidestack", (1040.0, 680.0), || unreachable!("started with a state"), view::view)
     };
-    spec.with_state(state).chrome(chrome).on_window_focus(move |event| {
-        if event.focused() {
-            // Fails only when the window is gone. The focus change itself draws the next frame.
-            let _ = outbox.send(News::Focused);
-        }
-    })
+    let app = spec
+        .with_state(state)
+        .chrome(chrome)
+        .menu_item(refresh)
+        .on_placement(|s, placement, _| {
+            s.placement = Some(placement);
+            false
+        })
+        .on_quit(|s, _| s.quit())
+        .on_window_focus(move |event| {
+            if event.focused() {
+                // Fails only when the window is gone. The focus change itself draws the next frame.
+                let _ = outbox.send(News::Focused);
+            }
+        });
+    match placement {
+        Some(placement) => app.window_placement(placement),
+        None => app,
+    }
 }
 
 fn main() {
-    app(App::new(Sidestack::load(), terminal::open)).run();
+    let sidestack = Sidestack::load().map(|mut sidestack| {
+        sidestack.config.llm.login_shell = true;
+        sidestack
+    });
+    app(App::new(sidestack, terminal::open)).run();
 }
 
 #[cfg(all(test, unix))]
@@ -121,10 +144,11 @@ mod tests {
         }
     }
 
-    const REPLY: &str = r#"echo '{"structured_output": {
-        "state": {"text": "Half done.", "sources": ["S1"]},
-        "last": {"text": "Planned it.", "sources": ["S1"]},
-        "next": [{"text": "Ship it soon", "source": "S1"}]}}'"#;
+    const REPLY: &str = concat!(
+        r#"echo '{"structured_output": {"state": {"text": "Half done.", "sources": ["S1"]}, "#,
+        r#""last": {"text": "Planned it.", "sources": ["S1"]}, "#,
+        r#""next": [{"text": "Ship it soon", "source": "S1"}]}}'"#,
+    );
 
     #[test]
     fn a_summary_is_written_on_request_and_marked_once_the_project_changes() {

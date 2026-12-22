@@ -385,7 +385,13 @@ fn claude_writes_briefings_only_when_allowed_and_its_errors_are_reported() {
     let part = json!({"text": "Fine.", "sources": ["S1"]});
     let reply = json!({"is_error": false, "structured_output": {"state": part, "last": part, "next": []}});
     let seen = world.dir.path().join("seen");
-    let good = command("good", &format!("cat > '{}'; echo '{reply}'", seen.display()));
+    let good = command(
+        "good",
+        &format!(
+            r#"[ -z "$ANTHROPIC_API_KEY" ] || exit 1; cat > '{}'; echo noise; echo '{reply}'"#,
+            seen.display()
+        ),
+    );
     // Quits without reading its input, as a logged-out `claude` may.
     let bad = command("bad", r#"echo '{"is_error": true, "result": "Please log in"}'; exit 1"#);
     let facts = world.facts("personal/app");
@@ -400,6 +406,10 @@ fn claude_writes_briefings_only_when_allowed_and_its_errors_are_reported() {
         (briefing.state.text.as_str(), &briefing.state.sources[..]),
         ("Fine.", &["TODO.md".into()][..])
     );
+    assert!(fs::read_to_string(&seen).unwrap().contains("ship it"));
+    fs::remove_file(&seen).unwrap();
+    world.sidestack.config.llm.login_shell = true;
+    assert!(world.sidestack.briefing(&facts, true).unwrap().is_some());
     assert!(fs::read_to_string(seen).unwrap().contains("ship it"));
 
     world.sidestack.config.llm.command = bad;

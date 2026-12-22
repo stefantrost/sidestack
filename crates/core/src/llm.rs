@@ -15,6 +15,8 @@ use crate::text;
 
 const CONNECT: Duration = Duration::from_secs(3);
 const ANSWER: Duration = Duration::from_secs(300);
+const API_KEY: &str = "ANTHROPIC_API_KEY";
+const DEFAULT_SHELL: &str = if cfg!(target_os = "macos") { "/bin/zsh" } else { "/bin/sh" };
 
 #[derive(Deserialize)]
 struct Reply {
@@ -51,7 +53,11 @@ fn ask_claude(llm: &Llm, system: &str, user: &str, schema: Value) -> Result<Stri
     if !llm.allow_remote {
         bail!("Claude is not on this computer; set llm.allow_remote to send project data there");
     }
-    let mut child = Command::new(&llm.command)
+    let mut command =
+        if llm.login_shell { through_login_shell(&llm.command) } else { Command::new(&llm.command) };
+    let mut child = command
+        // With a key, usage may be billed separately instead of using the user's login.
+        .env_remove(API_KEY)
         .args(["--print", "--output-format", "json", "--no-session-persistence"])
         // A plain question: no tools, and none of the user's instructions, hooks or servers.
         .args(["--safe-mode", "--strict-mcp-config", "--tools", ""])
@@ -74,7 +80,8 @@ fn ask_claude(llm: &Llm, system: &str, user: &str, schema: Value) -> Result<Stri
         (status, out.join().unwrap_or_default(), err.join().unwrap_or_default())
     });
     let status = status?;
-    let reply: Option<ClaudeReply> = serde_json::from_str(&out).ok();
+    // The answer is one line. A shell profile may have printed others before it.
+    let reply: Option<ClaudeReply> = out.lines().rev().find_map(|line| serde_json::from_str(line).ok());
     match reply {
         Some(ClaudeReply { is_error: false, structured_output: Some(answer), .. }) if status.success() => {
             Ok(answer.to_string())
@@ -84,6 +91,16 @@ fn ask_claude(llm: &Llm, system: &str, user: &str, schema: Value) -> Result<Stri
             bail!("claude gave no briefing ({status}): {}", text::clip(text::clean(&detail).trim(), 300))
         }
     }
+}
+
+fn through_login_shell(program: &str) -> Command {
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    // Other shells, such as fish, don't understand the line below.
+    let known = ["zsh", "bash", "ksh", "sh"].iter().any(|name| shell.ends_with(&format!("/{name}")));
+    let mut command = Command::new(if known { &shell } else { DEFAULT_SHELL });
+    // The profile may set the key again.
+    command.args(["-lc", &format!(r#"unset {API_KEY}; exec "$0" "$@""#), program]);
+    command
 }
 
 fn drain(pipe: Option<impl Read>) -> String {

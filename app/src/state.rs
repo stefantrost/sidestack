@@ -8,9 +8,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use anyhow::Result;
 use jiff::Timestamp;
-use rune::Waker;
+use rune::{Waker, WindowPlacement};
 use rune_kit::shell::PaneState;
 use sidestack_core::{Briefing, Facts, Sidestack, Stored};
+
+use crate::placement;
 
 pub type Launch = fn(&Path) -> io::Result<()>;
 
@@ -46,6 +48,8 @@ pub struct App {
     pub error: Option<String>,
     /// When the facts were read.
     pub now: Timestamp,
+    /// Where the window is, to reopen it there.
+    pub placement: Option<WindowPlacement>,
     sidestack: Option<Arc<Sidestack>>,
     open_terminal: Launch,
     scanning: bool,
@@ -72,6 +76,7 @@ impl App {
             failed: HashMap::new(),
             error,
             now: Timestamp::now(),
+            placement: sidestack.as_ref().and_then(|s| placement::load(s.data())),
             sidestack,
             open_terminal,
             scanning: false,
@@ -85,6 +90,14 @@ impl App {
     pub fn start(&mut self, waker: Waker) {
         self.waker = Some(waker);
         self.scan();
+    }
+
+    pub fn quit(&mut self) {
+        if let (Some(sidestack), Some(placement)) = (&self.sidestack, &self.placement)
+            && let Err(e) = placement::save(sidestack.data(), placement)
+        {
+            eprintln!("sidestack: {e:#}");
+        }
     }
 
     pub fn outbox(&self) -> Sender<News> {
