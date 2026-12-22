@@ -26,8 +26,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   "NotificationCenter" AND eventMessage CONTAINS "sidestack"'`. "displaying as banner" means it was shown.
 - Not tried yet: anything on Linux.
 
-**Next:** see whether the weekly reminder arrives by itself, the only open box of milestones 1 to 3. Then agree
-with the user on milestone 4, from the list under "Later".
+**Next:** milestone 4. Also see whether the weekly reminder arrives by itself, the only open box of milestones
+1 to 3.
 
 ## Milestone 1: a real Mac app
 
@@ -76,9 +76,34 @@ Pointers: `crates/core/src/reminder.rs` decides when and what, `app/src/state.rs
 "Show one now" in the settings sends one without counting it as the weekly one. macOS asks for permission at
 the first notification. Notifications only work from the app bundle.
 
+## Milestone 4: continue where you left off
+
+After this, one click in Sidestack puts the user back to work on a project. They mostly want a coding agent,
+in Tern, and use nvim as editor.
+
+- [ ] Continue the project's last agent session in a new Tern tab
+- [ ] Start a new omp session in the project
+- [ ] Open the project in nvim
+- [ ] Open the repository page, when there is a remote
+
+Proposed, not agreed yet:
+
+- Go to the agent's tab when one is already running in the project, instead of starting a second one
+- Show in the list which projects have an agent working or waiting for the user
+- Give a new session Sidestack's summary, so it knows where the project stands
+
+Done when: the user gets from a project in Sidestack to its last conversation with one click.
+
+Found out (2026-12-22, Tern 1.0.2, omp 19.8.9): `tern docs` is the manual. `tern agents --json` lists running
+agents with folder, state and omp session file, also from outside Tern. It covers every project, so drop those
+outside the groups at once, before looking at anything but the folder. By the manual, not tried:
+`tern new tab --cwd DIR -- COMMAND` and `tern focus BLOCK`. `omp --resume` takes an id or a path,
+`claude --resume` an id. `sessions.json` is keyed by transcript path but holds no ids. Of 27 sessions, 23
+are Claude Code's. The terminal button still opens Ghostty.
+
 ## Later, not planned in detail
 
-- [ ] Actions per project from a config of Sidestack's own: open editor, open repository page, resume the last agent session
+- [ ] Sidestack inside Tern, as a plugin
 - [ ] Tickets of the user's own ticket system as a plan source: one project moved there, and its `tickets/` folder
       is frozen
 - [ ] GitHub repositories that aren't cloned, only ones the user picks
