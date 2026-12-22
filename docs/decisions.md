@@ -52,3 +52,7 @@ Claude Code may prefer and bill per use, so Sidestack always removes it for its 
 ## 12. Our own bundle script (agent, 2026-12-22)
 `rune bundle` would need another tool built from Rune's source. For one Mac, a property list, two copies and
 an ad-hoc signature do the same. Consider `rune bundle` again for Linux packages or for giving the app away.
+
+## 13. The top bar lists work at risk (user, 2026-12-22)
+Its menu shows up to five active or cooling projects whose work exists only on this computer: no git, no
+remote, or unpushed commits. `Facts::work_at_risk` decides. Dormant projects are left to the weekly reminder.

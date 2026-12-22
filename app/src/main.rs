@@ -1,6 +1,7 @@
 mod placement;
 mod state;
 mod terminal;
+mod tray;
 mod view;
 
 use rune::{AppSpec, Chrome, KeyEvent, MenuItem, Shortcut, Tx};
@@ -38,6 +39,9 @@ fn app(state: App) -> rune::App<App> {
         .with_state(state)
         .chrome(chrome)
         .menu_item(refresh)
+        // The icon in the top bar stays when the window is closed.
+        .keep_running()
+        .release_gpu_when_closed()
         .on_placement(|s, placement, _| {
             s.placement = Some(placement);
             false
@@ -60,7 +64,16 @@ fn main() {
         sidestack.config.llm.login_shell = true;
         sidestack
     });
-    app(App::new(sidestack, terminal::open)).run();
+    let app = app(App::new(sidestack, terminal::open));
+    // Debug builds can draw the window to a file. That needs no icon.
+    if !std::env::args().any(|arg| arg == "--snap") {
+        let handle = app.handle();
+        match tray::new(handle.clone()) {
+            Ok(tray) => app.handle().update(|s, _| s.attach(tray, handle)),
+            Err(e) => eprintln!("sidestack: no icon in the top bar: {e}"),
+        }
+    }
+    app.run();
 }
 
 #[cfg(all(test, unix))]
@@ -72,7 +85,7 @@ mod tests {
     use std::time::{Duration, Instant};
     use std::{fs, io, thread};
 
-    use rune::{Env, Runtime};
+    use rune::{Env, Runtime, TrayItem};
     use sidestack_core::Config;
     use sidestack_core::config::Provider;
     use tempfile::TempDir;
@@ -165,6 +178,47 @@ mod tests {
         window.rt.state.scan();
         window.until("the change", |s| s.stored.values().any(|b| !b.current));
         assert!(window.shows("The project changed since this summary.") && window.shows("Half done."));
+    }
+
+    #[test]
+    fn the_top_bar_menu_lists_work_at_risk() {
+        let mut window = Window::open(REPLY, record);
+        let labels = |s: &App| -> Vec<String> {
+            let label = |item: TrayItem| match item {
+                TrayItem::Action { label, .. } => Some(label),
+                TrayItem::Check { label, checked, .. } => Some(format!("{label} {checked}")),
+                _ => None,
+            };
+            tray::menu(s).into_iter().filter_map(label).collect()
+        };
+        window.until("the login item", |s| s.login.is_some());
+        let mut shown = labels(&window.rt.state);
+        shown[1..3].sort();
+        assert_eq!(
+            shown,
+            [
+                "Work that could get lost",
+                "alpha: no git",
+                "zeta: no git",
+                "Open Sidestack",
+                "Start at Login false",
+                "Quit Sidestack"
+            ]
+        );
+
+        for i in 0..5 {
+            let dir = window.home.path().join(format!("Projects/personal/p{i}"));
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("a"), "").unwrap();
+        }
+        window.rt.state.scan();
+        window.until("the new projects", |s| s.projects.as_ref().is_some_and(|p| p.len() == 7));
+        assert_eq!(labels(&window.rt.state)[6], "2 more in Sidestack");
+
+        fs::remove_dir_all(window.home.path().join("Projects")).unwrap();
+        window.rt.state.scan();
+        window.until("the empty list", |s| s.projects.as_ref().is_some_and(Vec::is_empty));
+        assert_eq!(labels(&window.rt.state)[0], "No work at risk in recent projects");
     }
 
     #[test]

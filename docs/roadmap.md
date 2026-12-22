@@ -18,11 +18,11 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   and a window with the project list and briefings.
 - The user's config uses Claude Sonnet 5.6 for summaries. Checked by hand on three projects:
   good, with one wrong ticket number. The local Qwen model presents old news as current.
-- `scripts/bundle.sh` builds `target/Sidestack.app` with icon, menu bar and remembered window position.
-  It is not installed in Applications yet; that needs the user's OK.
+- Installed in Applications, with an icon in the top bar that stays when the window is closed.
+  `scripts/bundle.sh --install` updates it; Sidestack must not be running.
 - Not tried yet: anything on Linux.
 
-**Next:** the user tries the open box of milestone 1, then milestone 2.
+**Next:** the user tries the open boxes of milestones 1 and 2, then milestone 3.
 
 ## Milestone 1: a real Mac app
 
@@ -43,19 +43,18 @@ user or a test. A full release build takes about 6 minutes, later ones seconds.
 
 After this, Sidestack is always one click away, even with its window closed.
 
-- [ ] An icon in the top bar that suits light and dark
-- [ ] Its menu lists the projects that need attention; choosing one opens it in the window
-- [ ] The menu has Open Sidestack, Start at Login (off by default) and Quit
-- [ ] Closing the window keeps the icon; opening again shows current facts
-- [ ] No measurable CPU use while the window is closed
+- [x] An icon in the top bar that suits light and dark
+- [ ] Its menu lists the projects that need attention; choosing one opens it in the window (tested without
+      the real menu)
+- [ ] The menu has Open Sidestack, Start at Login (off by default) and Quit (turning on Start at Login is
+      not tried)
+- [x] Closing the window keeps the icon; opening again brings the window back in the same place
+- [x] No measurable CPU use while the window is closed
 
 Done when: the window can be closed and reopened from the icon all day without restarting the app.
 
-Open question: which projects "need attention"? Proposal: active or cooling ones where work could get lost
-(no git, no remote, unpushed commits), at most five.
-
-Pointers: `rune::Tray`, `TraySpec`, `App::keep_running`, `App::release_gpu_when_closed`,
-`rune::login_item`. Rune's `examples/background` does nearly all of this.
+Found out: new icons appear at the far left of the top bar's icons. To test closing and reopening the real
+window, build a throwaway version that calls `AppHandle::close` and `open` from a thread.
 
 ## Milestone 3: the weekly reminder
 
@@ -83,6 +82,7 @@ code from facts, so no data is sent anywhere without being asked.
 
 ## Known problems
 
+- Starting at login also opens the window. Rune can't tell a login start from a normal one.
 - Closing the app while a summary is being written loses that summary.
 - A session from a deleted folder whose name looks like a group, such as `techscene-x`, is opened before
   it is recognized and dropped.

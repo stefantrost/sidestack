@@ -1,7 +1,14 @@
 #!/bin/sh
 # Builds target/Sidestack.app, signed for this Mac only. Needs Xcode for the icon.
+# With --install, also copies it to /Applications.
 set -eu
 cd "$(dirname "$0")/.."
+
+installed=/Applications/Sidestack.app
+if [ "${1:-}" = --install ] && pgrep -qf "$installed/Contents/MacOS/"; then
+    echo "Sidestack is running. Quit it first." >&2
+    exit 1
+fi
 
 cargo build --release -p sidestack-app
 version=$(cargo pkgid -p sidestack-app | sed 's/.*[#@]//')
@@ -18,3 +25,9 @@ xcrun actool app/macos/Sidestack.icon --compile "$app/Contents/Resources" --app-
 [ -f "$app/Contents/Resources/Sidestack.icns" ] || { cat target/icon.log; exit 1; }
 codesign --force --sign - "$app"
 echo "Built $app"
+
+if [ "${1:-}" = --install ]; then
+    rm -rf "$installed"
+    ditto "$app" "$installed"
+    echo "Installed $installed"
+fi

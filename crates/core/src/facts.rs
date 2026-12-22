@@ -50,6 +50,15 @@ impl Facts {
         let git = self.git.as_ref().is_some_and(|g| !g.commits.is_empty() || !g.changed.is_empty());
         git || !self.sessions.is_empty() || !self.plans.is_empty() || self.doc.is_some()
     }
+
+    /// Whether the project was worked on lately and that work exists only on this computer.
+    pub fn work_at_risk(&self) -> bool {
+        let only_here = match &self.git {
+            Some(git) => !git.has_remote || git.unpushed > 0,
+            None => self.problems.is_empty(),
+        };
+        only_here && matches!(self.status, Status::Active | Status::Cooling)
+    }
 }
 
 /// Facts for `projects` and for vanished projects found in `sessions`, most active first.

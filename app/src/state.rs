@@ -8,11 +8,12 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use anyhow::Result;
 use jiff::Timestamp;
-use rune::{Waker, WindowPlacement};
+use rune::login_item::{self, LoginItemError, LoginItemStatus};
+use rune::{AppHandle, Tray, TrayItem, Waker, WindowPlacement};
 use rune_kit::shell::PaneState;
 use sidestack_core::{Briefing, Facts, Sidestack, Stored};
 
-use crate::placement;
+use crate::{placement, tray};
 
 pub type Launch = fn(&Path) -> io::Result<()>;
 
@@ -23,6 +24,7 @@ pub enum News {
         result: Result<Option<Briefing>>,
     },
     TerminalFailed(io::Error),
+    Login(Result<LoginItemStatus, LoginItemError>),
     /// The window came to the front: projects may have changed meanwhile.
     Focused,
 }
@@ -50,6 +52,12 @@ pub struct App {
     pub now: Timestamp,
     /// Where the window is, to reopen it there.
     pub placement: Option<WindowPlacement>,
+    /// Whether the app starts at login. `None` until known.
+    pub login: Option<LoginItemStatus>,
+    /// The icon in the top bar and the menu it shows. `None` in tests.
+    tray: Option<(Tray, Vec<TrayItem>)>,
+    /// Shows the window when something needs the user. `None` in tests.
+    handle: Option<AppHandle<App>>,
     sidestack: Option<Arc<Sidestack>>,
     open_terminal: Launch,
     scanning: bool,
@@ -77,6 +85,9 @@ impl App {
             error,
             now: Timestamp::now(),
             placement: sidestack.as_ref().and_then(|s| placement::load(s.data())),
+            login: None,
+            tray: None,
+            handle: None,
             sidestack,
             open_terminal,
             scanning: false,
@@ -90,6 +101,28 @@ impl App {
     pub fn start(&mut self, waker: Waker) {
         self.waker = Some(waker);
         self.scan();
+        self.background("check login items", || Some(News::Login(Ok(login_item::status()))));
+    }
+
+    pub fn attach(&mut self, tray: Tray, handle: AppHandle<App>) {
+        self.tray = Some((tray, Vec::new()));
+        self.handle = Some(handle);
+        self.update_tray();
+    }
+
+    fn update_tray(&mut self) {
+        let menu = tray::menu(self);
+        if let Some((tray, shown)) = &mut self.tray
+            && *shown != menu
+        {
+            tray.set_menu(menu.clone());
+            *shown = menu;
+        }
+    }
+
+    pub fn toggle_login(&mut self) {
+        let enable = !self.login.is_some_and(LoginItemStatus::is_enabled);
+        self.background("change login items", move || Some(News::Login(login_item::set_enabled(enable))));
     }
 
     pub fn quit(&mut self) {
@@ -180,6 +213,25 @@ impl App {
                 News::Focused if !self.scanning => self.scan(),
                 News::Focused => {}
                 News::TerminalFailed(e) => self.error = Some(format!("Can't open a terminal: {e}")),
+                News::Login(result) => {
+                    let asked = self.login.is_some();
+                    let problem = match result {
+                        Ok(status) => {
+                            self.login = Some(status);
+                            (status == LoginItemStatus::RequiresApproval).then(|| {
+                                "Allow Sidestack in System Settings under General, Login Items.".to_owned()
+                            })
+                        }
+                        Err(e) => Some(format!("Can't change login items: {e}")),
+                    };
+                    // The menu can't show it, and the window may be closed.
+                    if let Some(problem) = problem.filter(|_| asked) {
+                        self.error = Some(problem);
+                        if let Some(handle) = &self.handle {
+                            handle.open();
+                        }
+                    }
+                }
                 News::Written { key, result } => {
                     self.writing.remove(&key);
                     match result {
@@ -205,6 +257,9 @@ impl App {
                     }
                 }
             }
+        }
+        if changed {
+            self.update_tray();
         }
         changed
     }

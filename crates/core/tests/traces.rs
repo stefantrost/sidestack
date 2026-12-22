@@ -134,6 +134,28 @@ fn git_facts_cover_new_repositories_renames_and_unpushed_commits() {
 }
 
 #[test]
+fn work_is_at_risk_when_it_is_recent_and_only_here() {
+    let world = World::new();
+    let file = world.write("Projects/personal/app/a.txt", "a");
+    let dir = file.parent().unwrap();
+    assert!(world.facts("personal/app").work_at_risk());
+    let remote = world.dir.path().join("remote.git");
+    run_git(dir, &["init", "-qb", "main"]);
+    run_git(dir, &["add", "."]);
+    run_git(dir, &["commit", "-qm", "First"]);
+    assert!(world.facts("personal/app").work_at_risk());
+    run_git(dir, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+    run_git(dir, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    run_git(dir, &["push", "-qu", "origin", "main"]);
+    assert!(!world.facts("personal/app").work_at_risk());
+
+    let old = world.write("Projects/personal/old/a.txt", "a");
+    let then = std::time::SystemTime::now() - std::time::Duration::from_secs(90 * 86_400);
+    fs::File::options().write(true).open(old).unwrap().set_modified(then).unwrap();
+    assert!(!world.facts("personal/old").work_at_risk());
+}
+
+#[test]
 fn reading_a_repository_leaves_its_index_alone() {
     let world = World::new();
     let file = world.write("Projects/personal/app/a.txt", "a");
