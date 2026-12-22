@@ -15,6 +15,8 @@ This file is loaded into every session. Keep it under 60 lines and put detail in
 5. In the same commit, update `docs/roadmap.md`: tick only what you saw working, rewrite "Where it
    stands", and note anything the next session would otherwise have to find out again.
 6. Record a decision in `docs/decisions.md` when you choose between real alternatives.
+7. After a change to the app, run `scripts/bundle.sh --install`. It closes, updates and reopens the app on the
+   user's screen; the user wants that after every new version, without being asked.
 
 ## Checks
 
@@ -51,5 +53,5 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 
 - `sidestack show` without `--facts`, and the summary buttons in the app, send the user's data to Claude and
   use up their limit. For testing, use `--facts` or a stand-in LLM as the tests do.
-- Opening or closing the app on the user's screen, installing it, or changing login items or notifications.
+- Changing login items or notifications.
 - Pushing, adding a remote, or updating Rune.

@@ -12,7 +12,7 @@ It only reads your projects. It uses git, READMEs and plans, and sessions from C
     cargo run --release -- show my-app --facts   # the same without the LLM
     cargo run --release -p sidestack-app         # the window
 
-`scripts/bundle.sh --install` builds the window as a Mac app and copies it to Applications. It needs Xcode.
+`scripts/bundle.sh --install` builds the window as a Mac app, copies it to Applications and opens it. It needs Xcode.
 The app keeps an icon in the top bar when its window is closed. Quit it from there or with ⌘Q.
 
 In the window, ⌘R reads your projects again. It also does that when you switch back to it.

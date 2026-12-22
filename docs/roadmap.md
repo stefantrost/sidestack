@@ -19,7 +19,7 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - The user's config uses Claude Sonnet 5.6 for summaries. Checked by hand on three projects:
   good, with one wrong ticket number. The local Qwen model presents old news as current.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
-  `scripts/bundle.sh --install` updates it; Sidestack must not be running.
+  `scripts/bundle.sh --install` updates and reopens it.
 - The user tried the menus, the top bar icon, the settings and clicking a notification in the installed app:
   all work. A weekly reminder came by itself on 2026-12-22 at 17:00, the time the user had set.
 - To see what macOS did with a notification: `/usr/bin/log show --last 15m --predicate 'process ==
@@ -32,13 +32,9 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   tried it and is fine with the window moving.
 - The user plans to install Hermes on this Mac. Check its sessions, resuming and finding it against real data then.
 
-- Milestone 5 is built and drawn on real projects, but not installed yet.
+- Milestone 5 is installed. The user has not said yet how the tabs work for them.
 
-**Next:** install the new version with the user's OK and have them try the tabs. Then milestone 6.
-
-After an install, open the app with a clean environment:
-`env -i HOME="$HOME" PATH=/usr/bin:/bin /usr/bin/open -a /Applications/Sidestack.app`. `open` hands its own
-environment to the app, and a leftover `SIDESTACK_DATA` once made it use a temporary data folder.
+**Next:** hear from the user about the tabs. Then milestone 6.
 
 ## Milestone 1: a real Mac app
 
