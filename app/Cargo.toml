@@ -3,10 +3,11 @@ name = "sidestack-app"
 version.workspace = true
 edition.workspace = true
 
-[[bin]]
-name = "sidestack"
-path = "src/main.rs"
-
 [dependencies]
+anyhow.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
+sidestack-core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

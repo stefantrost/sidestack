@@ -1,15 +1,14 @@
-mod projects;
 mod terminal;
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use projects::{GROUPS, Project};
 use rune::{AppSpec, Chrome, Cx, El, KeyEvent, ScrollSpec, Tx, col, text};
 use rune_kit::shell::{
     self, PaneState, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar,
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, MissingImage};
+use sidestack_core::{Project, Sidestack, docs};
 
 type Launch = fn(&Path) -> io::Result<()>;
 
@@ -23,13 +22,10 @@ struct App {
 }
 
 impl App {
-    fn new(root: &Path, open_terminal: Launch) -> App {
-        let (projects, error) = match projects::discover(root) {
+    fn new(projects: anyhow::Result<Vec<Project>>, open_terminal: Launch) -> App {
+        let (projects, error) = match projects {
             Ok(projects) => (projects, None),
-            Err(e) => (
-                Vec::new(),
-                Some(format!("Can't read {}: {e}", root.display())),
-            ),
+            Err(e) => (Vec::new(), Some(format!("Can't list projects: {e:#}"))),
         };
         let mut app = App {
             sidebar: PaneState::new(240.0).range(180.0, 400.0),
@@ -47,9 +43,9 @@ impl App {
 
     fn select(&mut self, index: usize) {
         self.selected = index;
-        (self.doc, self.error) = match self.projects[index].read_doc() {
-            Ok(doc) => (doc, None),
-            Err(e) => (None, Some(format!("Can't read this project's docs: {e}"))),
+        (self.doc, self.error) = match docs::main_doc(&self.projects[index].path) {
+            Ok(doc) => (doc.map(|d| d.text), None),
+            Err(e) => (None, Some(format!("Can't read this project's docs: {e:#}"))),
         };
     }
 
@@ -61,28 +57,23 @@ impl App {
 }
 
 fn init() -> App {
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    App::new(&home.join("Projects"), terminal::open)
+    App::new(Sidestack::load().and_then(|s| s.projects()), terminal::open)
 }
 
 fn sidebar(s: &App, k: &Kit) -> El {
     let mut sidebar = Sidebar::new().label("Projects");
-    for group in GROUPS {
-        let rows = s
-            .projects
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.group == group)
-            .map(|(i, p)| {
-                SidebarRow::new(p.name.clone())
-                    .selected(i == s.selected)
-                    .on_select(move |s: &mut App, _| s.select(i))
-                    .build(k)
-                    .key(p.key())
-            });
-        sidebar = sidebar.section(SidebarSection::new(group).rows(rows));
+    let mut index = 0;
+    for group in s.projects.chunk_by(|a, b| a.group == b.group) {
+        let rows = group.iter().map(|p| {
+            let i = index;
+            index += 1;
+            SidebarRow::new(p.name.clone())
+                .selected(i == s.selected)
+                .on_select(move |s: &mut App, _| s.select(i))
+                .build(k)
+                .key(p.key())
+        });
+        sidebar = sidebar.section(SidebarSection::new(group[0].group.clone()).rows(rows));
     }
     sidebar.build(k)
 }
@@ -96,11 +87,7 @@ fn page(s: &App, k: &Kit) -> El {
     let Some(project) = s.projects.get(s.selected) else {
         return body.child(line("No projects found.".into(), k.c.text_muted));
     };
-    body = body.child(
-        line(project.path.display().to_string(), k.c.text_faint)
-            .selectable(true)
-            .key("path"),
-    );
+    body = body.child(line(project.path.display().to_string(), k.c.text_faint).selectable(true).key("path"));
     body = match &s.doc {
         Some(doc) => body.child(
             Markdown::new(doc.as_str())
@@ -109,10 +96,7 @@ fn page(s: &App, k: &Kit) -> El {
                 .build(k)
                 .key("doc"),
         ),
-        None => body.child(line(
-            "No README or agent instructions in this project.".into(),
-            k.c.text_muted,
-        )),
+        None => body.child(line("No README or agent instructions in this project.".into(), k.c.text_muted)),
     };
     // Keyed by project, so each page starts at the top.
     let viewport = col()
@@ -120,9 +104,7 @@ fn page(s: &App, k: &Kit) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
+        .scroll(ScrollSpec { stick_bottom: false })
         .child(body);
     k.scroll_bar(viewport)
 }
@@ -158,11 +140,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
 }
 
 fn main() {
-    let chrome = Chrome {
-        full_size_content: true,
-        traffic_lights: Some((16.0, 17.0)),
-        drag_regions: true,
-    };
+    let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 17.0)), drag_regions: true };
     rune::App::new(AppSpec {
         on_key: Some(on_key),
         ..AppSpec::new("Sidestack", (1040.0, 680.0), init, view)
@@ -176,8 +154,11 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::fs;
+    use std::path::PathBuf;
 
     use rune::{Env, Runtime};
+    use sidestack_core::project;
+    use tempfile::TempDir;
 
     thread_local! {
         static OPENED: RefCell<Vec<PathBuf>> = const { RefCell::new(Vec::new()) };
@@ -192,84 +173,45 @@ mod tests {
         Err(io::Error::other("no such app"))
     }
 
-    fn fixture(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("sidestack-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        for dir in [
-            "personal/zeta",
-            "personal/Alpha",
-            "personal/.hidden",
-            "playground/empty",
-            "work/client",
-        ] {
-            fs::create_dir_all(root.join(dir)).unwrap();
+    fn runtime(open_terminal: Launch) -> (TempDir, Runtime<App>) {
+        let root = tempfile::tempdir().unwrap();
+        for dir in ["personal/zeta", "personal/Alpha", "playground/empty"] {
+            fs::create_dir_all(root.path().join(dir)).unwrap();
         }
-        fs::write(root.join("personal/notes.txt"), "not a project").unwrap();
-        fs::write(root.join("personal/zeta/AGENTS.md"), "agents").unwrap();
-        fs::write(root.join("personal/zeta/README.md"), "# Zeta").unwrap();
-        fs::write(root.join("personal/Alpha/CLAUDE.md"), "claude").unwrap();
-        root
-    }
-
-    fn runtime(app: App) -> Runtime<App> {
-        let mut rt = Runtime::new(
-            app,
-            view,
-            (1040.0, 680.0),
-            Env {
-                system_dark: true,
-                scale: 2.0,
-            },
-        );
+        fs::write(root.path().join("personal/zeta/README.md"), "# Zeta").unwrap();
+        fs::write(root.path().join("personal/Alpha/CLAUDE.md"), "claude").unwrap();
+        let projects = project::discover(root.path(), &["personal".into(), "playground".into()]);
+        let env = Env { system_dark: true, scale: 2.0 };
+        let mut rt = Runtime::new(App::new(projects, open_terminal), view, (1040.0, 680.0), env);
         rt.frame(0.0);
-        rt
+        (root, rt)
     }
 
     fn click(rt: &mut Runtime<App>, key: &str) {
-        let (x, y) = rt
-            .find(key)
-            .unwrap_or_else(|| panic!("{key} is not on screen"));
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is not on screen"));
         rt.pointer_down(x, y);
         rt.pointer_up(x, y);
         rt.frame(1.0 / 60.0);
     }
 
     #[test]
-    fn only_folders_in_side_project_groups_are_listed() {
-        let root = fixture("discover");
-        let keys: Vec<_> = projects::discover(&root)
-            .unwrap()
-            .iter()
-            .map(Project::key)
-            .collect();
-        assert_eq!(
-            keys,
-            ["personal/Alpha", "personal/zeta", "playground/empty"]
-        );
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn clicking_a_project_shows_its_best_doc_and_opens_its_terminal() {
-        let root = fixture("click");
-        let mut rt = runtime(App::new(&root, record));
+    fn clicking_a_project_shows_its_doc_and_opens_its_terminal() {
+        let (root, mut rt) = runtime(record);
         assert_eq!(rt.state.doc.as_deref(), Some("claude"));
         click(&mut rt, "personal/zeta");
         assert_eq!(rt.state.doc.as_deref(), Some("# Zeta"));
         click(&mut rt, "open-terminal");
-        assert_eq!(OPENED.take(), [root.join("personal/zeta")]);
+        assert_eq!(OPENED.take(), [root.path().join("personal/zeta")]);
         click(&mut rt, "playground/empty");
         assert_eq!(rt.state.doc, None);
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn failures_are_shown_on_the_page() {
-        let root = fixture("fail");
-        let mut rt = runtime(App::new(&root, refuse));
+        let (root, mut rt) = runtime(refuse);
         click(&mut rt, "open-terminal");
         assert!(rt.find("error").is_some());
-        fs::remove_dir_all(&root).unwrap();
+        root.close().unwrap();
         click(&mut rt, "personal/zeta");
         assert!(rt.find("error").is_some());
         assert_eq!(rt.state.doc, None);

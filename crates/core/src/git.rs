@@ -1,0 +1,132 @@
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+use jiff::Timestamp;
+use serde::Serialize;
+
+use crate::text;
+
+const COMMITS: &str = "12";
+
+#[derive(Debug, Default, Serialize)]
+pub struct Git {
+    /// `None` when HEAD is detached.
+    pub branch: Option<String>,
+    pub upstream: Option<String>,
+    pub ahead: u32,
+    pub behind: u32,
+    /// Changed and untracked paths, relative to the project.
+    pub changed: Vec<PathBuf>,
+    pub stashes: u32,
+    pub branches: usize,
+    pub has_remote: bool,
+    /// Commits on local branches that no remote has, as of the last fetch.
+    pub unpushed: u32,
+    /// Newest commit on any local branch.
+    pub last_commit: Option<Timestamp>,
+    /// Latest commits on HEAD, without merges.
+    pub commits: Vec<Commit>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Commit {
+    pub hash: String,
+    pub time: Timestamp,
+    pub subject: String,
+}
+
+/// Git facts of the repository rooted at `dir`, or `None` when it has none of its own.
+pub fn read(dir: &Path) -> Result<Option<Git>> {
+    if !dir.join(".git").exists() {
+        return Ok(None);
+    }
+    let mut git = Git::default();
+    let status = run(dir, &["status", "--porcelain=v2", "--branch", "--show-stash", "-z"])?;
+    let unborn = parse_status(&status, &mut git);
+    git.has_remote = !run(dir, &["remote"])?.is_empty();
+    if unborn {
+        return Ok(Some(git));
+    }
+
+    let heads =
+        run(dir, &["for-each-ref", "--sort=-committerdate", "--format=%(committerdate:unix)", "refs/heads"])?;
+    git.branches = heads.lines().count();
+    git.last_commit = heads.lines().next().map(parse_time).transpose()?;
+    let unpushed = run(dir, &["rev-list", "--count", "--branches", "--not", "--remotes"])?;
+    git.unpushed = unpushed.trim().parse().context("unexpected `git rev-list` output")?;
+    let log = run(dir, &["log", "--no-merges", "-n", COMMITS, "--format=%h%x1f%ct%x1f%s"])?;
+    for line in log.lines() {
+        let mut parts = line.splitn(3, '\u{1f}');
+        let (Some(hash), Some(time), Some(subject)) = (parts.next(), parts.next(), parts.next()) else {
+            bail!("unexpected `git log` output");
+        };
+        git.commits.push(Commit {
+            hash: hash.into(),
+            time: parse_time(time)?,
+            subject: text::clean(subject),
+        });
+    }
+    Ok(Some(git))
+}
+
+/// Fills in branch, stash and file facts. Returns whether the repository has no commits yet.
+fn parse_status(status: &str, git: &mut Git) -> bool {
+    let mut unborn = false;
+    let mut entries = status.split('\0');
+    while let Some(entry) = entries.next() {
+        let (kind, rest) = entry.split_once(' ').unwrap_or((entry, ""));
+        // Fields before the path: https://git-scm.com/docs/git-status#_changed_tracked_entries
+        let path = match kind {
+            "1" => rest.splitn(8, ' ').nth(7),
+            "2" => {
+                entries.next(); // the path it was renamed from
+                rest.splitn(9, ' ').nth(8)
+            }
+            "u" => rest.splitn(10, ' ').nth(9),
+            "?" => Some(rest),
+            "#" => {
+                match rest.split_once(' ') {
+                    Some(("branch.oid", "(initial)")) => unborn = true,
+                    Some(("branch.head", head)) if head != "(detached)" => git.branch = Some(head.into()),
+                    Some(("branch.upstream", upstream)) => git.upstream = Some(upstream.into()),
+                    Some(("branch.ab", counts)) => {
+                        let mut counts = counts.split(' ').map(|n| n[1..].parse().unwrap_or(0));
+                        git.ahead = counts.next().unwrap_or(0);
+                        git.behind = counts.next().unwrap_or(0);
+                    }
+                    Some(("stash", count)) => git.stashes = count.parse().unwrap_or(0),
+                    _ => {}
+                }
+                None
+            }
+            _ => None,
+        };
+        git.changed.extend(path.map(PathBuf::from));
+    }
+    unborn
+}
+
+fn parse_time(seconds: &str) -> Result<Timestamp> {
+    Ok(Timestamp::from_second(seconds.trim().parse()?)?)
+}
+
+fn run(dir: &Path, args: &[&str]) -> Result<String> {
+    let out = Command::new("git")
+        // Keep `status` from refreshing the index, and the repository's config from starting a
+        // file-watching program.
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["-c", "core.fsmonitor=false"])
+        .args(args)
+        .current_dir(dir)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_INDEX_FILE")
+        .output()
+        .context("can't run git")?;
+    if !out.status.success() {
+        let error = String::from_utf8_lossy(&out.stderr);
+        bail!("git {} failed: {}", args[0], text::clean(error.trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}

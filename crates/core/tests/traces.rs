@@ -1,0 +1,384 @@
+//! Sidestack against real files, repositories and a stand-in LLM server.
+
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+
+use jiff::{SignedDuration, Timestamp};
+use serde_json::{Value, json};
+use sidestack_core::{Config, Facts, Project, Sidestack, Status, docs, facts, git, project};
+use tempfile::TempDir;
+
+struct World {
+    dir: TempDir,
+    sidestack: Sidestack,
+}
+
+impl World {
+    fn new() -> World {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().to_owned();
+        fs::create_dir_all(home.join("Projects")).unwrap();
+        let sidestack = Sidestack::new(Config::default(), home.clone(), home.join("data"));
+        World { dir, sidestack }
+    }
+
+    fn write(&self, path: &str, text: &str) -> PathBuf {
+        let file = self.dir.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, text).unwrap();
+        file
+    }
+
+    /// A Claude Code transcript for `project`, one JSON value per line.
+    fn claude(&self, project: &str, id: &str, lines: &[Value]) -> PathBuf {
+        let cwd = self.dir.path().join("Projects").join(project);
+        let cwd = cwd.to_str().unwrap();
+        let folder: String = cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let text: String = lines
+            .iter()
+            .map(|line| {
+                let mut line = line.clone();
+                line["cwd"] = json!(cwd);
+                format!("{line}\n")
+            })
+            .collect();
+        self.write(&format!(".claude/projects/{folder}/{id}.jsonl"), &text)
+    }
+
+    fn scan(&self) -> Vec<Facts> {
+        self.sidestack.scan().unwrap()
+    }
+
+    fn facts(&self, key: &str) -> Facts {
+        self.scan().into_iter().find(|f| f.project.key() == key).unwrap_or_else(|| panic!("no {key}"))
+    }
+}
+
+fn user(time: &str, text: &str) -> Value {
+    json!({"type": "user", "timestamp": time, "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+}
+
+fn agent(time: &str, text: &str) -> Value {
+    json!({"type": "assistant", "timestamp": time, "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+}
+
+fn run_git(dir: &Path, args: &[&str]) {
+    let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+    let out = Command::new("git").args(identity).args(args).current_dir(dir).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+#[test]
+fn only_visible_folders_in_the_groups_are_projects() {
+    let world = World::new();
+    for file in
+        ["personal/zeta/a", "personal/Alpha/a", "personal/.hidden/a", "work/client/a", "personal/file"]
+    {
+        world.write(&format!("Projects/{file}"), "");
+    }
+    let keys: Vec<String> = world.sidestack.projects().unwrap().iter().map(Project::key).collect();
+    assert_eq!(keys, ["personal/Alpha", "personal/zeta"]);
+}
+
+#[test]
+fn a_shared_name_must_be_qualified() {
+    let project = |group: &str| Project { group: group.into(), name: "Twin".into(), path: PathBuf::new() };
+    let all = [project("a"), project("b")];
+    let error = project::find(&all, "twin", |p| p).unwrap_err().to_string();
+    assert!(error.contains("a/Twin or b/Twin"), "{error}");
+    assert_eq!(project::find(&all, "B/twin", |p| p).unwrap().group, "b");
+    assert!(project::find(&all, "nope", |p| p).is_err());
+}
+
+#[test]
+fn status_follows_the_days_since_the_last_activity() {
+    let now = Timestamp::now();
+    let status = |days: i64| facts::status(now - SignedDuration::from_hours(days * 24), now);
+    assert_eq!(status(13), Status::Active);
+    assert_eq!([status(14), status(60)], [Status::Cooling; 2]);
+    assert_eq!(status(61), Status::Dormant);
+}
+
+#[test]
+fn git_facts_cover_new_repositories_renames_and_unpushed_commits() {
+    let world = World::new();
+    let file = world.write("Projects/personal/app/old name.txt", "some content\n");
+    let dir = file.parent().unwrap();
+    assert!(git::read(dir).unwrap().is_none());
+
+    run_git(dir, &["init", "-q", "-b", "main"]);
+    let git = git::read(dir).unwrap().unwrap();
+    assert_eq!((git.branch.as_deref(), git.changed.len(), git.commits.len()), (Some("main"), 1, 0));
+
+    run_git(dir, &["add", "."]);
+    run_git(dir, &["commit", "-qm", "First"]);
+    let git = git::read(dir).unwrap().unwrap();
+    assert_eq!((git.has_remote, git.commits[0].subject.as_str()), (false, "First"));
+
+    let remote = world.dir.path().join("remote.git");
+    run_git(dir, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+    run_git(dir, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    run_git(dir, &["push", "-qu", "origin", "main"]);
+    run_git(dir, &["checkout", "-qb", "side"]);
+    run_git(dir, &["commit", "-qm", "Second", "--allow-empty"]);
+    run_git(dir, &["checkout", "-q", "main"]);
+    run_git(dir, &["mv", "old name.txt", "new name.txt"]);
+    let git = git::read(dir).unwrap().unwrap();
+    assert_eq!((git.has_remote, git.unpushed, git.ahead, git.branches), (true, 1, 0, 2));
+    assert_eq!(git.changed, [PathBuf::from("new name.txt")]);
+}
+
+#[test]
+fn reading_a_repository_leaves_its_index_alone() {
+    let world = World::new();
+    let file = world.write("Projects/personal/app/a.txt", "a");
+    let dir = file.parent().unwrap();
+    run_git(dir, &["init", "-q"]);
+    run_git(dir, &["add", "."]);
+    // A newer time with the same content makes a plain `git status` rewrite the index.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    fs::File::options().write(true).open(&file).unwrap().set_modified(later).unwrap();
+    let before = fs::read(dir.join(".git/index")).unwrap();
+    git::read(dir).unwrap();
+    assert_eq!(fs::read(dir.join(".git/index")).unwrap(), before);
+}
+
+#[test]
+fn a_project_inside_another_repository_has_no_git_of_its_own() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    run_git(&world.dir.path().join("Projects"), &["init", "-q"]);
+    assert!(world.facts("personal/app").git.is_none());
+}
+
+#[test]
+fn plans_list_open_work_and_say_when_they_are_frozen() {
+    let world = World::new();
+    let filler = "text\n".repeat(2000);
+    world.write("Projects/personal/app/docs/Roadmap.md", &format!("- [x] done\n{filler}  - [ ] late task\n"));
+    world.write("Projects/personal/app/node_modules/dep/TODO.md", "- [ ] not ours");
+    world.write(
+        "Projects/personal/app/tickets/1.md",
+        "---\ntitle: Low one\nstatus: todo\npriority: low\n---\n",
+    );
+    world.write(
+        "Projects/personal/app/tickets/2.md",
+        "---\ntitle: \"High one\"\nstatus: blocked # x\npriority: high\n---\n",
+    );
+    world.write("Projects/personal/app/tickets/3.md", "---\ntitle: Finished\nstatus: done\n---\n");
+    world.write("Projects/personal/app/tickets/README.md", "# Tickets");
+    world.write("Projects/personal/app/tickets/FROZEN", "");
+    let plans = docs::plans(&world.dir.path().join("Projects/personal/app")).unwrap();
+    let shape: Vec<_> = plans.iter().map(|p| (p.path.as_str(), p.open, p.frozen)).collect();
+    assert_eq!(shape, [("docs/Roadmap.md", 1, false), ("tickets/", 2, true)]);
+    assert!(plans[0].text.ends_with("line 2002: - [ ] late task"));
+    let (high, low) = (plans[1].text.find("High one").unwrap(), plans[1].text.find("Low one").unwrap());
+    assert!(high < low && !plans[1].text.contains("Finished"));
+}
+
+#[test]
+fn sessions_keep_what_the_user_asked_and_the_last_answer() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let transcript = world.claude(
+        "personal/app",
+        "one",
+        &[
+            json!({"type": "ai-title", "aiTitle": "Login work"}),
+            user("2026-01-01T10:00:00Z", "add login, my password: hunter2hunter2"),
+            json!({"type": "user", "promptSource": "system", "timestamp": "2026-01-01T10:01:00Z", "message": {"role": "user", "content": "task finished"}}),
+            json!({"type": "user", "timestamp": "2026-01-01T10:02:00Z", "message": {"role": "user", "content": [{"type": "tool_result", "content": "output"}]}}),
+            agent("2026-01-01T10:03:00Z", "Done. Should I add logout with ghp_abcdefghijklmnopqrstuvwxyz0123456789?"),
+        ],
+    );
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&transcript)
+        .unwrap()
+        .write_all(b"{\"type\":\"user\",\"mess")
+        .unwrap();
+    let sessions = world.facts("personal/app").sessions;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].title.as_deref(), Some("Login work"));
+    assert_eq!(sessions[0].prompts, ["add login, my password: [redacted]"]);
+    assert_eq!(sessions[0].closing, "Done. Should I add logout with [redacted]?");
+    assert_eq!(sessions[0].ended.to_string(), "2026-01-01T10:03:00Z");
+}
+
+#[test]
+fn forks_merge_and_scripted_or_unanswered_sessions_are_skipped() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let title = |t: &str| json!({"type": "custom-title", "customTitle": t});
+    let answer = agent("2026-01-01T10:00:00Z", "ok");
+    let old = [title("Plan"), answer.clone(), user("2026-01-01T10:00:00Z", "old")];
+    world.claude("personal/app", "old", &old);
+    let new = [title("Plan (fork) (fork)"), answer.clone(), user("2026-01-02T10:00:00Z", "new")];
+    world.claude("personal/app", "new", &new);
+    let mut scripted = user("2026-01-03T10:00:00Z", "Name this chat");
+    scripted["entrypoint"] = json!("sdk-cli");
+    world.claude("personal/app", "scripted", &[scripted, answer]);
+    world.claude("personal/app", "unanswered", &[user("2026-01-04T10:00:00Z", "hi")]);
+    let sessions = world.facts("personal/app").sessions;
+    assert_eq!(sessions.iter().map(|s| s.prompts[0].as_str()).collect::<Vec<_>>(), ["new"]);
+}
+
+#[test]
+fn omp_and_pi_sessions_are_found_under_their_folder_names() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let cwd = world.dir.path().join("Projects/personal/app");
+    let lines = |title: &str| {
+        let head =
+            json!({"type": "session", "cwd": cwd, "title": title, "timestamp": "2026-01-01T10:00:00Z"});
+        let ask = json!({"type": "message", "timestamp": "2026-01-01T10:01:00Z", "message": {"role": "user", "content": [{"type": "text", "text": "hi"}]}});
+        let answer = json!({"type": "message", "timestamp": "2026-01-01T10:02:00Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "hello"}]}});
+        format!("{head}\n{ask}\n{answer}\n")
+    };
+    world.write(".omp/agent/sessions/-Projects-personal-app/s.jsonl", &lines("From omp"));
+    let absolute = cwd.to_str().unwrap().trim_start_matches('/').replace(['/', '.', '_'], "-");
+    world.write(&format!(".pi/agent/sessions/--{absolute}--/s.jsonl"), &lines("From pi"));
+    let mut titles: Vec<_> =
+        world.facts("personal/app").sessions.into_iter().filter_map(|s| s.title).collect();
+    titles.sort();
+    assert_eq!(titles, ["From omp", "From pi"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn transcripts_of_other_folders_are_not_opened() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let secret = world.claude("work/client", "s", &[user("2026-01-01T10:00:00Z", "client secret")]);
+    // Encoded, this one looks just like `personal/taxes`.
+    world.write("Projects/personal-taxes/2025.pdf", "");
+    let taxes = world.claude("personal-taxes", "s", &[user("2026-01-01T10:00:00Z", "tax secret")]);
+    for file in [secret, taxes] {
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    world.claude("personal-deleted", "s", &[user("2026-01-01T10:00:00Z", "old secret")]);
+    assert!(world.scan().is_empty());
+    let stored = fs::read_to_string(world.dir.path().join("data/sessions.json")).unwrap();
+    assert!(!stored.contains("secret"));
+}
+
+#[test]
+fn sessions_outlive_their_transcript_and_their_project() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let lines = [user("2026-01-01T10:00:00Z", "build it"), agent("2026-01-01T10:01:00Z", "Built.")];
+    let transcript = world.claude("personal/app", "s", &lines);
+    assert_eq!(world.facts("personal/app").sessions.len(), 1);
+    fs::remove_file(transcript).unwrap();
+    assert_eq!(world.facts("personal/app").sessions.len(), 1);
+    fs::remove_dir_all(world.dir.path().join("Projects/personal/app")).unwrap();
+    assert_eq!(world.facts("personal/app").status, Status::Gone);
+}
+
+#[test]
+fn a_folder_with_only_dependencies_is_empty() {
+    let world = World::new();
+    world.write("Projects/personal/app/.venv/lib.py", "");
+    assert_eq!(world.facts("personal/app").status, Status::Empty);
+}
+
+/// Answers one request with `answer` and returns what was sent.
+fn llm(world: &mut World, answer: Value) -> thread::JoinHandle<Value> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    world.sidestack.config.llm.base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+    thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut length = 0;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                length = value.trim().parse().unwrap();
+            }
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let reply = json!({"choices": [{"message": {"content": answer.to_string()}}]}).to_string();
+        write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).unwrap();
+        serde_json::from_slice(&body).unwrap()
+    })
+}
+
+#[test]
+fn briefings_cite_real_sources_and_are_reused_until_something_changes() {
+    let mut world = World::new();
+    world.write("Projects/personal/app/TODO.md", "- [ ] ship it");
+    world.write("Projects/personal/app/tickets/1.md", "---\ntitle: Old\nstatus: todo\n---\n");
+    world.write("Projects/personal/app/tickets/FROZEN", "");
+    let server = llm(
+        &mut world,
+        json!({
+            "state": {"text": "Half done.", "sources": ["S1", "S1", "S9"]},
+            "last": {"text": "Wrote a plan.", "sources": ["S2"]},
+            "next": [{"text": "From the frozen plan", "source": "S2"}, {"text": "Ship it", "source": "S1"}],
+        }),
+    );
+    let facts = world.facts("personal/app");
+    let briefing = world.sidestack.briefing(&facts, false).unwrap().unwrap();
+    assert_eq!(briefing.state.sources, ["TODO.md"]);
+    assert_eq!(briefing.last.sources, ["tickets/ (frozen)"]);
+    let next: Vec<_> = briefing.next.iter().map(|s| (s.text.as_str(), s.source.as_str())).collect();
+    assert_eq!(next, [("Ship it", "TODO.md")]);
+    let sent = server.join().unwrap();
+    let schema = &sent["response_format"]["json_schema"]["schema"]["properties"];
+    assert_eq!(schema["next"]["items"]["properties"]["source"]["enum"], json!(["S1"]));
+
+    // The server is gone: only an unchanged project still has a briefing.
+    assert!(world.sidestack.briefing(&facts, false).is_ok());
+    assert!(world.sidestack.briefing(&facts, true).is_err());
+    world.write("Projects/personal/app/TODO.md", "- [ ] ship it twice");
+    let facts = world.facts("personal/app");
+    assert!(world.sidestack.briefing(&facts, false).is_err());
+    assert_eq!(world.sidestack.stored_briefing(&facts.project).unwrap().unwrap().last.text, "Wrote a plan.");
+}
+
+#[test]
+fn statements_carry_the_date_of_their_oldest_session() {
+    let mut world = World::new();
+    world.write("Projects/personal/app/TODO.md", "- [ ] ship it");
+    for (id, day) in [("a", "2026-01-01"), ("b", "2026-01-05")] {
+        let time = format!("{day}T10:00:00Z");
+        world.claude("personal/app", id, &[user(&time, "go"), agent(&time, "Running.")]);
+    }
+    let server = llm(
+        &mut world,
+        json!({
+            "state": {"text": "Runs.", "sources": ["S1", "S2", "S3"]},
+            "last": {"text": "Ran it.", "sources": ["S1"]},
+            "next": [{"text": "Ship it", "source": "S3"}],
+        }),
+    );
+    let briefing = world.sidestack.briefing(&world.facts("personal/app"), false).unwrap().unwrap();
+    server.join().unwrap();
+    let day = |time: Option<Timestamp>| time.map(|t| t.to_string()[..10].to_owned());
+    assert_eq!(day(briefing.state.as_of).as_deref(), Some("2026-01-01"));
+    assert_eq!(day(briefing.last.as_of).as_deref(), Some("2026-01-05"));
+    assert_eq!(day(briefing.next[0].as_of), None);
+}
+
+#[test]
+fn project_data_stays_on_this_computer_unless_allowed() {
+    let mut world = World::new();
+    world.write("Projects/personal/app/TODO.md", "- [ ] ship it");
+    let facts = world.facts("personal/app");
+    for url in
+        ["https://api.example.com/v1", "http://localhost@example.com/v1", "http://localhost.example.com/v1"]
+    {
+        world.sidestack.config.llm.base_url = url.into();
+        let error = world.sidestack.briefing(&facts, false).unwrap_err().to_string();
+        assert!(error.contains("allow_remote"), "{url}: {error}");
+    }
+}

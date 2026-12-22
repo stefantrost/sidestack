@@ -1,0 +1,10 @@
+[package]
+name = "sidestack"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+sidestack-core.workspace = true

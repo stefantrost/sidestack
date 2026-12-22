@@ -1,0 +1,302 @@
+//! Coding-agent sessions (Claude Code, omp, pi). Agents delete old transcripts, so a short
+//! digest of each session is kept in Sidestack's data folder and outlives the transcript.
+
+use std::borrow::Cow;
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+use anyhow::{Context, Result};
+use jiff::Timestamp;
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+
+use crate::{store, text};
+
+const PROMPTS: usize = 6;
+const PROMPT_CHARS: usize = 600;
+const CLOSING_CHARS: usize = 10_000;
+/// Raise when digests change: transcripts that still exist are read again.
+const VERSION: u32 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tool {
+    Claude,
+    Omp,
+    Pi,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Session {
+    pub tool: Tool,
+    pub title: Option<String>,
+    pub cwd: PathBuf,
+    pub ended: Timestamp,
+    /// What the user asked last, oldest first.
+    pub prompts: Vec<String>,
+    /// The agent's last message.
+    pub closing: String,
+}
+
+impl Session {
+    /// The title without the marks added when a session is forked.
+    pub fn base_title(&self) -> Option<&str> {
+        let mut title = self.title.as_deref()?;
+        while let Some(rest) = title.strip_suffix("(fork)") {
+            title = rest.trim_end();
+        }
+        Some(title)
+    }
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Archive {
+    version: u32,
+    transcripts: BTreeMap<PathBuf, Entry>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    modified: u64,
+    size: u64,
+    /// `None` when the transcript holds nothing of interest.
+    session: Option<Session>,
+}
+
+/// Sessions run inside one of the groups, newest first, forks of one session merged.
+pub fn load(home: &Path, root: &Path, groups: &[String], data: &Path) -> Result<Vec<Session>> {
+    let file = data.join("sessions.json");
+    let mut archive: Archive = store::read(&file)?.unwrap_or_default();
+    let outdated = archive.version != VERSION;
+    let mut changed = outdated;
+    let scope: Vec<PathBuf> = groups.iter().map(|g| root.join(g)).collect();
+    let others: Vec<PathBuf> = match fs::read_dir(root) {
+        Ok(entries) => entries.flatten().map(|e| e.path()).filter(|p| !scope.contains(p)).collect(),
+        Err(_) => Vec::new(),
+    };
+    for (tool, dir) in [
+        (Tool::Claude, home.join(".claude/projects")),
+        (Tool::Omp, home.join(".omp/agent/sessions")),
+        (Tool::Pi, home.join(".pi/agent/sessions")),
+    ] {
+        for transcript in transcripts(&dir, home, &scope, &others)? {
+            let meta = fs::metadata(&transcript)?;
+            let modified = meta.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+            let known = archive.transcripts.get(&transcript);
+            if !outdated && known.is_some_and(|e| (e.modified, e.size) == (modified, meta.len())) {
+                continue;
+            }
+            let session = digest(tool, &transcript, &scope)
+                .with_context(|| format!("can't read {}", transcript.display()))?;
+            archive.transcripts.insert(transcript, Entry { modified, size: meta.len(), session });
+            changed = true;
+        }
+    }
+    if changed {
+        archive.version = VERSION;
+        store::write(&file, &archive)?;
+    }
+
+    let in_scope = |s: &Session| scope.iter().any(|dir| s.cwd.starts_with(dir));
+    let mut sessions: Vec<Session> =
+        archive.transcripts.into_values().filter_map(|e| e.session).filter(in_scope).collect();
+    sessions.sort_by_key(|s| Reverse(s.ended));
+    Ok(merge_forks(sessions))
+}
+
+/// Keeps the newest of sessions with the same folder and title. Expects newest first.
+fn merge_forks(sessions: Vec<Session>) -> Vec<Session> {
+    let mut kept: Vec<Session> = Vec::with_capacity(sessions.len());
+    for session in sessions {
+        let fork = session.title.is_some()
+            && kept.iter().any(|k| k.cwd == session.cwd && k.base_title() == session.base_title());
+        if !fork {
+            kept.push(session);
+        }
+    }
+    kept
+}
+
+/// Transcripts in folders named after a working directory in scope, so that other projects'
+/// transcripts are never opened. Agents name the folder after the path with separators replaced,
+/// which makes `techscene-x` look like `techscene/x`: `others`, folders known to be out of scope,
+/// are left out. A look-alike that no longer exists is opened, then dropped by [`digest`].
+fn transcripts(dir: &Path, home: &Path, scope: &[PathBuf], others: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let encode = |path: &Path| -> String {
+        let path = path.to_string_lossy();
+        let encoded: String = path.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        format!("{}-", encoded.trim_matches('-'))
+    };
+    let prefixes = |dirs: &[PathBuf]| -> Vec<String> {
+        let names = dirs.iter().flat_map(|d| [Some(encode(d)), d.strip_prefix(home).ok().map(encode)]);
+        names.flatten().collect()
+    };
+    let (scope, others) = (prefixes(scope), prefixes(others));
+    let folders = match fs::read_dir(dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        folders => folders.with_context(|| format!("can't read {}", dir.display()))?,
+    };
+    let mut found = Vec::new();
+    for folder in folders {
+        let folder = folder?;
+        let name = folder.file_name().to_string_lossy().into_owned();
+        let name = format!("{}-", name.trim_matches('-'));
+        let within = |prefixes: &[String]| prefixes.iter().any(|p| name.starts_with(p.as_str()));
+        if !within(&scope) || within(&others) || !folder.path().is_dir() {
+            continue;
+        }
+        for file in fs::read_dir(folder.path())? {
+            let path = file?.path();
+            if path.extension().is_some_and(|e| e == "jsonl") {
+                found.push(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The fields used from any of the three formats.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Line<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+    #[serde(borrow)]
+    timestamp: Option<&'a RawValue>,
+    cwd: Option<PathBuf>,
+    entrypoint: Option<String>,
+    prompt_source: Option<String>,
+    #[serde(default)]
+    is_sidechain: bool,
+    #[serde(default)]
+    is_meta: bool,
+    #[serde(default)]
+    is_compact_summary: bool,
+    custom_title: Option<String>,
+    ai_title: Option<String>,
+    title: Option<String>,
+    #[serde(borrow)]
+    message: Option<Message<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Message<'a> {
+    role: Option<String>,
+    attribution: Option<String>,
+    #[serde(borrow)]
+    content: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Content {
+    Text(String),
+    Blocks(Vec<Block>),
+}
+
+#[derive(Deserialize)]
+struct Block {
+    #[serde(rename = "type")]
+    kind: String,
+    text: Option<String>,
+}
+
+impl Message<'_> {
+    fn text(&self) -> String {
+        match self.content.and_then(|c| serde_json::from_str(c.get()).ok()) {
+            Some(Content::Text(text)) => text,
+            Some(Content::Blocks(blocks)) => {
+                let texts: Vec<String> =
+                    blocks.into_iter().filter(|b| b.kind == "text").filter_map(|b| b.text).collect();
+                texts.join("\n")
+            }
+            None => String::new(),
+        }
+    }
+}
+
+fn digest(tool: Tool, file: &Path, scope: &[PathBuf]) -> Result<Option<Session>> {
+    let mut reader = BufReader::with_capacity(1 << 16, File::open(file)?);
+    let mut buffer = Vec::new();
+    let mut cwd: Option<PathBuf> = None;
+    let mut ended: Option<Timestamp> = None;
+    let (mut custom_title, mut auto_title) = (None, None);
+    let mut prompts: Vec<String> = Vec::new();
+    let mut closing = String::new();
+    loop {
+        buffer.clear();
+        if reader.read_until(b'\n', &mut buffer)? == 0 {
+            break;
+        }
+        // The last line may be half-written while the agent runs; unknown lines are not ours.
+        let Ok(line) = serde_json::from_slice::<Line>(&buffer) else { continue };
+        if cwd.is_none()
+            && let Some(dir) = line.cwd
+        {
+            if !scope.iter().any(|group| dir.starts_with(group)) {
+                return Ok(None);
+            }
+            cwd = Some(dir);
+        }
+        // One-off scripted runs, such as naming a chat, are not the user's work.
+        if line.entrypoint.as_deref() == Some("sdk-cli") {
+            return Ok(None);
+        }
+        custom_title = line.custom_title.or(custom_title);
+        auto_title = line.ai_title.or(line.title).or(auto_title);
+        if line.is_sidechain
+            || line.is_meta
+            || line.is_compact_summary
+            || !matches!(&*line.kind, "user" | "assistant" | "message")
+        {
+            continue;
+        }
+        let Some(message) = line.message else { continue };
+        match message.role.as_deref() {
+            Some("user") => {
+                let injected = line.prompt_source.as_deref() == Some("system")
+                    || message.attribution.as_deref() == Some("agent");
+                let text = message.text();
+                let text = text.trim();
+                // Tool results have no text; `<…>` and `[Request interrupted` come from the agent.
+                if injected
+                    || text.is_empty()
+                    || text.starts_with('<')
+                    || text.starts_with("[Request interrupted")
+                {
+                    continue;
+                }
+                if prompts.len() == PROMPTS {
+                    prompts.remove(0);
+                }
+                prompts.push(tidy(&text::clip(text, PROMPT_CHARS)));
+            }
+            Some("assistant") => {
+                let text = message.text();
+                if !text.trim().is_empty() {
+                    closing = text;
+                }
+            }
+            _ => continue,
+        }
+        if let Some(time) = line.timestamp.and_then(|t| serde_json::from_str(t.get()).ok()) {
+            ended = Some(time);
+        }
+    }
+    let (Some(cwd), Some(ended)) = (cwd, ended) else { return Ok(None) };
+    if prompts.is_empty() || closing.is_empty() {
+        return Ok(None);
+    }
+    let title = custom_title.or(auto_title).map(|t| tidy(&t).trim().to_owned()).filter(|t| !t.is_empty());
+    // Redacted before clipping, so a cut can't hide the start of a secret.
+    let closing = text::clip_middle(tidy(closing.trim()).trim(), CLOSING_CHARS);
+    Ok(Some(Session { tool, title, cwd, ended, prompts, closing }))
+}
+
+fn tidy(text: &str) -> String {
+    text::redact(&text::clean(text))
+}
