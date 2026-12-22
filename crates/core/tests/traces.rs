@@ -10,6 +10,8 @@ use std::thread;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde_json::{Value, json};
 use sidestack_core::config::{Day, Provider, Reminder};
+use sidestack_core::describe::{Event, timeline};
+use sidestack_core::git::{Commit, Git};
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::{Config, Facts, Project, Sidestack, Status, docs, facts, git, project};
 use tempfile::TempDir;
@@ -183,7 +185,8 @@ fn a_project_inside_another_repository_has_no_git_of_its_own() {
 fn plans_list_open_work_and_say_when_they_are_frozen() {
     let world = World::new();
     let filler = "text\n".repeat(2000);
-    world.write("Projects/personal/app/docs/Roadmap.md", &format!("- [x] done\n{filler}  - [ ] late task\n"));
+    let late = "  - [ ] late task\n    goes on\n    - a detail\n";
+    world.write("Projects/personal/app/docs/Roadmap.md", &format!("- [x] done\n{filler}{late}"));
     world.write("Projects/personal/app/node_modules/dep/TODO.md", "- [ ] not ours");
     world.write(
         "Projects/personal/app/tickets/1.md",
@@ -200,8 +203,60 @@ fn plans_list_open_work_and_say_when_they_are_frozen() {
     let shape: Vec<_> = plans.iter().map(|p| (p.path.as_str(), p.open, p.frozen)).collect();
     assert_eq!(shape, [("docs/Roadmap.md", 1, false), ("tickets/", 2, true)]);
     assert!(plans[0].text.ends_with("line 2002: - [ ] late task"));
+    assert_eq!(plans[0].items, ["late task goes on"]);
+    assert!(plans[0].file.as_ref().unwrap().ends_with(late) && plans[1].file.is_none());
+    assert!(plans[1].items[0].contains("High one") && plans[1].items.len() == 2);
     let (high, low) = (plans[1].text.find("High one").unwrap(), plans[1].text.find("Low one").unwrap());
     assert!(high < low && !plans[1].text.contains("Finished"));
+}
+
+#[test]
+fn documents_that_only_lead_to_another_are_left_out() {
+    let world = World::new();
+    let found = |project: &str| {
+        let docs = world.facts(project).docs;
+        docs.into_iter().map(|d| d.path).collect::<Vec<_>>()
+    };
+    world.write("Projects/personal/pointer/Readme.md", "# Pointer");
+    world.write("Projects/personal/pointer/AGENTS.md", "Rules");
+    world.write("Projects/personal/pointer/CLAUDE.md", "@AGENTS.md\n");
+    assert_eq!(found("personal/pointer"), ["Readme.md", "AGENTS.md"]);
+
+    let agents = world.write("Projects/personal/link/AGENTS.md", "Rules");
+    std::os::unix::fs::symlink(&agents, agents.with_file_name("CLAUDE.md")).unwrap();
+    assert_eq!(found("personal/link"), ["AGENTS.md"]);
+
+    world.write("Projects/personal/own/AGENTS.md", "Rules");
+    world.write("Projects/personal/own/CLAUDE.md", "@AGENTS.md\n\nAlso this.");
+    assert_eq!(found("personal/own"), ["AGENTS.md", "CLAUDE.md"]);
+}
+
+#[test]
+fn the_timeline_groups_by_age_with_sessions_first() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let line = |time: &str| [user(time, "build it"), agent(time, "Built.")];
+    world.claude("personal/app", "old", &line("2026-01-01T10:00:00Z"));
+    world.claude("personal/app", "new", &line("2026-01-05T10:00:00Z"));
+    let mut facts = world.facts("personal/app");
+    let commit = |hash: &str, time: &str| Commit {
+        hash: hash.into(),
+        time: time.parse().unwrap(),
+        subject: String::new(),
+    };
+    let commits = vec![commit("later", "2026-01-05T11:00:00Z"), commit("today", "2026-01-09T12:00:00Z")];
+    facts.git = Some(Git { commits, ..Git::default() });
+    let days = timeline(&facts, "2026-01-09T13:00:00Z".parse().unwrap());
+    let name = |event: &Event| match event {
+        Event::Session(s) => s.id.clone().unwrap(),
+        Event::Commit(c) => c.hash.clone(),
+    };
+    let days = days.iter().map(|(day, events)| {
+        let names: Vec<String> = events.iter().map(name).collect();
+        format!("{day}: {}", names.join(", "))
+    });
+    let days: Vec<String> = days.collect();
+    assert_eq!(days, ["Last 24 hours: today", "4 days ago: new, later", "8 days ago: old"]);
 }
 
 #[test]

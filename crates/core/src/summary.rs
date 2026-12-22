@@ -15,6 +15,7 @@ use crate::{llm, store, text};
 
 const DOC_CHARS: usize = 3000;
 const SESSIONS: usize = 3;
+const COMMITS: usize = 12;
 const CHANGED: usize = 30;
 const STEPS: usize = 3;
 
@@ -157,9 +158,10 @@ fn sources(facts: &Facts) -> Vec<Source> {
     }
     if let Some(git) = &facts.git {
         if !git.commits.is_empty() {
+            let commits = || git.commits.iter().take(COMMITS);
             let line = |c: &crate::git::Commit| format!("{} {} {}", c.hash, date(c.time), c.subject);
-            let lines: Vec<String> = git.commits.iter().map(line).collect();
-            let newest = git.commits.iter().map(|c| c.time).max();
+            let lines: Vec<String> = commits().map(line).collect();
+            let newest = commits().map(|c| c.time).max();
             add("commits".into(), text::redact(&lines.join("\n")), newest, false);
         }
         if !git.changed.is_empty() {
@@ -174,7 +176,7 @@ fn sources(facts: &Facts) -> Vec<Source> {
         };
         add(label, format!("{note}{}", text::redact(&plan.text)), None, !plan.frozen);
     }
-    if let Some(doc) = &facts.doc {
+    if let Some(doc) = facts.docs.first() {
         add(doc.path.clone(), text::clip(&text::redact(&doc.text), DOC_CHARS), None, false);
     }
     sources

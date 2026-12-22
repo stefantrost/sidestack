@@ -7,7 +7,8 @@ use serde::Serialize;
 
 use crate::text;
 
-const COMMITS: &str = "12";
+/// How many of the latest commits are read.
+pub const COMMITS: usize = 50;
 
 #[derive(Debug, Default, Serialize)]
 pub struct Git {
@@ -62,7 +63,7 @@ pub fn read(dir: &Path) -> Result<Option<Git>> {
     git.last_commit = heads.lines().next().map(parse_time).transpose()?;
     let unpushed = run(dir, &["rev-list", "--count", "--branches", "--not", "--remotes"])?;
     git.unpushed = unpushed.trim().parse().context("unexpected `git rev-list` output")?;
-    let log = run(dir, &["log", "--no-merges", "-n", COMMITS, "--format=%h%x1f%ct%x1f%s"])?;
+    let log = run(dir, &["log", "--no-merges", "-n", &COMMITS.to_string(), "--format=%h%x1f%ct%x1f%s"])?;
     for line in log.lines() {
         let mut parts = line.splitn(3, '\u{1f}');
         let (Some(hash), Some(time), Some(subject)) = (parts.next(), parts.next(), parts.next()) else {

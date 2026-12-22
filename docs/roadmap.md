@@ -32,7 +32,9 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   tried it and is fine with the window moving.
 - The user plans to install Hermes on this Mac. Check its sessions, resuming and finding it against real data then.
 
-**Next:** discuss milestone 5 with the user.
+- Milestone 5 is built and drawn on real projects, but not installed yet.
+
+**Next:** install the new version with the user's OK and have them try the tabs. Then milestone 6.
 
 After an install, open the app with a clean environment:
 `env -i HOME="$HOME" PATH=/usr/bin:/bin /usr/bin/open -a /Applications/Sidestack.app`. `open` hands its own
@@ -138,8 +140,21 @@ Found out (2026-12-22, Tern 1.0.2, omp 19.8.9, Claude Code 2.1.345, Ghostty 1.4.
 
 ## Milestone 5: a new project view
 
-The user wants tabs: the summary, the README and maybe AGENTS.md, each only when it exists. Which other tabs to
-have is being discussed: show a drawing and get an OK before building.
+The user asked for tabs for the summary, the README and AGENTS.md. The agent proposed History and Plan, and the
+user agreed to all five. A tab is only there when it has something to show, and every project opens on Summary.
+
+- [x] The status and the buttons stay in place above the tabs, in one row when the window is wide enough
+- [x] Summary, without the README below it
+- [x] History: uncommitted files, then sessions and the latest 50 commits by age. A click continues a session;
+      this replaces the "Other sessions…" menu
+- [x] Plan: open items first, then the whole file. A folder of tickets shows only its open tickets
+- [x] README.md and AGENTS.md, and CLAUDE.md when it says more than where to find another file
+- [ ] The user tried the tabs in the installed app
+
+Done when: the user finds what they need about a project without leaving Sidestack.
+
+Pointers: `app/src/tabs.rs` decides which tabs there are and draws them. The LLM still gets only the best
+document, the latest 12 commits and an excerpt of each plan: changing that marks every summary as out of date.
 
 ## Milestone 6: closer to the agent
 

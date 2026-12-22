@@ -19,6 +19,7 @@ use sidestack_core::sessions::{Session, Tool};
 use sidestack_core::{Agent, Briefing, Config, Facts, Sidestack, Stored, Terminal};
 
 use crate::outside::Outside;
+use crate::tabs::Tab;
 use crate::{placement, settings, tray};
 
 /// How often to check whether the weekly reminder is due.
@@ -59,6 +60,8 @@ pub struct App {
     pub agents: Vec<Agent>,
     /// Key of the project shown.
     pub selected: Option<String>,
+    /// The tab chosen for that project; see [`crate::tabs::shown`].
+    pub tab: Tab,
     /// Keys of projects whose summary is being written.
     pub writing: HashSet<String>,
     /// Why the last summary of a project failed, by key.
@@ -124,6 +127,7 @@ impl App {
             stored: HashMap::new(),
             agents: Vec::new(),
             selected: None,
+            tab: Tab::default(),
             writing: HashSet::new(),
             failed: HashMap::new(),
             error,
@@ -340,20 +344,16 @@ impl App {
         self.error = self.settings_problem.take();
     }
 
-    /// Sessions to continue besides the one behind the main button. Leaves out those that seem to
-    /// be running: continuing one would open it twice.
-    pub fn other_sessions(&self) -> Vec<&Session> {
-        let Some(facts) = self.project() else { return Vec::new() };
-        let main = usize::from(self.agent().is_none());
-        let mut sessions: Vec<_> = facts.sessions.iter().skip(main).filter(|s| s.id.is_some()).collect();
+    /// Sessions of the project shown that seem to be running: continuing one would open it twice.
+    pub fn open_sessions(&self) -> Vec<&Session> {
+        let mut open: Vec<&Session> = Vec::new();
         for agent in self.agents_here() {
             // An agent's newest session in its folder is most likely the one it has open.
-            let open = sessions.iter().position(|s| Some(s.tool) == agent.tool && s.cwd == agent.cwd);
-            if let Some(open) = open {
-                sessions.remove(open);
-            }
+            let sessions = self.project().into_iter().flat_map(|f| &f.sessions);
+            let mut own = sessions.filter(|s| Some(s.tool) == agent.tool && s.cwd == agent.cwd);
+            open.extend(own.find(|s| !open.iter().any(|o| std::ptr::eq(*o, *s))));
         }
-        sessions
+        open
     }
 
     /// Goes to the project's running agent, continues its last session or starts a new one.
@@ -453,6 +453,7 @@ impl App {
 
     pub fn select(&mut self, key: String) {
         self.selected = Some(key);
+        self.tab = Tab::default();
         self.error = None;
     }
 
@@ -584,6 +585,7 @@ impl App {
         if self.project().is_none() {
             let first = self.projects.iter().flatten().next();
             self.selected = first.map(|f| f.project.key());
+            self.tab = Tab::default();
         }
     }
 }

@@ -1,17 +1,19 @@
 use rune::{Color, Cx, El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Kit, Markdown, Menu, MenuItem, MissingImage, Select,
-    SelectAppearance, SelectOption, Spinner,
+    Button, ButtonVariant, ControlSize, Kit, Markdown, Menu, MenuItem, Select, SelectAppearance,
+    SelectOption, Spinner,
 };
 use sidestack_core::describe::{agent_name, ago, busy, dated, history, risks, running, state};
 use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
 
 use crate::state::App;
+use crate::tabs::{self, Tab};
 
 pub const TERMINAL: &str = "terminal";
 const NEW: &str = "new-session";
-const OTHER: &str = "other-sessions";
+/// Lines longer than this are hard to read.
+const WIDTH: f32 = 760.0;
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = Kit::neutral(cx.system_dark());
@@ -63,19 +65,20 @@ fn sidebar(s: &App, k: &Kit) -> El {
 }
 
 fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
-    let mut body = col().w_full().max_w(760.0).padding(24.0).gap(22.0);
+    // Stays in place while a tab is scrolled.
+    let mut top = col().w_full().max_w(WIDTH).px(24.0).pt(24.0).gap(18.0);
     if let Some(error) = &s.error {
-        body = body.child(paragraph(error, k.c.danger.fg, k).key("error"));
+        top = top.child(paragraph(error, k.c.danger.fg, k).key("error"));
     }
     let Some(facts) = s.project() else {
         if s.error.is_none() {
             let note = if s.projects.is_none() { "Reading your projects…" } else { "No projects found." };
-            body = body.child(paragraph(note, k.c.text_muted, k));
+            top = top.child(paragraph(note, k.c.text_muted, k).key("note"));
         }
-        return body;
+        return top;
     };
     let key = facts.project.key();
-    let stored = s.stored.get(&key);
+    let tab = tabs::shown(s, facts);
 
     let mut about = col().w_full().gap(6.0);
     about = about.child(small(&facts.project.path.display().to_string(), k).selectable(true).key("path"));
@@ -85,36 +88,36 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     for agent in s.agents_here() {
         about = about.child(paragraph(&running(agent, s.now), k.c.text_muted, k));
     }
-    body = body.child(about);
+    top = top.child(about.key("about"));
     if facts.status != Status::Gone {
-        body = body.children(actions(s, facts, k, layer));
+        top = top.children(actions(s, facts, k, layer));
     }
-    body = body.children(notice(s, facts, stored, k));
-    body = match stored {
-        Some(stored) => body.child(briefing(&stored.briefing, s, k)),
-        None => body.children(history(facts, s.now).into_iter().map(|(title, lines)| {
-            section(title, lines.iter().map(|line| paragraph(line, k.c.text_base, k)).collect(), k)
-        })),
+    top = top.children(tabs::bar(facts, &tab, k));
+    let content = match &tab {
+        Tab::Summary => summary(s, facts, k),
+        tab => tabs::content(s, facts, tab, k),
     };
-    if let Some(doc) = &facts.doc {
-        let markdown = Markdown::new(doc.text.as_str())
-            .selectable(true)
-            .missing_image(MissingImage::AltText)
-            .build(k)
-            .key("doc");
-        body = body
-            .child(el().w_full().h(1.0).fill(k.c.border_muted))
-            .child(col().w_full().gap(14.0).child(small(&doc.path, k)).child(markdown));
-    }
-    // Keyed by project, so each page starts at the top.
+    // Keyed by project and tab, so each one starts at the top.
     let viewport = col()
-        .key(format!("page/{key}"))
+        .key(format!("page/{key}/{}", tab.id()))
         .w_full()
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(body);
-    k.scroll_bar(viewport)
+        .child(content.w_full().max_w(WIDTH).padding(24.0));
+    let content = col().w_full().grow(1.0).min_h(0.0).child(k.scroll_bar(viewport));
+    col().w_full().h_full().child(top).child(content)
+}
+
+fn summary(s: &App, facts: &Facts, k: &Kit) -> El {
+    let stored = s.stored.get(&facts.project.key());
+    let body = col().gap(22.0).children(notice(s, facts, stored, k));
+    match stored {
+        Some(stored) => body.child(briefing(&stored.briefing, s, k)),
+        None => body.children(history(facts, s.now).into_iter().map(|(title, lines)| {
+            section(title, lines.iter().map(|line| paragraph(line, k.c.text_base, k)).collect(), k)
+        })),
+    }
 }
 
 /// The ways back to work on the project. `None` without a terminal to do it in.
@@ -126,9 +129,9 @@ fn actions(s: &App, facts: &Facts, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
         (None, Some(last)) => Some(format!("Continue in {}", last.tool.label())),
         (None, None) => s.tools.first().map(|tool| format!("Start {}", tool.label())),
     };
-    let mut first = row().w_full().items_center().gap(8.0);
+    let mut buttons = row().w_full().items_center().gap(8.0).flex_wrap();
     if let Some(main) = main {
-        first = first.child(button(&main, ButtonVariant::Contrast, App::resume, k).key("resume"));
+        buttons = buttons.child(button(&main, ButtonVariant::Contrast, App::resume, k).key("resume"));
     }
     if !s.tools.is_empty() {
         let items = s.tools.iter().map(|&tool| {
@@ -138,31 +141,14 @@ fn actions(s: &App, facts: &Facts, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
             };
             MenuItem::new(tool.label()).key(format!("new-{}", tool.command())).on_select(start)
         });
-        first = first.child(menu(s, NEW, "New session…", items, k).build(k, layer));
+        buttons = buttons.child(menu(s, NEW, "New session…", items, k).build(k, layer));
     }
-    let others = s.other_sessions();
-    if !others.is_empty() {
-        let items = others.into_iter().filter_map(|session| {
-            let (dir, command) = (session.cwd.clone(), session.resume()?);
-            let about = format!("{}, {}", session.tool.label(), ago(Some(session.ended), s.now));
-            let item = MenuItem::new(session.base_title().unwrap_or("untitled"))
-                .key(format!("continue-{}", session.id.as_ref()?))
-                .description(about)
-                .on_select(move |s: &mut App| {
-                    s.open_select = None;
-                    s.continue_session(dir.clone(), command.clone());
-                });
-            Some(item)
-        });
-        first = first.child(menu(s, OTHER, "Other sessions…", items, k).max_width(420.0).build(k, layer));
-    }
-    let mut second = row().w_full().items_center().gap(8.0);
-    second = second.child(button("Edit in nvim", ButtonVariant::Outline, App::edit, k).key("edit"));
-    let shell = button("Open terminal", ButtonVariant::Outline, App::open_terminal, k);
-    second = second.child(shell.key("open-terminal"));
+    buttons = buttons.child(button("nvim", ButtonVariant::Outline, App::edit, k).key("edit"));
+    let shell = button("Terminal", ButtonVariant::Outline, App::open_terminal, k);
+    buttons = buttons.child(shell.key("open-terminal"));
     if facts.git.as_ref().is_some_and(|g| g.page.is_some()) {
-        let page = button("Repository page", ButtonVariant::Outline, App::browse, k);
-        second = second.child(page.key("browse"));
+        let page = button("Repository", ButtonVariant::Outline, App::browse, k);
+        buttons = buttons.child(page.key("browse"));
     }
     if s.terminals.len() > 1 {
         let options: Vec<SelectOption> =
@@ -183,9 +169,9 @@ fn actions(s: &App, facts: &Facts, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
                     s.choose_terminal(terminal);
                 }
             });
-        first = first.child(el().grow(1.0)).child(small("Open in", k)).child(choice.build(k, layer));
+        buttons = buttons.child(el().grow(1.0)).child(choice.build(k, layer));
     }
-    let mut actions = col().w_full().gap(8.0).child(first).child(second);
+    let mut actions = col().w_full().gap(8.0).child(buttons);
     // What continuing brings back.
     if let (None, Some(last)) = (s.agent(), last) {
         let title = last.base_title().unwrap_or("untitled");
@@ -272,15 +258,15 @@ fn briefing(b: &Briefing, s: &App, k: &Kit) -> El {
         .child(footer)
 }
 
-fn section(title: &str, content: Vec<El>, k: &Kit) -> El {
+pub fn section(title: &str, content: Vec<El>, k: &Kit) -> El {
     let title = text(title.to_owned()).font(k.ty.body_medium).color(k.c.text_base).role("heading");
     col().w_full().gap(8.0).child(title).children(content)
 }
 
-fn paragraph(line: &str, color: Color, k: &Kit) -> El {
+pub fn paragraph(line: &str, color: Color, k: &Kit) -> El {
     text(line.to_owned()).font(k.ty.body).color(color).wrap().selectable(true)
 }
 
-fn small(line: &str, k: &Kit) -> El {
+pub fn small(line: &str, k: &Kit) -> El {
     text(line.to_owned()).font(k.ty.small).color(k.c.text_faint).wrap()
 }

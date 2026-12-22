@@ -10,6 +10,8 @@ use crate::text;
 
 /// Docs that describe a project, best first.
 const MAIN: [&str; 3] = ["readme.md", "agents.md", "claude.md"];
+/// How an open checkbox starts.
+const OPEN: [&str; 2] = ["- [ ]", "* [ ]"];
 const PLANS: [&str; 7] =
     ["todo.md", "plan.md", "roadmap.md", "next.md", "status.md", "milestones.md", "backlog.md"];
 const TICKET_DIRS: [&str; 3] = ["tickets", "issues", "backlog"];
@@ -39,6 +41,13 @@ pub struct Plan {
     pub frozen: bool,
     /// Open checkboxes or tickets.
     pub open: usize,
+    /// What they say, in full.
+    #[serde(skip)]
+    pub items: Vec<String>,
+    /// The whole file. `None` for a folder of tickets.
+    #[serde(skip)]
+    pub file: Option<String>,
+    /// An excerpt for the LLM.
     #[serde(skip)]
     pub text: String,
 }
@@ -49,11 +58,25 @@ pub fn is_noise(name: &str) -> bool {
         || matches!(name, "node_modules" | "target" | "dist" | "build" | "vendor" | "venv" | "__pycache__")
 }
 
-pub fn main_doc(dir: &Path) -> Result<Option<Doc>> {
+/// The docs that describe the project, best first. Leaves out those that only lead to another one,
+/// as a link or with a line like `@AGENTS.md`.
+pub fn main_docs(dir: &Path) -> Result<Vec<Doc>> {
     let entries = list(dir)?;
-    let best = MAIN.iter().find_map(|want| entries.iter().find(|e| lower_name(e) == *want));
-    let Some(entry) = best else { return Ok(None) };
-    Ok(Some(Doc { path: name(entry), text: read(&entry.path())? }))
+    let (mut docs, mut files) = (Vec::new(), Vec::new());
+    for want in MAIN {
+        let Some(entry) = entries.iter().find(|e| lower_name(e) == want && e.path().is_file()) else {
+            continue;
+        };
+        let file = entry.path().canonicalize().with_context(|| format!("can't find {}", name(entry)))?;
+        let text = read(&file)?;
+        let points = text.trim().starts_with('@') && text.trim().lines().count() == 1;
+        if files.contains(&file) || (points && !docs.is_empty()) {
+            continue;
+        }
+        docs.push(Doc { path: name(entry), text });
+        files.push(file);
+    }
+    Ok(docs)
 }
 
 /// Plans in the project's top folder and the folders directly in it.
@@ -78,22 +101,33 @@ fn plan_files(entries: &[DirEntry], prefix: &str, plans: &mut Vec<Plan>) -> Resu
     let frozen = entries.iter().any(|e| lower_name(e) == FROZEN);
     for entry in entries.iter().filter(|e| PLANS.contains(&lower_name(e).as_str())) {
         let source = read(&entry.path())?;
-        let tasks: Vec<(usize, &str)> = source
-            .lines()
-            .enumerate()
-            .filter(|(_, line)| {
-                let line = line.trim_start();
-                line.starts_with("- [ ]") || line.starts_with("* [ ]")
-            })
-            .collect();
+        let lines: Vec<&str> = source.lines().collect();
+        let is_task = |line: &str| OPEN.iter().any(|mark| line.trim_start().starts_with(mark));
+        let tasks: Vec<usize> = (0..lines.len()).filter(|i| is_task(lines[*i])).collect();
         let mut text = text::clip(&source, PLAN_CHARS);
         let shown = text.lines().count();
-        for (index, task) in tasks.iter().filter(|(i, _)| *i >= shown).take(MAX_LATE_TASKS) {
-            let _ = write!(text, "\nline {}: {}", index + 1, task.trim());
+        for index in tasks.iter().filter(|i| **i >= shown).take(MAX_LATE_TASKS) {
+            let _ = write!(text, "\nline {}: {}", index + 1, lines[*index].trim());
         }
-        plans.push(Plan { path: format!("{prefix}{}", name(entry)), frozen, open: tasks.len(), text });
+        let items: Vec<String> = tasks.iter().map(|i| task(&lines[*i..])).collect();
+        let path = format!("{prefix}{}", name(entry));
+        plans.push(Plan { path, frozen, open: items.len(), items, text, file: Some(source) });
     }
     Ok(())
+}
+
+/// The task `lines` start with, including the lines it wraps onto.
+fn task(lines: &[&str]) -> String {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let is_item = |line: &str| {
+        let line = line.trim_start();
+        line.starts_with("- ") || line.starts_with("* ") || line.starts_with(|c: char| c.is_ascii_digit())
+    };
+    let first = lines[0].trim_start()[OPEN[0].len()..].trim();
+    let more = lines[1..]
+        .iter()
+        .take_while(|line| !line.trim().is_empty() && indent(line) > indent(lines[0]) && !is_item(line));
+    more.fold(first.to_owned(), |task, line| task + " " + line.trim())
 }
 
 struct Ticket {
@@ -141,7 +175,8 @@ fn tickets(entries: &[DirEntry], prefix: &str) -> Result<Option<Plan>> {
         let _ = write!(text, "\n{}", ticket.line);
     }
     let frozen = entries.iter().any(|e| lower_name(e) == FROZEN);
-    Ok(Some(Plan { path: prefix.into(), frozen, open: all.len(), text }))
+    let items: Vec<String> = all.into_iter().map(|t| t.line).collect();
+    Ok(Some(Plan { path: prefix.into(), frozen, open: items.len(), items, file: None, text }))
 }
 
 fn list(dir: &Path) -> Result<Vec<DirEntry>> {

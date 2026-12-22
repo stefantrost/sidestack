@@ -36,7 +36,8 @@ pub struct Facts {
     /// Newest commit, session or file change.
     pub last_activity: Option<Timestamp>,
     pub git: Option<Git>,
-    pub doc: Option<Doc>,
+    /// Best first.
+    pub docs: Vec<Doc>,
     pub plans: Vec<Plan>,
     /// Newest first.
     pub sessions: Vec<Session>,
@@ -48,7 +49,7 @@ impl Facts {
     /// Whether there is anything to summarize.
     pub fn has_traces(&self) -> bool {
         let git = self.git.as_ref().is_some_and(|g| !g.commits.is_empty() || !g.changed.is_empty());
-        git || !self.sessions.is_empty() || !self.plans.is_empty() || self.doc.is_some()
+        git || !self.sessions.is_empty() || !self.plans.is_empty() || !self.docs.is_empty()
     }
 
     /// Whether the project was worked on lately and that work exists only on this computer.
@@ -122,7 +123,7 @@ fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> Facts {
         status: Status::Gone,
         last_activity: session,
         git: None,
-        doc: None,
+        docs: Vec::new(),
         plans: Vec::new(),
         sessions,
         problems: Vec::new(),
@@ -131,7 +132,7 @@ fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> Facts {
         return facts;
     }
     facts.git = or_note(git::read(&dir), &mut facts.problems);
-    facts.doc = or_note(docs::main_doc(&dir), &mut facts.problems);
+    facts.docs = or_note(docs::main_docs(&dir), &mut facts.problems);
     facts.plans = or_note(docs::plans(&dir), &mut facts.problems);
 
     let file = match &facts.git {

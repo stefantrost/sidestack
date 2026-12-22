@@ -1,0 +1,177 @@
+//! The tabs of a project's page. A tab is only there when it has something to show.
+
+use rune::{El, Tx, col, el, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, MissingImage, SegmentedControl};
+use sidestack_core::describe::{Event, timeline};
+use sidestack_core::docs::Plan;
+use sidestack_core::git::COMMITS;
+use sidestack_core::sessions::Session;
+use sidestack_core::{Facts, text as plain};
+
+use crate::state::App;
+use crate::view::{paragraph, section, small};
+
+/// Uncommitted files listed before the rest is only counted.
+const FILES: usize = 20;
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum Tab {
+    #[default]
+    Summary,
+    History,
+    Plan,
+    /// A document, by path.
+    Doc(String),
+}
+
+impl Tab {
+    fn label(&self) -> &str {
+        match self {
+            Tab::Summary => "Summary",
+            Tab::History => "History",
+            Tab::Plan => "Plan",
+            Tab::Doc(path) => path,
+        }
+    }
+
+    pub fn id(&self) -> &str {
+        match self {
+            Tab::Summary => "summary",
+            Tab::History => "history",
+            Tab::Plan => "plan",
+            Tab::Doc(path) => path,
+        }
+    }
+}
+
+fn of(facts: &Facts) -> Vec<Tab> {
+    let git = facts.git.as_ref().is_some_and(|g| !g.commits.is_empty() || !g.changed.is_empty());
+    let mut tabs = vec![Tab::Summary];
+    tabs.extend((git || !facts.sessions.is_empty()).then_some(Tab::History));
+    tabs.extend((!facts.plans.is_empty()).then_some(Tab::Plan));
+    tabs.extend(facts.docs.iter().map(|doc| Tab::Doc(doc.path.clone())));
+    tabs
+}
+
+/// The chosen tab, or the summary once that one has nothing to show anymore.
+pub fn shown(s: &App, facts: &Facts) -> Tab {
+    if of(facts).contains(&s.tab) { s.tab.clone() } else { Tab::Summary }
+}
+
+/// `None` when there is only the summary.
+pub fn bar(facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
+    let tabs = of(facts);
+    let labels: Vec<&str> = tabs.iter().map(Tab::label).collect();
+    let selected = tabs.iter().position(|tab| tab == shown);
+    let mut bar = SegmentedControl::new(&labels, selected).as_tabs().fit().label("Project").key("tabs");
+    for (i, tab) in tabs.iter().enumerate() {
+        bar = bar.segment_key(i, format!("tab-{}", tab.id()));
+    }
+    let bar = bar.on_pick(|s: &mut App, i, _: &mut Tx| {
+        if let Some(tab) = s.project().and_then(|facts| of(facts).into_iter().nth(i)) {
+            s.tab = tab;
+        }
+    });
+    (tabs.len() > 1).then(|| row().w_full().child(bar.build(k)))
+}
+
+/// Everything but the summary.
+pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
+    match tab {
+        Tab::History => history(s, facts, k),
+        Tab::Plan => {
+            let plans = facts.plans.iter().map(|p| plan(p, k).key(p.path.clone()));
+            col().gap(36.0).children(plans)
+        }
+        Tab::Doc(path) => {
+            let doc = facts.docs.iter().find(|doc| doc.path == *path);
+            col().children(doc.map(|doc| document(&doc.text, k).key("doc")))
+        }
+        Tab::Summary => col(),
+    }
+}
+
+fn document(markdown: &str, k: &Kit) -> El {
+    Markdown::new(markdown).selectable(true).missing_image(MissingImage::AltText).build(k)
+}
+
+fn plan(plan: &Plan, k: &Kit) -> El {
+    let mut about = plan.path.clone();
+    if plan.open > 0 {
+        about += &format!(", {} open", plan.open);
+    }
+    if plan.frozen {
+        about += ". No longer maintained, so it may be out of date.";
+    }
+    let mut body = col().w_full().gap(14.0).child(small(&about, k));
+    if !plan.items.is_empty() {
+        let items: Vec<String> = plan.items.iter().map(|item| format!("- {item}")).collect();
+        body = body.child(section("Open", vec![document(&items.join("\n"), k)], k).key("open"));
+    }
+    if let Some(file) = &plan.file {
+        if !plan.items.is_empty() {
+            body = body.child(el().w_full().h(1.0).fill(k.c.border_muted));
+        }
+        body = body.child(document(file, k).key("file"));
+    }
+    body
+}
+
+fn history(s: &App, facts: &Facts, k: &Kit) -> El {
+    let mut body = col().gap(22.0);
+    let changed = facts.git.iter().flat_map(|g| &g.changed);
+    let mut files: Vec<El> = changed
+        .clone()
+        .take(FILES)
+        .map(|path| paragraph(&plain::clean(&path.to_string_lossy()), k.c.text_base, k))
+        .collect();
+    let more = changed.count() - files.len();
+    if more > 0 {
+        files.push(small(&format!("and {more} more"), k));
+    }
+    if !files.is_empty() {
+        body = body.child(section("Uncommitted", files, k).key("uncommitted"));
+    }
+    let open = s.open_sessions();
+    for (day, events) in timeline(facts, s.now) {
+        let rows = events.into_iter().map(|event| match event {
+            Event::Session(session) => {
+                let running = open.iter().any(|o| std::ptr::eq(*o, session));
+                self::session(session, running, k)
+            }
+            Event::Commit(commit) => {
+                let subject = paragraph(&commit.subject, k.c.text_muted, k);
+                line(subject, k.c.border_muted, k).child(small(&commit.hash, k))
+            }
+        });
+        body = body.child(col().w_full().gap(8.0).child(small(&day, k)).children(rows).key(day));
+    }
+    if facts.git.as_ref().is_some_and(|g| g.commits.len() == COMMITS) {
+        body = body.child(small(&format!("Older commits than the latest {COMMITS} are not listed."), k));
+    }
+    body
+}
+
+fn session(session: &Session, running: bool, k: &Kit) -> El {
+    let title = paragraph(session.base_title().unwrap_or("untitled"), k.c.text_base, k);
+    let line = line(title, k.c.text_base, k).child(small(session.tool.label(), k));
+    match (&session.id, session.resume()) {
+        _ if running => line.child(small("open now", k)),
+        (Some(id), Some(command)) => {
+            let dir = session.cwd.clone();
+            let button = Button::new("Continue")
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .on_press(move |s: &mut App| s.continue_session(dir.clone(), command.clone()))
+                .build(k);
+            line.child(button.key(format!("continue-{id}")))
+        }
+        _ => line.child(small("deleted", k)),
+    }
+}
+
+/// A dot, `content` and room for more at the end.
+fn line(content: El, dot: rune::Color, k: &Kit) -> El {
+    let dot = text("●").font(k.ty.small).color(dot);
+    row().w_full().items_center().gap(10.0).child(dot).child(content.grow(1.0).min_w(0.0))
+}

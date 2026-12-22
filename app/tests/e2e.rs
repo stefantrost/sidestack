@@ -167,7 +167,7 @@ fn an_old_session_of_another_agent_can_be_continued() {
         world.claude_session(id, day);
     }
     world.opencode_session("ses_1");
-    let app = world.click(&["personal/app", "other-sessions-trigger", "continue-ses_1"]);
+    let app = world.click(&["personal/app", "tab-history", "continue-ses_1"]);
     world.expect(app, &world.in_tern("opencode --session ses_1"));
 }
 
@@ -221,7 +221,8 @@ fn a_summary_is_written_and_the_repository_page_opens() {
     let llm = json!({"llm": {"provider": "claude-code", "command": claude, "allow_remote": true}});
     world.write(".config/sidestack/config.json", &llm.to_string());
 
-    let app = world.click(&["personal/app", "write-summary", "briefing", "browse"]);
+    let app =
+        world.click(&["personal/app", "tab-README.md", "tab-summary", "write-summary", "briefing", "browse"]);
     world.expect(app, &["open https://github.com/someone/app".into()]);
     let briefings = world.path("Library/Application Support/sidestack/briefings");
     let file = fs::read_dir(&briefings).unwrap().next().unwrap().unwrap().path();

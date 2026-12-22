@@ -90,3 +90,7 @@ top bar icon, notifications and what Tern and Ghostty do with a command still ne
 ## 20. Installed agents are looked for in the usual folders (agent, 2026-12-22)
 Apps from the Dock don't get the user's search path. Asking an interactive shell would be exact, but takes half
 a second and runs whatever the user's profile starts. An agent in an unusual folder is missing from the menu.
+
+## 21. No tab for other documents (user agreed, 2026-12-22)
+A project may have dozens of files in `docs/`; one of the user's has 17. An editor is better for browsing
+those, and nvim is one click away. The tabs show only what tells where a project stands and how it works.

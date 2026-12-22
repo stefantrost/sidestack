@@ -2,6 +2,7 @@ mod outside;
 mod placement;
 mod settings;
 mod state;
+mod tabs;
 mod tray;
 mod view;
 
@@ -323,7 +324,7 @@ mod tests {
         let mut window = Window::open(REPLY, RECORD);
         window.click("playground/alpha");
         let alpha = || "Projects/playground/alpha".to_owned();
-        assert!(window.shows("Start omp") && window.rt.find("other-sessions-trigger").is_none());
+        assert!(window.shows("Start omp") && window.rt.find("tab-history").is_none());
         assert_eq!(window.click_and_open("resume"), (Terminal::Tern, alpha(), Some("omp".into())));
         let hermes = (Terminal::Tern, alpha(), Some("hermes".into()));
         assert_eq!(window.choose_and_open("new-session", "new-hermes"), hermes);
@@ -342,7 +343,6 @@ mod tests {
         window.rt.state.scan();
         window.until("the session", |s| s.project().is_some_and(|f| !f.sessions.is_empty()));
         assert!(window.shows("Continue in Claude Code"));
-        assert!(window.rt.find("other-sessions-trigger").is_none(), "there is only the one to continue");
         let resume = Some("claude --resume 11aa-22".to_owned());
         assert_eq!(window.click_and_open("resume"), (Terminal::Tern, alpha() + "/sub", resume));
 
@@ -353,13 +353,42 @@ mod tests {
         assert!(window.shows("Go to Claude Code") && window.shows("waiting for you · playground"));
         assert_eq!(window.click_and_open("resume"), (Terminal::Tern, "data".into(), Some("go to".into())));
         // The agent runs in another folder, so the session isn't the one it has open.
+        window.click("tab-history");
         let resume = (Terminal::Tern, alpha() + "/sub", Some("claude --resume 11aa-22".to_owned()));
-        assert_eq!(window.choose_and_open("other-sessions", "continue-11aa-22"), resume);
-        assert_eq!(window.rt.state.other_sessions().len(), 1);
+        assert_eq!(window.click_and_open("continue-11aa-22"), resume);
+        assert!(window.rt.state.open_sessions().is_empty());
         window.rt.state.agents[0].cwd = cwd;
-        assert!(window.rt.state.other_sessions().is_empty(), "that would open it twice");
+        window.click("tab-summary");
+        window.click("tab-history");
+        assert!(window.shows("open now"));
+        assert!(window.rt.find("continue-11aa-22").is_none(), "that would open it twice");
         window.click("personal/zeta");
         assert!(window.shows("Start omp"), "the agent runs in another project");
+    }
+
+    #[test]
+    fn tabs_show_what_a_project_has() {
+        let mut window = Window::open(REPLY, RECORD);
+        let alpha = window.home.path().join("Projects/playground/alpha");
+        window.click("personal/zeta");
+        assert!(window.rt.find("tab-README.md").is_some() && window.rt.find("tab-plan").is_none());
+        window.click("tab-README.md");
+        assert!(window.rt.find("doc").is_some() && window.rt.find("write-summary").is_none());
+
+        window.click("playground/alpha");
+        assert!(window.rt.find("write-summary").is_some(), "each project opens on its summary");
+        fs::write(alpha.join("TODO.md"), "# Later\n\n- [x] old\n- [ ] ship it\n").unwrap();
+        window.rt.state.scan();
+        window.until("the change", |s| s.project().is_some_and(|f| f.plans[0].items == ["ship it"]));
+        window.click("tab-plan");
+        assert!(window.shows("1 open") && window.shows("ship it") && window.shows("Later"));
+
+        fs::remove_file(alpha.join("TODO.md")).unwrap();
+        fs::write(alpha.join("a.txt"), "").unwrap();
+        window.rt.state.scan();
+        window.until("the missing plan", |s| s.project().is_some_and(|f| f.plans.is_empty()));
+        assert!(window.rt.find("tab-plan").is_none() && window.rt.find("tab-summary").is_none());
+        assert!(window.rt.find("open-terminal").is_some());
     }
 
     #[test]

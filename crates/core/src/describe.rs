@@ -7,8 +7,8 @@ use jiff::tz::TimeZone;
 
 use crate::agents::{Agent, State};
 use crate::facts::{Facts, Status};
-use crate::git::Git;
-use crate::sessions::Tool;
+use crate::git::{Commit, Git};
+use crate::sessions::{Session, Tool};
 
 impl Tool {
     pub fn label(self) -> &'static str {
@@ -167,6 +167,40 @@ pub fn history(facts: &Facts, now: Timestamp) -> Vec<(&'static str, Vec<String>)
         vec![("Latest commits", commits), ("Latest sessions", sessions), ("Plans", plans)];
     lists.retain(|(_, lines)| !lines.is_empty());
     lists
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Event<'a> {
+    Session(&'a Session),
+    Commit(&'a Commit),
+}
+
+/// Sessions and commits by how long ago they were, newest first. Sessions lead each group: a day may
+/// have dozens of commits.
+pub fn timeline(facts: &Facts, now: Timestamp) -> Vec<(String, Vec<Event<'_>>)> {
+    let sessions = facts.sessions.iter().map(|s| (s.ended, Event::Session(s)));
+    let commits = facts.git.iter().flat_map(|g| &g.commits).map(|c| (c.time, Event::Commit(c)));
+    let mut events: Vec<_> = sessions.chain(commits).collect();
+    events.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
+    let day = |time: Timestamp| {
+        if now.as_second() - time.as_second() < 86_400 {
+            "Last 24 hours".to_owned()
+        } else {
+            ago(Some(time), now)
+        }
+    };
+    let mut days: Vec<(String, Vec<Event>)> = Vec::new();
+    for (time, event) in events {
+        let day = day(time);
+        match days.last_mut() {
+            Some((last, events)) if *last == day => events.push(event),
+            _ => days.push((day, vec![event])),
+        }
+    }
+    for (_, events) in &mut days {
+        events.sort_by_key(|event| matches!(event, Event::Commit(_)));
+    }
+    days
 }
 
 /// `text` led by its date unless it names one, so that old news doesn't read as current.
