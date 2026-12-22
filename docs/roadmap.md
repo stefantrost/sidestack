@@ -28,9 +28,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 
 - Milestone 4 is installed, and the user tried its buttons in Tern and Ghostty: they work, also for tmux
   sessions shown in the chosen terminal, and so do the menus "New session…" and "Other sessions…".
-- With Ghostty on another desktop, its window came to Sidestack's desktop while the view switched away. The
-  script now opens the tab before it activates Ghostty: not installed yet, and only compiled, because running
-  it needs the installed app's permission.
+- With Ghostty on another desktop, its window comes to Sidestack's desktop and the view stays there. The user
+  tried it and is fine with the window moving.
 - The user plans to install Hermes on this Mac. Check its sessions, resuming and finding it against real data then.
 
 **Next:** discuss milestone 5 with the user.
@@ -139,7 +138,8 @@ Found out (2026-12-22, Tern 1.0.2, omp 19.8.9, Claude Code 2.1.345, Ghostty 1.4.
 
 ## Milestone 5: a new project view
 
-The user wants to change how the window shows a project. What to change is not discussed yet: ask first.
+The user wants tabs: the summary, the README and maybe AGENTS.md, each only when it exists. Which other tabs to
+have is being discussed: show a drawing and get an OK before building.
 
 ## Milestone 6: closer to the agent
 
