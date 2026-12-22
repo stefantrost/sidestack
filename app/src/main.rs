@@ -2,7 +2,6 @@ mod outside;
 mod placement;
 mod settings;
 mod state;
-mod terminal;
 mod tray;
 mod view;
 
@@ -98,21 +97,42 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    use std::{fs, io, thread};
+    use std::{fs, thread};
 
     use rune::{Env, Runtime, TrayItem};
     use serde_json::{Value, json};
-    use sidestack_core::Config;
+    use sidestack_core::agents::{Agent, Place, State};
     use sidestack_core::config::{Day, Provider};
+    use sidestack_core::sessions::Tool;
+    use sidestack_core::{Config, Terminal};
     use tempfile::TempDir;
 
-    static OPENED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+    /// What the windows of all tests opened: terminal, folder and command.
+    static OPENED: Mutex<Vec<(Terminal, PathBuf, Option<String>)>> = Mutex::new(Vec::new());
 
+    /// An agent runs in alpha while the data folder has a file `agent`.
     const RECORD: Outside = Outside {
-        open_terminal: |dir| {
-            OPENED.lock().unwrap().push(dir.to_owned());
+        terminals: || Terminal::ALL.to_vec(),
+        open: |terminal, dir, command| {
+            OPENED.lock().unwrap().push((terminal, dir.to_owned(), command.map(str::to_owned)));
             Ok(())
         },
+        agents: |sidestack| {
+            let agent = Agent {
+                project: "playground/alpha".into(),
+                tool: Some(Tool::Claude),
+                state: State::Waiting,
+                since: None,
+                cwd: sidestack.data().into(),
+                place: Place::Tern(7),
+            };
+            Ok(sidestack.data().join("agent").exists().then_some(agent).into_iter().collect())
+        },
+        go_to: |agent, terminal| {
+            OPENED.lock().unwrap().push((terminal, agent.cwd.clone(), Some("go to".into())));
+            Ok(())
+        },
+        browse: |_| Ok(()),
         notify: None,
     };
 
@@ -168,6 +188,27 @@ mod tests {
             self.rt.pointer_down(x, y);
             self.rt.pointer_up(x, y);
             self.rt.frame(1.0 / 60.0);
+        }
+
+        /// What this window opened, with folders below its home.
+        fn opened(&self) -> Vec<(Terminal, String, Option<String>)> {
+            let all = OPENED.lock().unwrap();
+            let here = all.iter().filter_map(|(terminal, dir, command)| {
+                let dir = dir.strip_prefix(self.home.path()).ok()?;
+                Some((*terminal, dir.to_str()?.to_owned(), command.clone()))
+            });
+            here.collect()
+        }
+
+        fn click_and_open(&mut self, key: &str) -> (Terminal, String, Option<String>) {
+            let before = self.opened().len();
+            self.click(key);
+            let start = Instant::now();
+            while self.opened().len() == before {
+                assert!(start.elapsed() < Duration::from_secs(20), "{key} opened nothing");
+                thread::sleep(Duration::from_millis(5));
+            }
+            self.opened().pop().unwrap()
         }
 
         fn shows(&self, text: &str) -> bool {
@@ -253,20 +294,57 @@ mod tests {
     }
 
     #[test]
-    fn the_terminal_opens_in_the_selected_project() {
+    fn projects_open_in_the_chosen_terminal() {
         let mut window = Window::open(REPLY, RECORD);
         window.click("personal/zeta");
-        window.click("open-terminal");
-        window.until("the terminal", |_| !OPENED.lock().unwrap().is_empty());
-        assert_eq!(*OPENED.lock().unwrap(), [window.home.path().join("Projects/personal/zeta")]);
+        let zeta = || "Projects/personal/zeta".to_owned();
+        assert_eq!(window.click_and_open("open-terminal"), (Terminal::Tern, zeta(), None));
+        window.click(&format!("{}-trigger", view::TERMINAL));
+        window.click(&format!("{}-option-Ghostty", view::TERMINAL));
+        assert_eq!(saved(&window)["terminal"], "ghostty");
+        assert_eq!(window.click_and_open("edit"), (Terminal::Ghostty, zeta(), Some("nvim .".into())));
+        assert!(window.rt.find("browse").is_none(), "without a remote there is no page");
+    }
+
+    #[test]
+    fn the_main_button_goes_to_an_agent_continues_a_session_or_starts_one() {
+        let mut window = Window::open(REPLY, RECORD);
+        window.click("playground/alpha");
+        let alpha = || "Projects/playground/alpha".to_owned();
+        assert!(window.shows("Start omp") && window.rt.find("start-agent").is_none());
+        assert_eq!(window.click_and_open("resume"), (Terminal::Tern, alpha(), Some("omp".into())));
+
+        let home = window.home.path().to_owned();
+        let cwd = home.join("Projects/playground/alpha/sub");
+        fs::create_dir_all(&cwd).unwrap();
+        let folder: String = cwd.to_str().unwrap().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let line = |role: &str| {
+            json!({"type": role, "timestamp": "2026-01-01T10:00:00Z", "cwd": cwd,
+                   "message": {"role": role, "content": "Plan the launch"}})
+        };
+        let transcript = home.join(format!(".claude/projects/{folder}/11aa-22.jsonl"));
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        fs::write(&transcript, format!("{}\n{}\n", line("user"), line("assistant"))).unwrap();
+        window.rt.state.scan();
+        window.until("the session", |s| s.project().is_some_and(|f| !f.sessions.is_empty()));
+        assert!(window.shows("Continue in Claude Code") && window.rt.find("start-agent").is_some());
+        let resume = Some("claude --resume 11aa-22".to_owned());
+        assert_eq!(window.click_and_open("resume"), (Terminal::Tern, alpha() + "/sub", resume));
+
+        fs::create_dir_all(home.join("data")).unwrap();
+        fs::write(home.join("data/agent"), "").unwrap();
+        window.rt.state.scan();
+        window.until("the agent", |s| !s.agents.is_empty());
+        assert!(window.shows("Go to Claude Code") && window.shows("waiting for you · playground"));
+        assert_eq!(window.click_and_open("resume"), (Terminal::Tern, "data".into(), Some("go to".into())));
+        window.click("personal/zeta");
+        assert!(window.shows("Start omp"), "the agent runs in another project");
     }
 
     #[test]
     fn a_terminal_that_does_not_open_is_reported() {
-        let mut window = Window::open(
-            REPLY,
-            Outside { open_terminal: |_| Err(io::Error::other("no such app")), ..RECORD },
-        );
+        let mut window =
+            Window::open(REPLY, Outside { open: |_, _, _| Err(anyhow::anyhow!("no such app")), ..RECORD });
         window.click("open-terminal");
         window.until("the error", |s| s.error.is_some());
         assert!(window.shows("no such app"));

@@ -66,3 +66,13 @@ the permission to send data.
 Projects untouched for a week with unfinished work: open plan items, or anything uncommitted, unpushed or
 without a remote. Those not named for the longest time come first, so old projects get their turn. Changing
 the day or time starts counting anew, so that a new time earlier in the week doesn't send one at once.
+
+## 16. Running agents are found by process, not by terminal (user asked for any terminal, 2026-12-22)
+The user keeps Claude Code running for weeks in tmux, where Tern doesn't see it. Resuming such a session would
+start a second copy. So every process is checked for an agent, then its folder, and nothing more is read about
+it unless that folder is in a group. Tern's own list adds the agents without a terminal and omp's state.
+
+## 17. Commands are typed into a shell (agent, 2026-12-22)
+A tab runs the user's shell, and Sidestack types the command there. The alternative, running the command as the
+tab's program, would miss what the user's profile sets up and close the tab when the agent ends. Session ids
+come from file names, so only letters, digits and dashes are accepted.

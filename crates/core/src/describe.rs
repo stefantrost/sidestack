@@ -5,8 +5,44 @@ use std::borrow::Borrow;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
+use crate::agents::{Agent, State};
 use crate::facts::{Facts, Status};
 use crate::git::Git;
+use crate::sessions::Tool;
+
+impl Tool {
+    pub fn label(self) -> &'static str {
+        match self {
+            Tool::Claude => "Claude Code",
+            Tool::Omp => "omp",
+            Tool::Pi => "pi",
+        }
+    }
+}
+
+/// The agent's tool, to use within a sentence.
+pub fn agent_name(agent: &Agent) -> &'static str {
+    agent.tool.map_or("the agent", Tool::label)
+}
+
+/// What an agent is doing, for lists. `None` when there is nothing to say.
+pub fn busy(state: State) -> Option<&'static str> {
+    match state {
+        State::Waiting => Some("waiting for you"),
+        State::Working => Some("working"),
+        State::Idle | State::Unknown => None,
+    }
+}
+
+/// A sentence about a running agent.
+pub fn running(agent: &Agent, now: Timestamp) -> String {
+    let name = agent.tool.map_or("An agent", Tool::label);
+    match (busy(agent.state), agent.state, agent.since) {
+        (Some(doing), ..) => format!("{name} is {doing}."),
+        (None, State::Idle, Some(since)) => format!("{name} is open, last active {}.", ago(Some(since), now)),
+        _ => format!("{name} is open."),
+    }
+}
 
 impl Status {
     pub fn label(self) -> &'static str {

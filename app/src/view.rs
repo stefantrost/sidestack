@@ -1,28 +1,31 @@
-use rune::{Color, Cx, El, ScrollSpec, col, el, row, text};
+use rune::{Color, Cx, El, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, MissingImage, Spinner};
-use sidestack_core::describe::{ago, dated, history, risks, state};
-use sidestack_core::{Briefing, Facts, Status, Stored};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, Kit, Markdown, MissingImage, Select, SelectAppearance, SelectOption,
+    Spinner,
+};
+use sidestack_core::describe::{agent_name, ago, busy, dated, history, risks, running, state};
+use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
 
 use crate::state::App;
+
+pub const TERMINAL: &str = "terminal";
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = Kit::neutral(cx.system_dark());
     let mut toolbar = Toolbar::new();
     if let Some(facts) = s.project() {
         toolbar = toolbar.title(facts.project.name.clone());
-        if facts.status != Status::Gone {
-            let open = button("Open terminal", ButtonVariant::Neutral, App::launch_terminal, &k);
-            toolbar = toolbar.trailing(open.key("open-terminal"));
-        }
     }
-    SplitView::new(page(s, &k))
+    let mut layer = Vec::new();
+    let split = SplitView::new(page(s, &k, &mut layer))
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, &k))
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .sidebar_toggle(SidebarToggle::new())
         .reduced_motion(cx.is_reduced_motion())
-        .build(&k)
+        .build(&k);
+    rune_kit::root(split, layer)
 }
 
 fn button(label: &str, variant: ButtonVariant, press: fn(&mut App), k: &Kit) -> El {
@@ -34,7 +37,10 @@ fn sidebar(s: &App, k: &Kit) -> El {
     for group in s.projects.iter().flatten().collect::<Vec<_>>().chunk_by(|a, b| a.status == b.status) {
         let rows = group.iter().map(|facts| {
             let key = facts.project.key();
-            let mut about = vec![facts.project.group.clone()];
+            // Agents come sorted, so the first one is the one that needs the user most.
+            let agent = s.agents.iter().find(|a| a.project == key).and_then(|a| busy(a.state));
+            let mut about: Vec<String> = agent.map(str::to_owned).into_iter().collect();
+            about.push(facts.project.group.clone());
             about.extend(risks(facts));
             SidebarRow::new(facts.project.name.clone())
                 .subtitle(about.join(" · "))
@@ -54,7 +60,7 @@ fn sidebar(s: &App, k: &Kit) -> El {
     sidebar.build(k)
 }
 
-fn page(s: &App, k: &Kit) -> El {
+fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut body = col().w_full().max_w(760.0).padding(24.0).gap(22.0);
     if let Some(error) = &s.error {
         body = body.child(paragraph(error, k.c.danger.fg, k).key("error"));
@@ -74,7 +80,13 @@ fn page(s: &App, k: &Kit) -> El {
     for line in state(facts) {
         about = about.child(paragraph(&line, k.c.text_muted, k));
     }
+    for agent in s.agents_here() {
+        about = about.child(paragraph(&running(agent, s.now), k.c.text_muted, k));
+    }
     body = body.child(about);
+    if facts.status != Status::Gone {
+        body = body.children(actions(s, facts, k, layer));
+    }
     body = body.children(notice(s, facts, stored, k));
     body = match stored {
         Some(stored) => body.child(briefing(&stored.briefing, s, k)),
@@ -103,6 +115,61 @@ fn page(s: &App, k: &Kit) -> El {
     k.scroll_bar(viewport)
 }
 
+/// The ways back to work on the project. `None` without a terminal to do it in.
+fn actions(s: &App, facts: &Facts, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
+    let terminal = s.terminal()?;
+    let last = facts.sessions.first().filter(|session| session.id.is_some());
+    let main = match (s.agent(), last) {
+        (Some(agent), _) => format!("Go to {}", agent_name(agent)),
+        (None, Some(last)) => format!("Continue in {}", last.tool.label()),
+        (None, None) => "Start omp".into(),
+    };
+    let starts = s.agent().is_none() && last.is_none();
+    let mut first = row().w_full().items_center().gap(8.0);
+    first = first.child(button(&main, ButtonVariant::Contrast, App::resume, k).key("resume"));
+    if !starts {
+        let new = button("New omp session", ButtonVariant::Outline, App::start_agent, k);
+        first = first.child(new.key("start-agent"));
+    }
+    let mut second = row().w_full().items_center().gap(8.0);
+    second = second.child(button("Edit in nvim", ButtonVariant::Outline, App::edit, k).key("edit"));
+    let shell = button("Open terminal", ButtonVariant::Outline, App::open_terminal, k);
+    second = second.child(shell.key("open-terminal"));
+    if facts.git.as_ref().is_some_and(|g| g.page.is_some()) {
+        let page = button("Repository page", ButtonVariant::Outline, App::browse, k);
+        second = second.child(page.key("browse"));
+    }
+    if s.terminals.len() > 1 {
+        let options: Vec<SelectOption> =
+            s.terminals.iter().map(|t| SelectOption::new(t.label(), t.label())).collect();
+        let choice = Select::options(TERMINAL, options)
+            .label("Open in")
+            .appearance(SelectAppearance::Field)
+            .width(120.0)
+            .current(Some(terminal.label()))
+            .open(s.open_select == Some(TERMINAL))
+            .on_toggle(|s: &mut App| {
+                s.open_select = if s.open_select == Some(TERMINAL) { None } else { Some(TERMINAL) };
+            })
+            .on_close(|s: &mut App| s.open_select = None)
+            .on_choose(|s: &mut App, label: &str, _: &mut Tx| {
+                s.open_select = None;
+                if let Some(terminal) = Terminal::ALL.into_iter().find(|t| t.label() == label) {
+                    s.choose_terminal(terminal);
+                }
+            });
+        first = first.child(el().grow(1.0)).child(small("Open in", k)).child(choice.build(k, layer));
+    }
+    let mut actions = col().w_full().gap(8.0).child(first).child(second);
+    // What continuing brings back.
+    if let (None, Some(last)) = (s.agent(), last) {
+        let title = last.base_title().unwrap_or("untitled");
+        actions =
+            actions.child(small(&format!("Last session: {title}, {}", ago(Some(last.ended), s.now)), k));
+    }
+    Some(actions)
+}
+
 /// What stands between the user and a current summary, with the way to get one.
 fn notice(s: &App, facts: &Facts, stored: Option<&Stored>, k: &Kit) -> Option<El> {
     let key = facts.project.key();
@@ -126,7 +193,7 @@ fn notice(s: &App, facts: &Facts, stored: Option<&Stored>, k: &Kit) -> Option<El
         None if !facts.has_traces() => return None,
         None => (failure.unwrap_or("No summary yet.".into()), "Write summary"),
     };
-    let write = button(action, ButtonVariant::Contrast, App::write_summary, k).key("write-summary");
+    let write = button(action, ButtonVariant::Outline, App::write_summary, k).key("write-summary");
     Some(col().w_full().gap(10.0).child(paragraph(&note, k.c.text_muted, k)).child(row().child(write)))
 }
 

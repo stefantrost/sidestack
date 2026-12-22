@@ -40,9 +40,23 @@ pub struct Session {
     pub prompts: Vec<String>,
     /// The agent's last message.
     pub closing: String,
+    /// What the agent calls it. `None` when its transcript or folder is gone, so that it can't be
+    /// continued.
+    #[serde(skip)]
+    pub id: Option<String>,
 }
 
 impl Session {
+    /// The command that continues it, to run in its folder.
+    pub fn resume(&self) -> Option<String> {
+        let id = self.id.as_ref()?;
+        Some(match self.tool {
+            Tool::Claude => format!("claude --resume {id}"),
+            Tool::Omp => format!("omp --resume {id}"),
+            Tool::Pi => format!("pi --session {id}"),
+        })
+    }
+
     /// The title without the marks added when a session is forked.
     pub fn base_title(&self) -> Option<&str> {
         let mut title = self.title.as_deref()?;
@@ -102,10 +116,26 @@ pub fn load(home: &Path, root: &Path, groups: &[String], data: &Path) -> Result<
     }
 
     let in_scope = |s: &Session| scope.iter().any(|dir| s.cwd.starts_with(dir));
-    let mut sessions: Vec<Session> =
-        archive.transcripts.into_values().filter_map(|e| e.session).filter(in_scope).collect();
+    let known = archive.transcripts.into_iter().filter_map(|(file, entry)| Some((file, entry.session?)));
+    let mut sessions: Vec<Session> = known
+        .filter(|(_, session)| in_scope(session))
+        .map(|(file, mut session)| {
+            session.id = id(&file).filter(|_| file.exists() && session.cwd.is_dir());
+            session
+        })
+        .collect();
     sessions.sort_by_key(|s| Reverse(s.ended));
     Ok(merge_forks(sessions))
+}
+
+/// Claude Code names a transcript after the session's id, omp and pi put the start time before it.
+fn id(transcript: &Path) -> Option<String> {
+    let name = transcript.file_stem()?.to_str()?;
+    let id = name.rsplit('_').next()?;
+    // It ends up in a command line.
+    let safe = id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    safe.then(|| id.to_owned())
 }
 
 /// Keeps the newest of sessions with the same folder and title. Expects newest first.
@@ -294,7 +324,7 @@ fn digest(tool: Tool, file: &Path, scope: &[PathBuf]) -> Result<Option<Session>>
     let title = custom_title.or(auto_title).map(|t| tidy(&t).trim().to_owned()).filter(|t| !t.is_empty());
     // Redacted before clipping, so a cut can't hide the start of a secret.
     let closing = text::clip_middle(tidy(closing.trim()).trim(), CLOSING_CHARS);
-    Ok(Some(Session { tool, title, cwd, ended, prompts, closing }))
+    Ok(Some(Session { tool, title, cwd, ended, prompts, closing, id: None }))
 }
 
 fn tidy(text: &str) -> String {

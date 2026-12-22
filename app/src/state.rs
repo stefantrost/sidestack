@@ -1,7 +1,6 @@
 //! The window's state. Everything slow runs in the background and reports back as [`News`].
 
 use std::collections::{HashMap, HashSet};
-use std::io;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -13,15 +12,17 @@ use rune::login_item::{self, LoginItemError, LoginItemStatus};
 use rune::{AppHandle, Tray, TrayItem, Waker, WindowHandle, WindowPlacement};
 use rune_kit::shell::PaneState;
 use rune_notify::Permission;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sidestack_core::reminder::{self, Log};
-use sidestack_core::{Briefing, Config, Facts, Sidestack, Stored};
+use sidestack_core::{Agent, Briefing, Config, Facts, Sidestack, Stored, Terminal};
 
 use crate::outside::Outside;
 use crate::{placement, settings, tray};
 
 /// How often to check whether the weekly reminder is due.
 const TICK: Duration = Duration::from_secs(60);
+/// How often to look for running agents while the window is open.
+const WATCH: Duration = Duration::from_secs(4);
 
 pub enum News {
     Scanned(Result<Scan>),
@@ -29,7 +30,9 @@ pub enum News {
         key: String,
         result: Result<Option<Briefing>>,
     },
-    TerminalFailed(io::Error),
+    Agents(Result<Vec<Agent>>),
+    /// Something the user asked for didn't work.
+    Failed(String),
     Login(Result<LoginItemStatus, LoginItemError>),
     Notifications(Permission),
     /// Time has passed: the reminder may be due.
@@ -50,6 +53,8 @@ pub struct App {
     /// `None` until the first scan is done. Most recently active first.
     pub projects: Option<Vec<Arc<Facts>>>,
     pub stored: HashMap<String, Stored>,
+    /// Agents running in the projects, those that need the user first.
+    pub agents: Vec<Agent>,
     /// Key of the project shown.
     pub selected: Option<String>,
     /// Keys of projects whose summary is being written.
@@ -71,6 +76,8 @@ pub struct App {
     pub notifications: Option<Permission>,
     /// The settings menu that is open, by key.
     pub open_select: Option<&'static str>,
+    /// The terminals installed.
+    pub terminals: Vec<Terminal>,
     pub settings_problem: Option<String>,
     /// What came of "Show one now".
     pub reminder_answer: Option<String>,
@@ -81,6 +88,7 @@ pub struct App {
     sidestack: Option<Arc<Sidestack>>,
     outside: Outside,
     scanning: bool,
+    finding_agents: bool,
     /// Whether something changed during the current scan.
     scan_again: bool,
     outbox: Sender<News>,
@@ -110,6 +118,7 @@ impl App {
             sidebar: PaneState::new(270.0).range(200.0, 420.0),
             projects: None,
             stored: HashMap::new(),
+            agents: Vec::new(),
             selected: None,
             writing: HashSet::new(),
             failed: HashMap::new(),
@@ -121,6 +130,7 @@ impl App {
             handle: None,
             notifications: None,
             open_select: None,
+            terminals: (outside.terminals)(),
             settings_problem: None,
             reminder_answer: None,
             settings_window: None,
@@ -129,6 +139,7 @@ impl App {
             sidestack,
             outside,
             scanning: false,
+            finding_agents: false,
             scan_again: false,
             outbox,
             inbox,
@@ -273,8 +284,102 @@ impl App {
 
     pub fn attach(&mut self, tray: Tray, handle: AppHandle<App>) {
         self.tray = Some((tray, Vec::new()));
+        self.watch_agents(handle.clone());
         self.handle = Some(handle);
         self.update_tray();
+    }
+
+    /// Looks for running agents while the window is open.
+    fn watch_agents(&mut self, handle: AppHandle<App>) {
+        let watch = move || {
+            loop {
+                thread::sleep(WATCH);
+                if handle.is_visible() {
+                    handle.update_if(|s, _| {
+                        s.find_agents();
+                        false
+                    });
+                }
+            }
+        };
+        if let Err(e) = thread::Builder::new().name("agent watch".into()).spawn(watch) {
+            self.error = Some(format!("Can't keep an eye on running agents: {e}"));
+        }
+    }
+
+    fn find_agents(&mut self) {
+        let Some(sidestack) = self.sidestack.clone().filter(|_| !self.finding_agents) else { return };
+        let agents = self.outside.agents;
+        self.finding_agents =
+            self.background("look for agents", move || Some(News::Agents(agents(&sidestack))));
+    }
+
+    /// The running agent to go to from the project shown.
+    pub fn agent(&self) -> Option<&Agent> {
+        self.agents_here().next()
+    }
+
+    pub fn agents_here(&self) -> impl Iterator<Item = &Agent> {
+        self.agents.iter().filter(|a| self.selected.as_ref() == Some(&a.project))
+    }
+
+    /// Where projects open: the user's choice while it is installed.
+    pub fn terminal(&self) -> Option<Terminal> {
+        let chosen = self.config().and_then(|c| c.terminal).filter(|t| self.terminals.contains(t));
+        chosen.or(self.terminals.first().copied())
+    }
+
+    pub fn choose_terminal(&mut self, terminal: Terminal) {
+        self.change_settings(json!({"terminal": terminal}));
+        // Asked for in the main window, so that's where a problem shows.
+        self.error = self.settings_problem.take();
+    }
+
+    /// Goes to the project's running agent, continues its last session or starts a new one.
+    pub fn resume(&mut self) {
+        let Some(terminal) = self.terminal() else { return };
+        if let Some(agent) = self.agent().cloned() {
+            let go_to = self.outside.go_to;
+            self.attempt("Can't show the agent", move || go_to(&agent, terminal));
+            return;
+        }
+        let last = self.project().and_then(|f| f.sessions.first());
+        match last.and_then(|s| Some((s.cwd.clone(), s.resume()?))) {
+            Some((dir, command)) => {
+                let open = self.outside.open;
+                self.attempt("Can't continue the session", move || open(terminal, &dir, Some(&command)));
+            }
+            None => self.start_agent(),
+        }
+    }
+
+    pub fn start_agent(&mut self) {
+        self.open(Some("omp"));
+    }
+
+    pub fn edit(&mut self) {
+        self.open(Some("nvim ."));
+    }
+
+    pub fn open_terminal(&mut self) {
+        self.open(None);
+    }
+
+    fn open(&mut self, command: Option<&'static str>) {
+        let (Some(terminal), Some(facts)) = (self.terminal(), self.project().cloned()) else { return };
+        let open = self.outside.open;
+        self.attempt("Can't open a terminal", move || open(terminal, &facts.project.path, command));
+    }
+
+    pub fn browse(&mut self) {
+        let Some(page) = self.project().and_then(|f| f.git.as_ref()?.page.clone()) else { return };
+        let browse = self.outside.browse;
+        self.attempt("Can't open the repository page", move || browse(&page));
+    }
+
+    fn attempt(&mut self, failure: &'static str, work: impl FnOnce() -> Result<()> + Send + 'static) {
+        self.error = None;
+        self.background("run this", move || work().err().map(|e| News::Failed(format!("{failure}: {e:#}"))));
     }
 
     fn update_tray(&mut self) {
@@ -319,6 +424,7 @@ impl App {
     }
 
     pub fn scan(&mut self) {
+        self.find_agents();
         let Some(sidestack) = self.sidestack.clone() else { return };
         if self.scanning {
             self.scan_again = true;
@@ -346,13 +452,6 @@ impl App {
         }
     }
 
-    pub fn launch_terminal(&mut self) {
-        let Some(facts) = self.project().cloned() else { return };
-        let open = self.outside.open_terminal;
-        self.error = None;
-        self.background("open terminal", move || open(&facts.project.path).err().map(News::TerminalFailed));
-    }
-
     /// Runs `work` off the UI thread and delivers its news. False when it could not start.
     fn background(&mut self, name: &str, work: impl FnOnce() -> Option<News> + Send + 'static) -> bool {
         let (outbox, waker) = (self.outbox.clone(), self.waker.clone());
@@ -371,14 +470,25 @@ impl App {
     pub fn receive(&mut self) -> bool {
         let mut changed = false;
         while let Ok(news) = self.inbox.try_recv() {
-            // Most ticks change nothing worth drawing.
-            changed |= !matches!(news, News::Tick);
+            // Most of these change nothing worth drawing.
+            changed |= match &news {
+                News::Tick => false,
+                News::Agents(Ok(agents)) => *agents != self.agents,
+                _ => true,
+            };
             match news {
                 News::Tick => self.tick(&ZonedDateTime::now()),
                 News::Notifications(permission) => self.notifications = Some(permission),
                 News::Focused if !self.scanning => self.scan(),
                 News::Focused => {}
-                News::TerminalFailed(e) => self.error = Some(format!("Can't open a terminal: {e}")),
+                News::Agents(result) => {
+                    self.finding_agents = false;
+                    match result {
+                        Ok(agents) => self.agents = agents,
+                        Err(e) => self.error = Some(format!("Can't look for running agents: {e:#}")),
+                    }
+                }
+                News::Failed(why) => self.error = Some(why),
                 News::Login(result) => {
                     let asked = self.login.is_some();
                     let problem = match result {

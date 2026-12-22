@@ -263,13 +263,17 @@ fn omp_and_pi_sessions_are_found_under_their_folder_names() {
         let answer = json!({"type": "message", "timestamp": "2026-01-01T10:02:00Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "hello"}]}});
         format!("{head}\n{ask}\n{answer}\n")
     };
-    world.write(".omp/agent/sessions/-Projects-personal-app/s.jsonl", &lines("From omp"));
+    world.write(".omp/agent/sessions/-Projects-personal-app/2026-01-01T10_01a2-b3.jsonl", &lines("From omp"));
     let absolute = cwd.to_str().unwrap().trim_start_matches('/').replace(['/', '.', '_'], "-");
     world.write(&format!(".pi/agent/sessions/--{absolute}--/s.jsonl"), &lines("From pi"));
-    let mut titles: Vec<_> =
-        world.facts("personal/app").sessions.into_iter().filter_map(|s| s.title).collect();
-    titles.sort();
-    assert_eq!(titles, ["From omp", "From pi"]);
+    let sessions = world.facts("personal/app").sessions;
+    let mut found: Vec<_> =
+        sessions.iter().map(|s| (s.title.as_deref().unwrap(), s.resume().unwrap())).collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [("From omp", "omp --resume 01a2-b3".to_owned()), ("From pi", "pi --session s".to_owned())]
+    );
 }
 
 #[cfg(unix)]
@@ -296,11 +300,21 @@ fn sessions_outlive_their_transcript_and_their_project() {
     world.write("Projects/personal/app/a.txt", "a");
     let lines = [user("2026-01-01T10:00:00Z", "build it"), agent("2026-01-01T10:01:00Z", "Built.")];
     let transcript = world.claude("personal/app", "s", &lines);
-    assert_eq!(world.facts("personal/app").sessions.len(), 1);
+    let resume = |facts: Facts| facts.sessions[0].resume();
+    assert_eq!(resume(world.facts("personal/app")).as_deref(), Some("claude --resume s"));
     fs::remove_file(transcript).unwrap();
-    assert_eq!(world.facts("personal/app").sessions.len(), 1);
+    assert_eq!(resume(world.facts("personal/app")), None, "it is known, but can't be continued");
     fs::remove_dir_all(world.dir.path().join("Projects/personal/app")).unwrap();
     assert_eq!(world.facts("personal/app").status, Status::Gone);
+}
+
+#[test]
+fn a_session_whose_name_could_run_a_command_is_not_continued() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let lines = [user("2026-01-01T10:00:00Z", "build it"), agent("2026-01-01T10:01:00Z", "Built.")];
+    world.claude("personal/app", "x; touch y", &lines);
+    assert_eq!(world.facts("personal/app").sessions[0].resume(), None);
 }
 
 #[test]

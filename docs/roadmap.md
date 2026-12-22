@@ -26,8 +26,12 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   "NotificationCenter" AND eventMessage CONTAINS "sidestack"'`. "displaying as banner" means it was shown.
 - Not tried yet: anything on Linux.
 
-**Next:** milestone 4. Also see whether the weekly reminder arrives by itself, the only open box of milestones
-1 to 3.
+- Milestone 4 is built, but not installed. Tried for real from a throwaway program with a Dock app's
+  environment: finding the agents in six places, opening tabs in Tern, going to a process in Tern, in tmux
+  inside Tern, and in a tmux session nobody shows. Only drawn or tested: the buttons. Not tried: Ghostty.
+
+**Next:** install milestone 4 with the user's OK, then the user tries its buttons, with Ghostty first. Also see
+whether the weekly reminder arrives by itself, the only open box of milestones 1 to 3.
 
 ## Milestone 1: a real Mac app
 
@@ -63,7 +67,7 @@ window, build a throwaway version that calls `AppHandle::close` and `open` from 
 
 After this, the user hears about forgotten projects without opening anything.
 
-- [ ] Once a week, one notification names up to three projects left hanging (the notification works, sent
+- [x] Once a week, one notification names up to three projects left hanging (the notification works, sent
       with "Show one now"; none has come by itself yet)
 - [x] Clicking it opens Sidestack on the first of them
 - [x] A missed week is caught up once, not repeated
@@ -100,25 +104,24 @@ Planned behavior, told to the user:
 - An agent in a tmux session no terminal shows: open a tab attached to that session.
 - An agent in a terminal that can't be told to show a tab: say where it runs, don't start a second one.
 
-Try first, because the rest depends on it: whether Tern comes to the front, and what happens with no Tern
-window open. The user allows opening test tabs in Tern, closing only those, and one short message to Claude.
-Ghostty needs macOS's permission to be controlled, which shows a prompt: ask first.
+The user allows test tabs in Tern and Ghostty, closing only those. In a test, type only into tabs the test
+opened: `tern new tab` doesn't switch to the new tab, and one test typed into the user's chat that way. Not
+tried: opening with no Tern window or with Tern not running.
 
 Done when: the user gets from a project in Sidestack to its last conversation with one click.
 
-Found out (2026-12-22, Tern 1.0.2, omp 19.8.9): `tern docs` is the manual. `tern agents --json` lists running
-agents with folder, state and omp session file, also from outside Tern. It covers every project, so drop those
-outside the groups at once, before looking at anything but the folder. By the manual, not tried:
-`tern new tab --cwd DIR -- COMMAND` and `tern focus BLOCK`. `omp --resume` takes an id or a path,
-`claude --resume` an id. `sessions.json` is keyed by transcript path but holds no ids. Of 27 sessions, 23
-are Claude Code's. The terminal button opens Ghostty.
+Pointers: `crates/core/src/agents.rs` finds agents, `terminals.rs` opens tabs and goes to agents.
 
-Claude Code 2.1.345 keeps `~/.claude/sessions/PID.json` for each running session: folder, session id, `status`
-(only `idle` seen so far) and its place in tmux. It is undocumented, so do without it when it is missing or
-different. The folder holds every project's files: get the process's folder first and open only those in the
-groups. omp has no such file found; its status comes from Tern. Ghostty 1.4.0 can be scripted: `Ghostty.sdef`
-in its bundle has terminals with `tty`, `pid` and `focus`. For tmux, match the agent's tty with
-`tmux list-panes -a`, then the client's tty with the terminal's tab.
+Found out (2026-12-22, Tern 1.0.2, omp 19.8.9, Claude Code 2.1.345, Ghostty 1.4.0):
+
+- `tern docs` is Tern's manual. `tern agents --json` lists running agents of every project with their state.
+- `claude` typed in Tern opens Tern's own chat (`tern acp`). Its `claude` process has no terminal, and Tern
+  reports the state.
+- Elsewhere the state comes from `~/.claude/sessions/PID.json`, which is undocumented. Only `idle` was seen
+  there; `busy` and `waiting` are guesses, and an unknown word shows no state. omp outside Tern has no state.
+- `omp`'s path contains a space, Tern's background process is just `tern daemon`, and tmux replaces tabs in its
+  output when the environment names no UTF-8 language.
+- Ghostty's commands are in `Ghostty.sdef` in its bundle. The scripts compile, but have not run.
 
 ## Milestone 5: a new project view
 
@@ -136,7 +139,7 @@ The user wants to change how the window shows a project. What to change is not d
       is frozen
 - [ ] GitHub repositories that aren't cloned, only ones the user picks
 - [ ] A full-screen terminal interface on the same core
-- [ ] Linux: open a terminal (`app/src/terminal.rs` only knows Ghostty on the Mac), then try the app
+- [ ] Linux: open a terminal (`crates/core/src/terminals.rs` only knows Mac apps), then try the app
 - [ ] Links in READMEs and briefings that open when clicked
 - [ ] Choosing the project folders in the settings; for now only in the config file
 
@@ -144,6 +147,8 @@ The user wants to change how the window shows a project. What to change is not d
 
 - While an earlier reminder is still in Notification Center, macOS adds the next one there without a banner.
   Giving each its own id didn't change that. The user is fine with it: leave it.
+- macOS asks again whether Sidestack may control Ghostty after every install, because the app isn't signed
+  with a lasting identity. Only a certificate would change that; the user has none.
 - Starting at login also opens the window. Rune can't tell a login start from a normal one.
 - Closing the app while a summary is being written loses that summary.
 - A session from a deleted folder whose name looks like a group, such as `techscene-x`, is opened before

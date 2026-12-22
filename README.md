@@ -35,6 +35,8 @@ edit by hand; the app reads it when it starts. These are the defaults:
       "reminder": { "enabled": true, "day": "friday", "time": "16:00" }
     }
 
+Projects open in Tern or Ghostty, whichever you chose last in the app (`"terminal": "tern"` or `"ghostty"`).
+
 Every folder directly inside a group is a project. To have Claude write the summaries with your Claude
 Code login (never with an API key), set `"provider": "claude-code"`, `"model": "claude-sonnet-5-6"` and `"allow_remote": true`.
 Summaries then send session excerpts, commit messages, names of uncommitted files, plans and docs to

@@ -2,6 +2,7 @@
 //! turns them into briefings. Never writes to a project: everything Sidestack stores goes to its
 //! own data folder.
 
+pub mod agents;
 pub mod config;
 pub mod describe;
 pub mod docs;
@@ -13,6 +14,7 @@ pub mod reminder;
 pub mod sessions;
 pub mod store;
 pub mod summary;
+pub mod terminals;
 pub mod text;
 
 use std::path::{Path, PathBuf};
@@ -21,10 +23,12 @@ use anyhow::{Context, Result};
 use jiff::Timestamp;
 use serde_json::Value;
 
+pub use agents::Agent;
 pub use config::Config;
 pub use facts::{Facts, Status};
 pub use project::Project;
 pub use summary::{Briefing, Stored};
+pub use terminals::Terminal;
 
 #[derive(Clone)]
 pub struct Sidestack {
@@ -75,6 +79,11 @@ impl Sidestack {
         let projects = self.projects()?;
         let sessions = sessions::load(&self.home, &root, &self.config.groups, &self.data)?;
         facts::collect(projects, sessions, &root, Timestamp::now())
+    }
+
+    /// Coding agents running in the projects, those that need the user first.
+    pub fn agents(&self) -> Result<Vec<Agent>> {
+        agents::find(&self.home, &agents::Scope::new(&self.config.root(&self.home), &self.config.groups))
     }
 
     /// The stored briefing when nothing changed since, otherwise a new one from the LLM.

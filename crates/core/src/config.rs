@@ -7,6 +7,7 @@ use serde::{Deserialize, Deserializer, de};
 use serde_json::Value;
 
 use crate::store;
+use crate::terminals::Terminal;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -17,6 +18,8 @@ pub struct Config {
     pub groups: Vec<String>,
     pub llm: Llm,
     pub reminder: Reminder,
+    /// Where projects open: `tern` or `ghostty`. The first one installed when not set.
+    pub terminal: Option<Terminal>,
 }
 
 /// The weekly reminder of projects left hanging, in local time.
@@ -129,6 +132,7 @@ impl Default for Config {
             groups: ["personal", "playground", "techscene"].map(String::from).into(),
             llm: Llm::default(),
             reminder: Reminder::default(),
+            terminal: None,
         }
     }
 }

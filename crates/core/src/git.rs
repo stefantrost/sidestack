@@ -21,6 +21,8 @@ pub struct Git {
     pub stashes: u32,
     pub branches: usize,
     pub has_remote: bool,
+    /// The remote's web page, when its address has one.
+    pub page: Option<String>,
     /// Commits on local branches that no remote has, as of the last fetch.
     pub unpushed: u32,
     /// Newest commit on any local branch.
@@ -44,7 +46,12 @@ pub fn read(dir: &Path) -> Result<Option<Git>> {
     let mut git = Git::default();
     let status = run(dir, &["status", "--porcelain=v2", "--branch", "--show-stash", "-z"])?;
     let unborn = parse_status(&status, &mut git);
-    git.has_remote = !run(dir, &["remote"])?.is_empty();
+    let remotes = run(dir, &["remote"])?;
+    if let Some(remote) = remotes.lines().find(|r| *r == "origin").or(remotes.lines().next()) {
+        git.has_remote = true;
+        // A remote may have no address.
+        git.page = run(dir, &["remote", "get-url", remote]).ok().and_then(|url| page(url.trim()));
+    }
     if unborn {
         return Ok(Some(git));
     }
@@ -68,6 +75,24 @@ pub fn read(dir: &Path) -> Result<Option<Git>> {
         });
     }
     Ok(Some(git))
+}
+
+/// The web page of a repository, without any login its address contains.
+fn page(url: &str) -> Option<String> {
+    let (host, path) = match url.split_once("://") {
+        Some(("https" | "http" | "ssh" | "git", rest)) => rest.split_once('/')?,
+        Some(_) => return None,
+        // `git@host:path`. Anything with a slash before the colon is a local path.
+        None => url.split_once(':').filter(|(host, _)| !host.contains('/'))?,
+    };
+    let host = host.rsplit('@').next()?;
+    // The port is git's, except on the web.
+    let host = if url.starts_with("http") { host } else { host.split(':').next()? };
+    let path = path.trim_matches('/').trim_end_matches(".git");
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-._~/:%+".contains(c);
+    let valid = host.contains('.') && !path.is_empty() && host.chars().chain(path.chars()).all(plain);
+    let scheme = if url.starts_with("http://") { "http" } else { "https" };
+    valid.then(|| format!("{scheme}://{host}/{path}"))
 }
 
 /// Fills in branch, stash and file facts. Returns whether the repository has no commits yet.
@@ -129,4 +154,27 @@ fn run(dir: &Path, args: &[&str]) -> Result<String> {
         bail!("git {} failed: {}", args[0], text::clean(error.trim()));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page;
+
+    #[test]
+    fn a_remote_leads_to_its_page_without_its_login() {
+        let app = Some("https://github.com/someone/app".to_owned());
+        for url in [
+            "git@github.com:someone/app.git",
+            "ssh://git@github.com:22/someone/app.git",
+            "https://me:token@github.com/someone/app.git/",
+            "https://github.com/someone/app",
+        ] {
+            assert_eq!(page(url), app, "{url}");
+        }
+        assert_eq!(page("http://git.example.com:3000/a/b"), Some("http://git.example.com:3000/a/b".into()));
+        for url in ["/srv/git/a.git", "../a", "file:///srv/a.git", "backup:a.git", "https://github.com/", ""]
+        {
+            assert_eq!(page(url), None, "{url}");
+        }
+    }
 }
