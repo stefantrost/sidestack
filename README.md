@@ -1,0 +1,45 @@
+# Sidestack
+
+Shows where your side projects stand, so you can pick one up again within a minute. For each project:
+current state, what happened last and what's next, each with its sources.
+
+It only reads your projects. It uses git, READMEs and plans, and sessions from Claude Code, omp and pi.
+
+## Use
+
+    cargo run --release -- list                  # all projects, most recently active first
+    cargo run --release -- show my-app           # one project, with a summary
+    cargo run --release -- show my-app --facts   # the same without the LLM
+    cargo run --release -p sidestack-app         # the window
+
+In the window, ⌘R reads your projects again. It also does that when you switch back to it.
+
+## Settings
+
+`~/.config/sidestack/config.json` is optional. These are the defaults:
+
+    {
+      "root": "~/Projects",
+      "groups": ["personal", "playground", "techscene"],
+      "llm": {
+        "provider": "openai",
+        "base_url": "http://localhost:1234/v1",
+        "model": "qwen/qwen3.6-35b-a3b",
+        "reasoning_effort": "none",
+        "allow_remote": false
+      }
+    }
+
+Every folder directly inside a group is a project. To have Claude write the summaries with your Claude
+Code login, set `"provider": "claude-code"`, `"model": "claude-sonnet-5-6"` and `"allow_remote": true`.
+Summaries then send session excerpts, commit messages, names of uncommitted files, plans and docs to
+Anthropic. What looks like a password or key is removed first, but that can miss some.
+
+Sidestack keeps summaries and short session excerpts in `~/Library/Application Support/sidestack`
+(`~/.local/share/sidestack` on Linux), because agents delete old sessions.
+
+## More
+
+- [Roadmap](docs/roadmap.md): goal, current state and plan
+- [Decisions](docs/decisions.md): what was decided and why
+- [AGENTS.md](AGENTS.md): how to work on the code

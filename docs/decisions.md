@@ -1,0 +1,45 @@
+# Decisions
+
+Newest last. Don't edit an entry: to change a decision, add one that says which it replaces.
+"User" means the user decided it. "Agent" means an agent chose it and the user has not objected.
+
+## 1. Derive everything, ask for no upkeep (user, 2026-12-22)
+Earlier notes died because they had to be kept up. Sidestack reads traces that exist anyway. It never asks
+the user to enter a status or a next step.
+
+## 2. Read-only (user, 2026-12-22)
+Sidestack never changes a project: no commits, no fetch, no files. So "unpushed" means as of the last
+fetch. The user said "at least for now", so this may change, but only by asking.
+
+## 3. Only personal, playground and techscene (user, 2026-12-22)
+Employer projects, which sit in folders next to them, stay out, including their agent sessions.
+
+## 4. Rust, with the core apart from the UI (user, 2026-12-22)
+The user wants a Mac app, a terminal version later and Linux as a possibility. That ruled out Swift for the
+core. `crates/core` must not depend on Rune, so the UI can be replaced.
+
+## 5. Rune for the window (user, 2026-12-22)
+Chosen over Tauri, to have one language and no web layer. Rune is two months old, changes daily and takes no
+pull requests. That risk is accepted for a personal tool: the revision is pinned, and Tauri is the fallback.
+
+## 6. Keep a digest of every session (agent, 2026-12-22)
+Claude Code deletes old transcripts. Each session's title, last requests and last message are stored with
+secrets removed, so a project's history outlives them. Forks of a session are merged, scripted runs skipped.
+
+## 7. The LLM explains, code states facts (agent, 2026-12-22)
+Git and file facts are shown as read. Summaries may cite only sources they were given, and next steps only
+sources that can hold open work, which excludes frozen plans. Undated statements get their source's date.
+
+## 8. Claude Sonnet 5.6 through the `claude` command (user, 2026-12-22)
+The local 35B model was slow, loud and presented old news as current. Rewording the instructions twice did
+not help. Sonnet fixed it and needs no API key. The built-in default stays local, so that nothing leaves a
+computer without the user's config saying so.
+
+## 9. Summaries in the window only on request (agent, 2026-12-22)
+Selecting a project shows the stored summary. Writing one needs a click, because moving through the list
+would otherwise send every project to Claude. The command writes one when it is missing or out of date.
+
+## 10. Plain Markdown files for plan and decisions (agent, 2026-12-22)
+`AGENTS.md` stays short and points to the rest, one roadmap holds state and plan, one log holds decisions.
+Checkboxes and the name `docs/roadmap.md` let Sidestack read its own plan. Split the log into `docs/adr/`,
+as in another project of the user, when it gets too long to read in one go.
