@@ -27,8 +27,10 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Not tried yet: anything on Linux.
 
 - Milestone 4 is installed, and the user tried its buttons in Tern and Ghostty: they work, also for tmux
-  sessions shown in the chosen terminal. The menus "New session…" and "Other sessions…" came after that:
-  installed, but not yet tried by the user.
+  sessions shown in the chosen terminal, and so do the menus "New session…" and "Other sessions…".
+- With Ghostty on another desktop, its window came to Sidestack's desktop while the view switched away. The
+  script now opens the tab before it activates Ghostty: not installed yet, and only compiled, because running
+  it needs the installed app's permission.
 - The user plans to install Hermes on this Mac. Check its sessions, resuming and finding it against real data then.
 
 **Next:** discuss milestone 5 with the user.
@@ -91,8 +93,8 @@ project that keeps Claude Code running for weeks.
 
 - [x] Choose Tern or Ghostty next to the buttons; the last choice is remembered
 - [x] Continue the project's last agent session in a new tab
-- [x] Start a new session in the project with any installed agent, also one never used there (end-to-end test)
-- [x] Continue any earlier session, not only the newest (end-to-end test)
+- [x] Start a new session in the project with any installed agent, also one never used there
+- [x] Continue any earlier session, not only the newest
 - [x] Open the project in nvim
 - [x] Open the repository page, when there is a remote
 - [x] Go to the agent when one is already running in the project, in any terminal, instead of starting a second one
@@ -130,7 +132,7 @@ Found out (2026-12-22, Tern 1.0.2, omp 19.8.9, Claude Code 2.1.345, Ghostty 1.4.
   there; `busy` and `waiting` are guesses, and an unknown word shows no state. omp outside Tern has no state.
 - `omp`'s path contains a space, Tern's background process is just `tern daemon`, and tmux replaces tabs in its
   output when the environment names no UTF-8 language.
-- Ghostty's commands are in `Ghostty.sdef` in its bundle.
+- Ghostty's commands are in `Ghostty.sdef` in its bundle. A new tab takes its window to the desktop shown.
 - opencode 2.6 keeps all projects in `~/.local/share/opencode/opencode.db`. It is working when `time_busy` is later
   than `time_idle`; waiting for a permission also counts as working. Hermes uses `~/.hermes/state.db`. Both
   layouts can change with an update: then their sessions are missing and stderr says why.

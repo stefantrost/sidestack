@@ -291,9 +291,10 @@ fn tern<S: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = S>) -> Result<
     run(Command::new(app.join("Contents/MacOS/tern")).args(args))
 }
 
+/// Comes to the front last. A new tab takes Ghostty's window to the desktop shown, so activating it
+/// first would switch to the desktop the window is about to leave.
 const OPEN_IN_GHOSTTY: &str = r#"on run argv
 	tell application "Ghostty"
-		activate
 		set setup to new surface configuration
 		set initial working directory of setup to item 1 of argv
 		set initial input of setup to (item 2 of argv) & linefeed
@@ -302,6 +303,7 @@ const OPEN_IN_GHOSTTY: &str = r#"on run argv
 		else
 			new tab in front window with configuration setup
 		end if
+		activate
 	end tell
 end run"#;
 
