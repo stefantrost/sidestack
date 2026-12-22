@@ -163,6 +163,9 @@ document, the latest 12 commits and an excerpt of each plan: changing that marks
 - [ ] Tickets of the user's own ticket system as a plan source: one project moved there, and its `tickets/` folder
       is frozen
 - [ ] GitHub repositories that aren't cloned, only ones the user picks
+- [ ] A terminal inside Sidestack, as a tab, with tmux underneath so that agents survive a restart. Tried on the
+      branch `terminal-trial` with two engines; findings are in its `trial/README.md`. The user is trying it out
+      and hasn't decided on the terminal or the engine
 - [ ] A full-screen terminal interface on the same core
 - [ ] Linux: open a terminal (`crates/core/src/terminals.rs` only knows Mac apps), then try the app
 - [ ] Links in READMEs and briefings that open when clicked
