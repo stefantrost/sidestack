@@ -28,7 +28,7 @@ impl Outside {
 /// Replaces the reminder still in Notification Center, if any. The first one asks the user for
 /// permission.
 fn notify(message: &Message) {
-    // macOS shows no banner for an id it still lists, so each one gets its own.
+    // With an earlier one still listed, macOS adds this one without a banner, even under a new id.
     let id = format!("reminder-{}", Timestamp::now().as_millisecond());
     let note = Notification::new(id, message.title.as_str())
         .body(message.body.as_str())

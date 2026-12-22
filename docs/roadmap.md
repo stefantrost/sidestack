@@ -20,14 +20,14 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   good, with one wrong ticket number. The local Qwen model presents old news as current.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates it; Sidestack must not be running.
-- Settings (⌘,) and the weekly reminder are installed. "Show one now" asked for permission and showed a banner
-  the first time, then never again: macOS shows none for an id still listed in Notification Center. Fixed
-  by giving each reminder its own id; the fix is not installed or seen working yet.
+- Settings (⌘,) and the weekly reminder are installed. "Show one now" asked for permission and showed a
+  banner. The user set the reminder to Wednesday 15:00, so the first weekly one is due 2026-12-23.
 - To see what macOS did with a notification: `/usr/bin/log show --last 15m --predicate 'process ==
   "NotificationCenter" AND eventMessage CONTAINS "sidestack"'`. "displaying as banner" means it was shown.
 - Not tried yet: anything on Linux.
 
-**Next:** install the fix with the user's OK, then the user tries the open boxes of milestones 1 to 3.
+**Next:** the user tries the open boxes of milestones 1 to 3. All of them are built; none needs more code
+unless a try fails.
 
 ## Milestone 1: a real Mac app
 
@@ -65,11 +65,12 @@ window, build a throwaway version that calls `AppHandle::close` and `open` from 
 
 After this, the user hears about forgotten projects without opening anything.
 
-- [ ] Once a week, one notification names up to three projects left hanging (tested with a stand-in)
-- [ ] Clicking it opens Sidestack on the first of them (not tried)
+- [ ] Once a week, one notification names up to three projects left hanging (the notification works, sent
+      with "Show one now"; none has come by itself yet)
+- [ ] Clicking it opens Sidestack on the first of them (not confirmed)
 - [x] A missed week is caught up once, not repeated
 - [ ] A settings window for the reminder's day and time, turning it off, start at login, and who writes
-      summaries (tested; not opened for real yet)
+      summaries (day and time work in the installed app; the other three are only tested)
 
 Done when: a reminder arrives from the installed app and its click opens the right project.
 
@@ -90,6 +91,8 @@ the first notification. Notifications only work from the app bundle.
 
 ## Known problems
 
+- While an earlier reminder is still in Notification Center, macOS adds the next one there without a banner.
+  Giving each its own id didn't change that. The user is fine with it: leave it.
 - Starting at login also opens the window. Rune can't tell a login start from a normal one.
 - Closing the app while a summary is being written loses that summary.
 - A session from a deleted folder whose name looks like a group, such as `techscene-x`, is opened before
