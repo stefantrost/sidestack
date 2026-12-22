@@ -89,8 +89,8 @@ pub fn open(terminal: Terminal, dir: &Path, command: Option<&str>) -> Result<()>
     }
 }
 
-/// Shows the tab `agent` runs in. One in a tmux session that no terminal shows gets a new tab in
-/// `terminal`.
+/// Shows the tab `agent` runs in. A tmux session can be shown anywhere, so one that `terminal`
+/// doesn't show yet gets a new tab there.
 pub fn go_to(agent: &Agent, terminal: Terminal) -> Result<()> {
     let (mut pid, mut tty) = match &agent.place {
         Place::Tern(block) => return show_block(*block),
@@ -103,7 +103,9 @@ pub fn go_to(agent: &Agent, terminal: Terminal) -> Result<()> {
     if let Some(pane) = tmux_pane(&tty) {
         tmux(["select-window", "-t", &pane.window])?;
         tmux(["select-pane", "-t", &pane.id])?;
-        let Some(client) = tmux_client(&pane.session)? else {
+        let shown = tmux_clients(&pane.session)?;
+        let Some(client) = shown.into_iter().find(|(pid, _)| processes.app(*pid) == Some(terminal.label()))
+        else {
             let attach = format!("tmux attach -t {}", quote(&format!("={}", pane.session_name)));
             return open(terminal, &agent.cwd, Some(&attach));
         };
@@ -190,12 +192,13 @@ impl Processes {
     /// Name of the Mac app `pid` was started from.
     fn app(&self, pid: u32) -> Option<&str> {
         self.above(pid).into_iter().find_map(|pid| {
-            let line = &self.0.get(&pid)?.line;
+            let Process { tty, line, .. } = self.0.get(&pid)?;
             // The process that keeps Tern's tabs doesn't give its path.
             if line == "tern daemon" {
                 return Some(Terminal::Tern.label());
             }
-            let (path, _) = line.split_once(".app/Contents/MacOS/")?;
+            // Programs in a terminal can be apps too, such as Python.
+            let (path, _) = line.split_once(".app/Contents/MacOS/").filter(|_| tty.starts_with('?'))?;
             path.rsplit('/').next()
         })
     }
@@ -207,11 +210,14 @@ pub fn agent(line: &str) -> Option<Tool> {
         "claude" => Some(Tool::Claude),
         "omp" => Some(Tool::Omp),
         "pi" => Some(Tool::Pi),
+        "opencode" => Some(Tool::Opencode),
+        "hermes" => Some(Tool::Hermes),
         _ => None,
     };
     let mut words = line.split_whitespace();
     let first = words.next()?;
-    let interpreted = ["node", "bun"].contains(&first.rsplit('/').next()?);
+    let runner = first.rsplit('/').next()?.to_lowercase();
+    let interpreted = ["node", "bun"].contains(&runner.as_str()) || runner.starts_with("python");
     let script = words.next().filter(|_| interpreted);
     // A path may contain spaces, escaped or not.
     let path = || {
@@ -344,8 +350,8 @@ fn tmux_pane(tty: &str) -> Option<TmuxPane> {
     Some(TmuxPane { id: next()?, window: next()?, session: next()?, session_name: next()? })
 }
 
-/// Process and terminal of the client used last on `session`.
-fn tmux_client(session: &str) -> Result<Option<(u32, String)>> {
+/// Process and terminal of each client that shows `session`, the one used last first.
+fn tmux_clients(session: &str) -> Result<Vec<(u32, String)>> {
     let format = "#{client_activity} #{client_pid} #{client_tty}";
     let clients = tmux(["list-clients", "-t", session, "-F", format])?;
     let client = |line: &str| {
@@ -353,7 +359,9 @@ fn tmux_client(session: &str) -> Result<Option<(u32, String)>> {
         let (used, pid) = (fields.next()?.parse::<u64>().ok()?, fields.next()?.parse().ok()?);
         Some((used, pid, fields.next()?.strip_prefix("/dev/")?.to_owned()))
     };
-    Ok(clients.lines().filter_map(client).max_by_key(|(used, ..)| *used).map(|(_, pid, tty)| (pid, tty)))
+    let mut clients: Vec<_> = clients.lines().filter_map(client).collect();
+    clients.sort_by_key(|(used, ..)| std::cmp::Reverse(*used));
+    Ok(clients.into_iter().map(|(_, pid, tty)| (pid, tty)).collect())
 }
 
 fn tmux<const N: usize>(args: [&str; N]) -> Result<String> {
@@ -405,15 +413,26 @@ mod tests {
 76139 76124 ttys062  /bin/zsh -l
 76286 76139 ttys062  omp -c
 80000  3392 ttys000  vim notes/claude
-80001  3392 ttys000  node /Users/me/.pi/agent/bin/pi";
+80001  3392 ttys000  node /Users/me/.pi/agent/bin/pi
+80002  3392 ttys001  opencode
+80003     1 ??       /Users/me/.bun/bin/opencode serve --service
+80004  3392 ttys002  /opt/Python.app/Contents/MacOS/Python /Users/me/.local/bin/hermes chat";
 
     #[test]
     fn agents_are_told_from_other_programs() {
         let processes = Processes::parse(LIST);
         let agents = [(54096, "ttys010".into(), Tool::Claude), (76286, "ttys062".into(), Tool::Omp)];
-        let pi = (80001, "ttys000".into(), Tool::Pi);
-        assert_eq!(processes.agents(&[None]), [&agents[..], std::slice::from_ref(&pi)].concat());
-        assert_eq!(processes.agents(&[Some(76139)]), [agents[0].clone(), pi], "Tern lists its own");
+        let others = [
+            (80001, "ttys000".into(), Tool::Pi),
+            (80002, "ttys001".into(), Tool::Opencode),
+            (80004, "ttys002".into(), Tool::Hermes),
+        ];
+        assert_eq!(processes.agents(&[None]), [&agents[..], &others[..]].concat());
+        assert_eq!(
+            processes.agents(&[Some(76139)]),
+            [&agents[..1], &others[..]].concat(),
+            "Tern lists its own"
+        );
     }
 
     #[test]
@@ -433,6 +452,7 @@ mod tests {
         let processes = Processes::parse(LIST);
         assert_eq!(processes.app(3392), Some("Ghostty"));
         assert_eq!(processes.app(76286), Some("Tern"));
+        assert_eq!(processes.app(80004), Some("Ghostty"), "not Python");
         assert_eq!(processes.app(54096), None, "tmux runs on its own");
     }
 

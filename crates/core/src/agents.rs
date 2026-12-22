@@ -10,6 +10,7 @@ use anyhow::Result;
 use jiff::Timestamp;
 use serde::Deserialize;
 
+use crate::databases::Database;
 use crate::sessions::Tool;
 use crate::store;
 use crate::terminals::{self, Processes};
@@ -74,8 +75,15 @@ pub fn find(home: &Path, scope: &Scope) -> Result<Vec<Agent>> {
     let blocks = terminals::tern_agents();
     let found = processes.agents(&blocks.iter().map(|b| b.pid).collect::<Vec<_>>());
     let folders = terminals::folders(&found.iter().map(|(pid, ..)| *pid).collect::<Vec<_>>());
-    let claude = |pid: u32| store::read(&home.join(format!(".claude/sessions/{pid}.json"))).ok().flatten();
-    Ok(combine(scope, blocks, found, &folders, claude))
+    let state = |tool, pid, cwd: &Path| match tool {
+        Tool::Claude => {
+            let note = store::read(&home.join(format!(".claude/sessions/{pid}.json"))).ok().flatten();
+            note.map(ClaudeSession::state)
+        }
+        Tool::Opencode => Database::open(tool, home).ok().flatten()?.state(cwd).ok().flatten(),
+        Tool::Omp | Tool::Pi | Tool::Hermes => None,
+    };
+    Ok(combine(scope, blocks, found, &folders, state))
 }
 
 /// What Tern says about an agent in one of its blocks.
@@ -122,12 +130,25 @@ struct ClaudeSession {
     status_updated_at: Option<i64>,
 }
 
+impl ClaudeSession {
+    fn state(self) -> (State, Option<Timestamp>) {
+        let state = match self.status.as_str() {
+            "busy" => State::Working,
+            "waiting" => State::Waiting,
+            "idle" => State::Idle,
+            _ => State::Unknown,
+        };
+        (state, self.status_updated_at.and_then(|ms| Timestamp::from_millisecond(ms).ok()))
+    }
+}
+
+/// `state` is asked only about agents in the groups.
 fn combine(
     scope: &Scope,
     blocks: Vec<Block>,
     processes: Vec<(u32, String, Tool)>,
     folders: &BTreeMap<u32, PathBuf>,
-    claude: impl Fn(u32) -> Option<ClaudeSession>,
+    state: impl Fn(Tool, u32, &Path) -> Option<(State, Option<Timestamp>)>,
 ) -> Vec<Agent> {
     let in_tern = blocks.into_iter().filter_map(|block| {
         let project = scope.project(&block.cwd)?;
@@ -144,14 +165,7 @@ fn combine(
     let elsewhere = processes.into_iter().filter_map(|(pid, tty, tool)| {
         let cwd = folders.get(&pid)?.clone();
         let project = scope.project(&cwd)?;
-        let session = if tool == Tool::Claude { claude(pid) } else { None }.unwrap_or_default();
-        let state = match session.status.as_str() {
-            "busy" => State::Working,
-            "waiting" => State::Waiting,
-            "idle" => State::Idle,
-            _ => State::Unknown,
-        };
-        let since = session.status_updated_at.and_then(|ms| Timestamp::from_millisecond(ms).ok());
+        let (state, since) = state(tool, pid, &cwd).unwrap_or((State::Unknown, None));
         Some(Agent { project, tool: Some(tool), state, since, cwd, place: Place::Process { pid, tty } })
     });
     let mut agents: Vec<Agent> = in_tern.chain(elsewhere).collect();
@@ -185,11 +199,12 @@ mod tests {
         ];
         let folders = [(20, "personal/c"), (21, "work/b"), (22, "personal")];
         let folders = folders.map(|(pid, dir)| (pid, Path::new("/home/me/Projects").join(dir))).into();
-        let claude = |pid| {
-            assert_eq!(pid, 20, "notes on sessions of other projects are not opened");
-            serde_json::from_value(json!({"status": "busy", "statusUpdatedAt": 1_797_953_727_023_i64})).ok()
+        let state = |_, pid, _: &Path| {
+            assert_eq!(pid, 20, "nothing is read about sessions of other projects");
+            let note = json!({"status": "busy", "statusUpdatedAt": 1_797_953_727_023_i64});
+            serde_json::from_value(note).ok().map(ClaudeSession::state)
         };
-        let agents = combine(&scope(), serde_json::from_value(blocks).unwrap(), processes, &folders, claude);
+        let agents = combine(&scope(), serde_json::from_value(blocks).unwrap(), processes, &folders, state);
         let seen: Vec<_> = agents.iter().map(|a| (a.project.as_str(), a.tool, a.state)).collect();
         assert_eq!(
             seen,
@@ -205,12 +220,12 @@ mod tests {
 
     #[test]
     fn a_missing_or_changed_note_leaves_the_state_unknown() {
-        let folders = BTreeMap::from([(1, "/home/me/Projects/personal/a".into())]);
-        for note in [None, Some(json!({})), Some(json!({"status": "pondering"}))] {
-            let claude = |_| note.clone().and_then(|n| serde_json::from_value(n).ok());
-            let found =
-                combine(&scope(), Vec::new(), vec![(1, "ttys001".into(), Tool::Claude)], &folders, claude);
-            assert_eq!(found[0].state, State::Unknown);
+        for note in [json!({}), json!({"status": "pondering"})] {
+            let note: ClaudeSession = serde_json::from_value(note).unwrap();
+            assert_eq!(note.state().0, State::Unknown);
         }
+        let folders = BTreeMap::from([(1, "/home/me/Projects/personal/a".into())]);
+        let agent = vec![(1, "ttys001".into(), Tool::Claude)];
+        assert_eq!(combine(&scope(), Vec::new(), agent, &folders, |_, _, _| None)[0].state, State::Unknown);
     }
 }

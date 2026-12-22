@@ -16,6 +16,8 @@ impl Tool {
             Tool::Claude => "Claude Code",
             Tool::Omp => "omp",
             Tool::Pi => "pi",
+            Tool::Opencode => "opencode",
+            Tool::Hermes => "Hermes",
         }
     }
 }

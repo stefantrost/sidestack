@@ -14,6 +14,7 @@ strip = "symbols"
 anyhow = "1"
 jiff = { version = "1", features = ["serde"] }
 regex = "1"
+rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sidestack-core = { path = "crates/core" }

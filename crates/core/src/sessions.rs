@@ -1,9 +1,9 @@
-//! Coding-agent sessions (Claude Code, omp, pi). Agents delete old transcripts, so a short
-//! digest of each session is kept in Sidestack's data folder and outlives the transcript.
+//! Coding-agent sessions (Claude Code, omp, pi, opencode, Hermes). Agents delete old transcripts,
+//! so a short digest of each session is kept in Sidestack's data folder and outlives the transcript.
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -14,6 +14,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use crate::databases::Database;
 use crate::{store, text};
 
 const PROMPTS: usize = 6;
@@ -28,6 +29,8 @@ pub enum Tool {
     Claude,
     Omp,
     Pi,
+    Opencode,
+    Hermes,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,6 +57,8 @@ impl Session {
             Tool::Claude => format!("claude --resume {id}"),
             Tool::Omp => format!("omp --resume {id}"),
             Tool::Pi => format!("pi --session {id}"),
+            Tool::Opencode => format!("opencode --session {id}"),
+            Tool::Hermes => format!("hermes --resume {id}"),
         })
     }
 
@@ -110,6 +115,17 @@ pub fn load(home: &Path, root: &Path, groups: &[String], data: &Path) -> Result<
             changed = true;
         }
     }
+    let mut stored = HashSet::new();
+    for tool in [Tool::Opencode, Tool::Hermes] {
+        match from_database(tool, home, &scope, &mut archive, outdated) {
+            Ok((found, new)) => {
+                stored.extend(found);
+                changed |= new;
+            }
+            // Its layout may change with any update, which must not hide everything else.
+            Err(e) => eprintln!("sidestack: can't read sessions of {}: {e:#}", tool.label()),
+        }
+    }
     if changed {
         archive.version = VERSION;
         store::write(&file, &archive)?;
@@ -120,7 +136,8 @@ pub fn load(home: &Path, root: &Path, groups: &[String], data: &Path) -> Result<
     let mut sessions: Vec<Session> = known
         .filter(|(_, session)| in_scope(session))
         .map(|(file, mut session)| {
-            session.id = id(&file).filter(|_| file.exists() && session.cwd.is_dir());
+            let there = file.exists() || stored.contains(&file);
+            session.id = id(session.tool, &file).filter(|_| there && session.cwd.is_dir());
             session
         })
         .collect();
@@ -128,13 +145,51 @@ pub fn load(home: &Path, root: &Path, groups: &[String], data: &Path) -> Result<
     Ok(merge_forks(sessions))
 }
 
-/// Claude Code names a transcript after the session's id, omp and pi put the start time before it.
-fn id(transcript: &Path) -> Option<String> {
+/// Brings `archive` up to date with an agent's database. Returns what stands for the sessions in
+/// it, and whether anything changed.
+fn from_database(
+    tool: Tool,
+    home: &Path,
+    scope: &[PathBuf],
+    archive: &mut Archive,
+    outdated: bool,
+) -> Result<(Vec<PathBuf>, bool)> {
+    let Some(database) = Database::open(tool, home)? else { return Ok((Vec::new(), false)) };
+    let (mut found, mut changed) = (Vec::new(), false);
+    for group in scope {
+        for listed in database.sessions(group)? {
+            let path = database.path(&listed.id);
+            let known = archive.transcripts.get(&path).is_some_and(|e| e.modified == listed.modified);
+            if outdated || !known {
+                let mut talk = Talk::default();
+                for message in database.messages(&listed.id)? {
+                    if message.by_user {
+                        talk.user(&message.text)
+                    } else {
+                        talk.agent(message.text)
+                    }
+                    talk.ended = message.time.or(talk.ended);
+                }
+                let session = talk.finish(tool, listed.title, listed.cwd);
+                archive
+                    .transcripts
+                    .insert(path.clone(), Entry { modified: listed.modified, size: 0, session });
+                changed = true;
+            }
+            found.push(path);
+        }
+    }
+    Ok((found, changed))
+}
+
+/// omp and pi name a transcript after its start time and the session's id, the others after the
+/// id alone.
+fn id(tool: Tool, transcript: &Path) -> Option<String> {
     let name = transcript.file_stem()?.to_str()?;
-    let id = name.rsplit('_').next()?;
+    let id = if matches!(tool, Tool::Omp | Tool::Pi) { name.rsplit('_').next()? } else { name };
     // It ends up in a command line.
     let safe = id.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     safe.then(|| id.to_owned())
 }
 
@@ -249,14 +304,49 @@ impl Message<'_> {
     }
 }
 
+/// What is kept of a conversation while reading it.
+#[derive(Default)]
+struct Talk {
+    prompts: Vec<String>,
+    closing: String,
+    ended: Option<Timestamp>,
+}
+
+impl Talk {
+    fn user(&mut self, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        if self.prompts.len() == PROMPTS {
+            self.prompts.remove(0);
+        }
+        self.prompts.push(tidy(&text::clip(text, PROMPT_CHARS)));
+    }
+
+    fn agent(&mut self, text: String) {
+        if !text.trim().is_empty() {
+            self.closing = text;
+        }
+    }
+
+    /// `None` when one side said nothing.
+    fn finish(self, tool: Tool, title: Option<String>, cwd: PathBuf) -> Option<Session> {
+        let Talk { prompts, closing, ended } = self;
+        let ended = ended.filter(|_| !prompts.is_empty() && !closing.is_empty())?;
+        let title = title.map(|t| tidy(&t).trim().to_owned()).filter(|t| !t.is_empty());
+        // Redacted before clipping, so a cut can't hide the start of a secret.
+        let closing = text::clip_middle(tidy(closing.trim()).trim(), CLOSING_CHARS);
+        Some(Session { tool, title, cwd, ended, prompts, closing, id: None })
+    }
+}
+
 fn digest(tool: Tool, file: &Path, scope: &[PathBuf]) -> Result<Option<Session>> {
     let mut reader = BufReader::with_capacity(1 << 16, File::open(file)?);
     let mut buffer = Vec::new();
     let mut cwd: Option<PathBuf> = None;
-    let mut ended: Option<Timestamp> = None;
     let (mut custom_title, mut auto_title) = (None, None);
-    let mut prompts: Vec<String> = Vec::new();
-    let mut closing = String::new();
+    let mut talk = Talk::default();
     loop {
         buffer.clear();
         if reader.read_until(b'\n', &mut buffer)? == 0 {
@@ -300,31 +390,16 @@ fn digest(tool: Tool, file: &Path, scope: &[PathBuf]) -> Result<Option<Session>>
                 {
                     continue;
                 }
-                if prompts.len() == PROMPTS {
-                    prompts.remove(0);
-                }
-                prompts.push(tidy(&text::clip(text, PROMPT_CHARS)));
+                talk.user(text);
             }
-            Some("assistant") => {
-                let text = message.text();
-                if !text.trim().is_empty() {
-                    closing = text;
-                }
-            }
+            Some("assistant") => talk.agent(message.text()),
             _ => continue,
         }
         if let Some(time) = line.timestamp.and_then(|t| serde_json::from_str(t.get()).ok()) {
-            ended = Some(time);
+            talk.ended = Some(time);
         }
     }
-    let (Some(cwd), Some(ended)) = (cwd, ended) else { return Ok(None) };
-    if prompts.is_empty() || closing.is_empty() {
-        return Ok(None);
-    }
-    let title = custom_title.or(auto_title).map(|t| tidy(&t).trim().to_owned()).filter(|t| !t.is_empty());
-    // Redacted before clipping, so a cut can't hide the start of a secret.
-    let closing = text::clip_middle(tidy(closing.trim()).trim(), CLOSING_CHARS);
-    Ok(Some(Session { tool, title, cwd, ended, prompts, closing, id: None }))
+    Ok(cwd.and_then(|cwd| talk.finish(tool, custom_title.or(auto_title), cwd)))
 }
 
 fn tidy(text: &str) -> String {

@@ -308,6 +308,105 @@ fn sessions_outlive_their_transcript_and_their_project() {
     assert_eq!(world.facts("personal/app").status, Status::Gone);
 }
 
+/// The parts of opencode 2.6's and Hermes' databases that are read.
+const OPENCODE: &str = "
+    CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT,
+        time_updated INTEGER NOT NULL, time_busy INTEGER, time_idle INTEGER);
+    CREATE TABLE session_message (id INTEGER PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
+        time_created INTEGER, data TEXT);";
+const HERMES: &str = "
+    CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, parent_session_id TEXT, title TEXT, cwd TEXT);
+    CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT,
+        timestamp REAL, active INTEGER DEFAULT 1);";
+
+impl World {
+    fn database(&self, path: &str, layout: &str) -> rusqlite::Connection {
+        let file = self.write(path, "");
+        let db = rusqlite::Connection::open(file).unwrap();
+        db.execute_batch(&format!("PRAGMA journal_mode = WAL; {layout}")).unwrap();
+        db
+    }
+}
+
+#[test]
+fn opencode_sessions_come_from_its_database() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let db = world.database(".local/share/opencode/opencode.db", OPENCODE);
+    let root = world.dir.path().join("Projects");
+    let session = |id: &str, parent: Option<&str>, dir: &str| {
+        let dir = root.join(dir);
+        let values = rusqlite::params![id, parent, dir.to_str(), format!("Title {id}")];
+        db.execute("INSERT INTO session_v2 VALUES (?1, ?2, ?3, ?4, 1, NULL, NULL)", values).unwrap();
+    };
+    let say = |id: &str, seq: i64, kind: &str, data: Value| {
+        let values = rusqlite::params![id, kind, seq, 1_794_862_435_000_i64 + seq, data.to_string()];
+        db.execute("INSERT INTO session_message VALUES (NULL, ?1, ?2, ?3, ?4, ?5)", values).unwrap();
+    };
+    let answer = |text: &str| json!({"content": [{"type": "reasoning", "text": "hmm"}, {"type": "text", "text": text}, {"type": "tool"}]});
+    for (id, parent, dir) in [
+        ("ses_1", None, "personal/app"),
+        ("ses_2", Some("ses_1"), "personal/app"),
+        ("ses_3", None, "work/client"),
+    ] {
+        session(id, parent, dir);
+        say(id, 1, "user", json!({"text": format!("ask {id}"), "files": []}));
+        say(id, 2, "assistant", answer("Did it."));
+    }
+    let sessions = world.facts("personal/app").sessions;
+    assert_eq!(sessions.len(), 1, "subagents and other projects are left out");
+    assert_eq!((sessions[0].prompts[0].as_str(), sessions[0].closing.as_str()), ("ask ses_1", "Did it."));
+    assert_eq!(sessions[0].resume().as_deref(), Some("opencode --session ses_1"));
+    let stored = fs::read_to_string(world.dir.path().join("data/sessions.json")).unwrap();
+    assert!(!stored.contains("ses_3") && !stored.contains("client"));
+
+    say("ses_1", 3, "assistant", answer("Did more."));
+    db.execute("UPDATE session_v2 SET time_updated = 2 WHERE id = 'ses_1'", []).unwrap();
+    assert_eq!(world.facts("personal/app").sessions[0].closing, "Did more.");
+
+    db.execute("DELETE FROM session_v2", []).unwrap();
+    let sessions = world.facts("personal/app").sessions;
+    assert_eq!((sessions.len(), sessions[0].resume()), (1, None), "it is known, but can't be continued");
+}
+
+#[test]
+fn hermes_sessions_come_from_its_database() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let db = world.database(".hermes/state.db", HERMES);
+    let cwd = world.dir.path().join("Projects/personal/app");
+    for (id, source, parent) in [
+        ("20260101_100000_aaaaaa", "cli", None),
+        ("20260102_100000_bbbbbb", "cli", Some("20260101_100000_aaaaaa")),
+        ("20260103_100000_cccccc", "telegram", None),
+        ("20260104_100000_dddddd", "subagent", Some("20260102_100000_bbbbbb")),
+    ] {
+        let values = rusqlite::params![id, source, parent, cwd.to_str()];
+        db.execute("INSERT INTO sessions VALUES (?1, ?2, ?3, NULL, ?4)", values).unwrap();
+        for (role, text) in
+            [("user", "plan it"), ("tool", "output"), ("assistant", "Planned."), ("assistant", "")]
+        {
+            let values = rusqlite::params![id, role, text];
+            db.execute("INSERT INTO messages VALUES (NULL, ?1, ?2, ?3, 1767261600.5, 1)", values).unwrap();
+        }
+    }
+    let sessions = world.facts("personal/app").sessions;
+    assert_eq!(sessions.len(), 1, "only the end of a compressed conversation counts");
+    assert_eq!(sessions[0].resume().as_deref(), Some("hermes --resume 20260102_100000_bbbbbb"));
+    assert_eq!((sessions[0].closing.as_str(), sessions[0].ended.as_second()), ("Planned.", 1_767_261_600));
+}
+
+#[test]
+fn a_database_with_an_unknown_layout_hides_nothing_else() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    world.database(".local/share/opencode/opencode.db", "CREATE TABLE other (id);");
+    world.write(".hermes/state.db", "not a database");
+    let lines = [user("2026-01-01T10:00:00Z", "build it"), agent("2026-01-01T10:01:00Z", "Built.")];
+    world.claude("personal/app", "s", &lines);
+    assert_eq!(world.facts("personal/app").sessions.len(), 1);
+}
+
 #[test]
 fn a_session_whose_name_could_run_a_command_is_not_continued() {
     let world = World::new();

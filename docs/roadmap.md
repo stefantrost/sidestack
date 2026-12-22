@@ -26,12 +26,11 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   "NotificationCenter" AND eventMessage CONTAINS "sidestack"'`. "displaying as banner" means it was shown.
 - Not tried yet: anything on Linux.
 
-- Milestone 4 is built, but not installed. Tried for real from a throwaway program with a Dock app's
-  environment: finding the agents in six places, opening tabs in Tern, going to a process in Tern, in tmux
-  inside Tern, and in a tmux session nobody shows. Only drawn or tested: the buttons. Not tried: Ghostty.
+- Milestone 4 is installed, and the user tried its buttons in Tern and Ghostty: they work. After that came
+  opencode, Hermes, and showing tmux sessions in the chosen terminal; this version is not installed yet.
 
-**Next:** install milestone 4 with the user's OK, then the user tries its buttons, with Ghostty first. Also see
-whether the weekly reminder arrives by itself, the only open box of milestones 1 to 3.
+**Next:** install the new version with the user's OK. Then discuss milestone 5 with the user. Also see whether the
+weekly reminder arrives by itself, the only open box of milestones 1 to 3.
 
 ## Milestone 1: a real Mac app
 
@@ -86,13 +85,16 @@ After this, one click in Sidestack puts the user back to work on a project. They
 and use nvim as editor. They switch between terminals: Tern and Ghostty, often with one tmux session per
 project that keeps Claude Code running for weeks.
 
-- [ ] Choose Tern or Ghostty next to the buttons; the last choice is remembered
-- [ ] Continue the project's last agent session in a new tab
-- [ ] Start a new omp session in the project
-- [ ] Open the project in nvim
-- [ ] Open the repository page, when there is a remote
-- [ ] Go to the agent when one is already running in the project, in any terminal, instead of starting a second one
-- [ ] Show in the list which projects have an agent working or waiting for the user
+- [x] Choose Tern or Ghostty next to the buttons; the last choice is remembered
+- [x] Continue the project's last agent session in a new tab
+- [x] Start a new omp session in the project
+- [x] Open the project in nvim
+- [x] Open the repository page, when there is a remote
+- [x] Go to the agent when one is already running in the project, in any terminal, instead of starting a second one
+- [x] Show in the list which projects have an agent working or waiting for the user
+- [x] opencode: find it, continue its sessions, show whether it is working (tried on real sessions; a running one
+      only in tests)
+- [ ] Hermes: the same without a status (built from its documentation; it isn't installed here, so never tried)
 
 Planned behavior, told to the user:
 
@@ -101,7 +103,8 @@ Planned behavior, told to the user:
 - A session whose transcript or folder is gone can't be continued, so the button starts omp instead.
 - Running agents are found by process and folder, whatever terminal they are in. Status is refreshed while the
   window is open, not while it is closed.
-- An agent in a tmux session no terminal shows: open a tab attached to that session.
+- An agent in tmux is shown in the chosen terminal, in a new tab when that terminal doesn't show it yet. Other
+  agents can't move, so the button goes to the terminal they run in.
 - An agent in a terminal that can't be told to show a tab: say where it runs, don't start a second one.
 
 The user allows test tabs in Tern and Ghostty, closing only those. In a test, type only into tabs the test
@@ -121,7 +124,10 @@ Found out (2026-12-22, Tern 1.0.2, omp 19.8.9, Claude Code 2.1.345, Ghostty 1.4.
   there; `busy` and `waiting` are guesses, and an unknown word shows no state. omp outside Tern has no state.
 - `omp`'s path contains a space, Tern's background process is just `tern daemon`, and tmux replaces tabs in its
   output when the environment names no UTF-8 language.
-- Ghostty's commands are in `Ghostty.sdef` in its bundle. The scripts compile, but have not run.
+- Ghostty's commands are in `Ghostty.sdef` in its bundle.
+- opencode 2.6 keeps all projects in `~/.local/share/opencode/opencode.db`. It is working when `time_busy` is later
+  than `time_idle`; waiting for a permission also counts as working. Hermes uses `~/.hermes/state.db`. Both
+  layouts can change with an update: then their sessions are missing and stderr says why.
 
 ## Milestone 5: a new project view
 

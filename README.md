@@ -3,7 +3,7 @@
 Shows where your side projects stand, so you can pick one up again within a minute. For each project:
 current state, what happened last and what's next, each with its sources.
 
-It only reads your projects. It uses git, READMEs and plans, and sessions from Claude Code, omp and pi.
+It only reads your projects. It uses git, READMEs and plans, and sessions from Claude Code, omp, pi, opencode and Hermes.
 
 ## Use
 

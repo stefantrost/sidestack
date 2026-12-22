@@ -4,6 +4,7 @@
 
 pub mod agents;
 pub mod config;
+mod databases;
 pub mod describe;
 pub mod docs;
 pub mod facts;

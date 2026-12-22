@@ -76,3 +76,7 @@ it unless that folder is in a group. Tern's own list adds the agents without a t
 A tab runs the user's shell, and Sidestack types the command there. The alternative, running the command as the
 tab's program, would miss what the user's profile sets up and close the tab when the agent ends. Session ids
 come from file names, so only letters, digits and dashes are accepted.
+
+## 18. Databases of agents are read with SQLite built in (agent, 2026-12-22)
+opencode and Hermes keep every project's sessions in one database. Queries name the group folders, so nothing
+about other projects is read. The `sqlite3` command would save a dependency, but isn't on every Linux computer.
