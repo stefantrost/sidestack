@@ -3,6 +3,7 @@
 use std::io;
 use std::path::Path;
 
+use jiff::Timestamp;
 use rune_notify::Notification;
 use sidestack_core::reminder::Message;
 
@@ -24,10 +25,18 @@ impl Outside {
     }
 }
 
-/// The first one asks the user for permission.
+/// Replaces the reminder still in Notification Center, if any. The first one asks the user for
+/// permission.
 fn notify(message: &Message) {
-    let note = Notification::new("weekly-reminder", message.title.as_str())
+    // macOS shows no banner for an id it still lists, so each one gets its own.
+    let id = format!("reminder-{}", Timestamp::now().as_millisecond());
+    let note = Notification::new(id, message.title.as_str())
         .body(message.body.as_str())
         .info(PROJECT, message.project.as_str());
-    rune_notify::post(&note);
+    // Removing first keeps the new one safe. All our notifications are reminders.
+    rune_notify::delivered(move |old| {
+        let old: Vec<&str> = old.iter().map(|n| n.id.as_str()).collect();
+        rune_notify::remove(&old);
+        rune_notify::post(&note);
+    });
 }

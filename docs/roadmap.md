@@ -20,11 +20,14 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   good, with one wrong ticket number. The local Qwen model presents old news as current.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates it; Sidestack must not be running.
-- Settings (⌘,) and the weekly reminder are built and tested without the real system: no notification has
-  been shown yet, and the settings window was only drawn to a file. This version is not installed yet.
+- Settings (⌘,) and the weekly reminder are installed. "Show one now" asked for permission and showed a banner
+  the first time, then never again: macOS shows none for an id still listed in Notification Center. Fixed
+  by giving each reminder its own id; the fix is not installed or seen working yet.
+- To see what macOS did with a notification: `/usr/bin/log show --last 15m --predicate 'process ==
+  "NotificationCenter" AND eventMessage CONTAINS "sidestack"'`. "displaying as banner" means it was shown.
 - Not tried yet: anything on Linux.
 
-**Next:** install it with the user's OK, then the user tries the open boxes of milestones 1 to 3.
+**Next:** install the fix with the user's OK, then the user tries the open boxes of milestones 1 to 3.
 
 ## Milestone 1: a real Mac app
 
