@@ -94,3 +94,9 @@ a second and runs whatever the user's profile starts. An agent in an unusual fol
 ## 21. No tab for other documents (user agreed, 2026-12-22)
 A project may have dozens of files in `docs/`; one of the user's has 17. An editor is better for browsing
 those, and nvim is one click away. The tabs show only what tells where a project stands and how it works.
+
+## 22. A terminal with Ghostty's engine, on Rust and Rune (user, 2026-12-23)
+Tried side by side with Alacritty's engine: the same for nvim and git, and both fast enough. Ghostty's gets emoji
+right and brings the handling of keys, mouse and pasting, which would be ours to maintain otherwise. The price is
+Zig for building it. Rewriting Sidestack in Zig was considered and dropped: it would mean a new interface library
+and gain neither speed nor memory. Agents run in tmux, so that they survive an update of Sidestack.

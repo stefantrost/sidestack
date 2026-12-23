@@ -34,7 +34,11 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 
 - Milestone 5 is installed. The user has not said yet how the tabs work for them.
 
-**Next:** hear from the user about the tabs. Then milestone 6.
+- A terminal inside Sidestack was tried on the branch `terminal-trial`, with Alacritty's and Ghostty's engine.
+  Claude Code works fine in it for the user. It becomes milestone 6, with Ghostty's engine.
+- The repository is on GitHub and public: keep private details of the user and their projects out of it.
+
+**Next:** milestone 6. Also hear from the user how the tabs of milestone 5 work for them.
 
 ## Milestone 1: a real Mac app
 
@@ -152,7 +156,45 @@ Done when: the user finds what they need about a project without leaving Sidesta
 Pointers: `app/src/tabs.rs` decides which tabs there are and draws them. The LLM still gets only the best
 document, the latest 12 commits and an excerpt of each plan: changing that marks every summary as out of date.
 
-## Milestone 6: closer to the agent
+## Milestone 6: a terminal tab
+
+After this, the user works with a project's agent inside Sidestack. Ghostty and Tern stay as choices.
+
+- [ ] A script gets Zig 0.17 for building the engine, checked by its sum and kept outside `target`, so that
+      `cargo clean` doesn't remove it. `crates/core` and the `sidestack` command build without it
+- [ ] A Terminal tab on each project, drawn with Ghostty's engine, in light and dark
+- [ ] "Sidestack" next to Tern and Ghostty in the choice of terminal. With it, every button that opens a
+      terminal uses the tab: continue, new session, nvim and Terminal
+- [ ] Each project gets one tmux session, and each agent or shell a window in it. They go on when Sidestack is
+      closed or updated, and are there again when it is back
+- [ ] An agent already running in tmux, started anywhere, shows in the tab instead of being started again
+- [ ] Typing, accents, pasting, selecting, copying and scrolling back work. ⌘ keys stay Sidestack's, all others
+      go to the terminal
+- [ ] Links open with ⌘ and a click
+- [ ] End-to-end test: click Continue, and the right command runs in a real tmux server of the test's own
+- [ ] The user worked in it with a real agent for a day
+
+Planned behavior, told to the user:
+
+- The tab appears once something runs in it. Choosing "Sidestack" and pressing a button opens it.
+- tmux sessions are on the user's own tmux server, named after the project, so Ghostty and Tern can show them too.
+- An agent running without tmux can't move: the button goes to its terminal, as now.
+- Without tmux installed, the tab says so and offers the other terminals. It doesn't run agents that would end
+  with Sidestack.
+- Not in this milestone: images, split panes, Linux.
+
+Start from the trial: `git show terminal-trial:trial/README.md` for the findings, and `trial/src` for
+`ghostty.rs`, `draw.rs` and `shell.rs`. Leave out `alacritty.rs` and the trait both engines share. Keep the
+engine's own types inside its file, so that another one could replace it.
+
+Risks: the engine's Rust package is young and pinned to a revision; its newest one didn't compile with Rust 1.99.1.
+If it gets in the way, call the C interface directly, which is stable. tmux draws the screen itself, so wide emoji
+may be a column off where its idea of their width differs.
+
+Done when: the user continues a project's last conversation and works in it without leaving Sidestack, and it
+survives an update of Sidestack.
+
+## Milestone 7: closer to the agent
 
 - [ ] Give a new session Sidestack's summary, so it knows where the project stands. Tell the agent to check it
       against the project, because summaries can be wrong
@@ -163,9 +205,6 @@ document, the latest 12 commits and an excerpt of each plan: changing that marks
 - [ ] Tickets of the user's own ticket system as a plan source: one project moved there, and its `tickets/` folder
       is frozen
 - [ ] GitHub repositories that aren't cloned, only ones the user picks
-- [ ] A terminal inside Sidestack, as a tab, with tmux underneath so that agents survive a restart. Tried on the
-      branch `terminal-trial` with two engines; findings are in its `trial/README.md`. The user is trying it out
-      and hasn't decided on the terminal or the engine
 - [ ] A full-screen terminal interface on the same core
 - [ ] Linux: open a terminal (`crates/core/src/terminals.rs` only knows Mac apps), then try the app
 - [ ] Links in READMEs and briefings that open when clicked
