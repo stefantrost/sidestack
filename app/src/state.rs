@@ -91,6 +91,8 @@ pub struct App {
     /// It on the screen. `None` until the terminal is shown.
     pub screen: Option<Screen>,
     terminal_size: Option<Size>,
+    /// Whether the terminal should be drawn with the next frame.
+    redraw_terminal: bool,
     pub split: Split,
     /// Whether the terminal should get the keys with the next frame.
     focus_terminal: bool,
@@ -212,6 +214,7 @@ impl App {
             session: None,
             screen: None,
             terminal_size: None,
+            redraw_terminal: false,
             split: sidestack.as_ref().map(|s| split::load(s.data())).unwrap_or_default(),
             focus_terminal: false,
             keys_were_taken: false,
@@ -817,10 +820,13 @@ impl App {
         }
     }
 
+    /// Takes in what was printed. True when that changed more of the window than the terminal's rows.
     fn refresh_terminal(&mut self) -> bool {
         let Some(screen) = &mut self.screen else { return false };
         screen.set_dark(self.dark.get());
+        let had_caret = screen.has_caret();
         let changed = screen.refresh();
+        let caret_changed = screen.has_caret() != had_caret;
         let over = screen.ended;
         if over {
             // Its tab goes with it, unless the session goes on: then it is there to show again.
@@ -831,7 +837,9 @@ impl App {
             self.find_agents();
         }
         // Output behind another tab changes nothing on screen.
-        over || changed && self.terminal_is_shown()
+        let shown = changed && self.terminal_is_shown();
+        self.redraw_terminal |= shown;
+        over || shown && caret_changed
     }
 
     /// Whether a menu or a field gets what is typed.
@@ -1012,7 +1020,12 @@ impl App {
 
     /// [`App::receive`], and what of it needs the window.
     pub fn poll(&mut self, _: f64, tx: &mut Tx) -> bool {
-        let changed = self.receive();
+        let mut changed = self.receive();
+        if std::mem::take(&mut self.redraw_terminal)
+            && let Some(screen) = &self.screen
+        {
+            changed |= !screen.redraw(tx);
+        }
         if let Some(text) = self.screen.as_mut().and_then(Screen::copied) {
             tx.copy(text);
         }
@@ -1030,7 +1043,7 @@ impl App {
         changed
     }
 
-    /// Takes in what the background work found. True when something changed.
+    /// Takes in what the background work found. True when something other than the terminal's rows changed.
     pub fn receive(&mut self) -> bool {
         let mut changed = self.refresh_terminal();
         while let Ok(news) = self.inbox.try_recv() {

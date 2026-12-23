@@ -41,8 +41,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   which the user says works great. New since then: creating a project. The user tried it and found that the system's
   folder picker didn't open. That is fixed, but the user hasn't confirmed it. A new project gets no `git init`: the user
   is fine with that.
-- Known why the app is busy while an agent works in its terminal: see what was found out in milestone 6. Nothing is
-  changed yet. Two tickets under New would lower it.
+- What a program prints in the terminal is drawn without building the rest of the window. That took the app from about 12 %
+  of a core to 10 with a stand-in for omp; most of the rest is painting. Drawing less often is a ticket under New.
 - The repository is on GitHub and public: keep private details of the user and their projects out of it.
 
 - Milestone 9 is built and installed: the Plan tab shows only what is left and follows the file. The user hasn't said yet
@@ -211,10 +211,14 @@ Found out:
 - To see it without tmux, run the app with `sandbox-exec` and a profile that denies reading tmux.
 - In scripts for the window, `{"hold": "cmd"}` holds ⌘ for clicks.
 - Tests must give tmux their own `HOME` too, not only `TMUX_TMPDIR`: its programs get the server's environment.
-- While an agent works in the terminal, the app takes 13 to 20 % of a core (2026-12-23), nearly all of it for drawing.
-  omp prints 20 times a second to animate its status line, and each time the whole window is built and drawn again, at
-  about 6 ms of CPU time. 40 % of that is building and laying out the list, the page and the terminal, 6 % is reading what
-  was printed, and most of the rest is painting. Half as many prints took 9 % instead of 15.
+- While an agent worked in the terminal, the app took 13 to 20 % of a core (2026-12-23), nearly all of it for drawing.
+  omp prints 20 times a second to animate its status line, and each time the whole window was built and drawn again, at
+  about 6 ms of CPU time. 40 % of that was building and laying out the list, the page and the terminal, 6 % reading what
+  was printed, and most of the rest painting. Half as many prints took 9 % instead of 15.
+- Since then the terminal's rows are a `RetainedRegion` of Rune, which `poll` in `app/src/state.rs` has drawn alone. Rune
+  builds the whole window anyway, without saying so, when the region holds the place for input methods or has the focus.
+  `retained_stats` in a test tells: `fallbacks` must stay 0. So the place for input methods is beside the region and
+  follows the cursor with `live_offset`. The region needs a fixed size, or the whole window is laid out again.
 - The moving mark isn't the cause: with a quiet terminal, the app took 0.3 % while the mark moved. Rune lets macOS move it,
   without drawing the window, unless something covers the mark. The 4 % measured before didn't come back.
 - To measure this, build with `CARGO_PROFILE_RELEASE_STRIP=none`, `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` and

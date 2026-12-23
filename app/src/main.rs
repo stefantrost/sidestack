@@ -108,8 +108,8 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
     use std::{fs, thread};
 
@@ -120,6 +120,7 @@ mod tests {
     use sidestack_core::sessions::Tool;
     use sidestack_core::{Config, Terminal};
     use tempfile::TempDir;
+    use terminal::Screen;
 
     /// What the windows of all tests opened: terminal, folder and command.
     static OPENED: Mutex<Vec<(Terminal, PathBuf, Option<String>)>> = Mutex::new(Vec::new());
@@ -719,6 +720,66 @@ mod tests {
         window.click("open-terminal");
         window.until("the error", |s| s.error.is_some());
         assert!(window.shows("no such app"));
+    }
+
+    #[test]
+    fn what_a_program_prints_is_drawn_without_the_rest_of_the_window() {
+        let programs = || vec![("playground/alpha".into(), "%1 sh".into())];
+        let mut window = Window::open(REPLY, Outside { programs, ..RECORD });
+        window.click("playground/alpha");
+        window.until("the session", |s| s.session().is_some());
+        // In place of tmux: prints each line it gets.
+        let script = r#"stty -echo; printf ready; while IFS= read -r line; do printf "$line"; done"#;
+        let command = ["/bin/sh", "-c", script].map(String::from);
+        let (home, size) = (window.home.path().to_owned(), Screen::fitting(400.0, 300.0));
+        let screen = Screen::run(&command, "playground/alpha", &home, size, true, Arc::new(|| {}));
+        window.rt.state.screen = Some(screen.unwrap());
+        window.click("tab-terminal");
+        let wait = |window: &mut Window, what: &str, done: &dyn Fn(&Window) -> bool| {
+            let start = Instant::now();
+            while !done(window) {
+                assert!(start.elapsed() < Duration::from_secs(20), "waited too long for {what}");
+                window.rt.frame(1.0 / 60.0);
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        // The rows' text is only in the full tree.
+        let prints =
+            |window: &Window, text: &str| format!("{:?}", window.rt.accessibility_tree()).contains(text);
+        let print = |window: &mut Window, text: &str| {
+            assert!(window.rt.state.terminal_text(&format!("{text}\r")));
+        };
+        let caret = |window: &Window| window.rt.ime_area().map(|[x, y, ..]| (x.round(), y.round()));
+        wait(&mut window, "the program", &|w| prints(w, "ready"));
+        window.settle();
+
+        let (views, start) = (window.rt.stats.rebuilds, caret(&window).unwrap());
+        print(&mut window, r" one\r\ntwo");
+        wait(&mut window, "both words", &|w| prints(w, "ready one") && prints(w, "two"));
+        let (x, y) = caret(&window).unwrap();
+        assert!(x < start.0 && y > start.1, "input methods follow the cursor");
+        assert_eq!(window.rt.stats.rebuilds, views, "{:?}", window.rt.retained_stats());
+
+        // Something else changes at the same time.
+        window.rt.update(|s, _| s.error = Some("no such app".into()));
+        print(&mut window, "three");
+        wait(&mut window, "the third word", &|w| prints(w, "three"));
+        assert!(window.shows("no such app"));
+
+        // Without a cursor, there is no place for input methods.
+        print(&mut window, r"\033[?25l");
+        wait(&mut window, "the cursor to go", &|w| caret(w).is_none());
+        print(&mut window, r"\033[?25h");
+        wait(&mut window, "the cursor", &|w| caret(w).is_some());
+
+        window.rt.set_viewport((900.0, 500.0), 2.0);
+        window.settle();
+        let views = window.rt.stats.rebuilds;
+        print(&mut window, r"\033[99;1Hlast line");
+        wait(&mut window, "the last line", &|w| prints(w, "last line"));
+        let (_, y) = caret(&window).unwrap();
+        assert!((460.0..500.0).contains(&y), "the terminal has its new size: {y}");
+        assert_eq!(window.rt.stats.rebuilds, views, "{:?}", window.rt.retained_stats());
     }
 
     static SENT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());

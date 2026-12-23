@@ -13,7 +13,8 @@ use std::time::Duration;
 use anyhow::Result;
 use rune::text::TextSystem;
 use rune::{
-    Color, Drag, El, Family, GridRow, Key, KeyEvent, Mods, Phase, TextStyle, Tx, Waker, WheelEvent, el, grid,
+    Color, Cx, Drag, El, Family, GridRow, Key, KeyEvent, Live, Mods, Phase, RetainedRegion, TextStyle, Tx,
+    Waker, WheelEvent, el, grid,
 };
 use sidestack_core::tmux;
 
@@ -230,7 +231,11 @@ pub struct Screen {
     dark: bool,
     lines: Vec<Line>,
     rows: Vec<Rc<GridRow>>,
+    /// Draws the rows without the rest of the window.
+    region: RetainedRegion,
     cursor: Option<Cursor>,
+    /// Points from the first cell to the cursor.
+    caret: Live<[f32; 2]>,
     /// Where the pointer went down, and whether the program gets the mouse.
     pressed: Option<(At, bool)>,
     /// Points the wheel moved that don't fill a line yet.
@@ -240,17 +245,31 @@ pub struct Screen {
 
 impl Screen {
     pub fn start(session: &str, dir: &Path, size: Size, dark: bool, waker: Waker) -> Result<Screen> {
+        Screen::run(&tmux::attach(session), session, dir, size, dark, waker)
+    }
+
+    /// Shows what `command` prints as the screen of `session`.
+    pub fn run(
+        command: &[String],
+        session: &str,
+        dir: &Path,
+        size: Size,
+        dark: bool,
+        waker: Waker,
+    ) -> Result<Screen> {
         let wake = waker.clone();
         Ok(Screen {
             session: session.to_owned(),
             ended: false,
             engine: Ghostty::new(size, Theme::of(dark))?,
-            shell: Shell::start(&tmux::attach(session), dir, size, move || wake())?,
+            shell: Shell::start(command, dir, size, move || wake())?,
             size,
             dark,
             lines: Vec::new(),
             rows: Vec::new(),
+            region: RetainedRegion::new(),
             cursor: None,
+            caret: Live::new([0.0; 2]),
             pressed: None,
             wheel: 0.0,
             waker,
@@ -305,6 +324,18 @@ impl Screen {
         self.build() || self.ended
     }
 
+    /// Has the next frame draw the rows, and nothing else unless something else changed. False when
+    /// the window doesn't show this screen yet, so that all of it has to be drawn.
+    pub fn redraw(&self, tx: &mut Tx) -> bool {
+        tx.invalidate_region(self.region.token());
+        self.region.is_mounted()
+    }
+
+    /// Whether there is a place for input methods to show their choices.
+    pub fn has_caret(&self) -> bool {
+        self.cursor.is_some()
+    }
+
     /// Builds the rows that changed. True when there were any.
     fn build(&mut self) -> bool {
         let mut changed = Vec::new();
@@ -313,8 +344,11 @@ impl Screen {
             if lines.len() <= y {
                 lines.resize(y + 1, Line::default());
             }
-            lines[y].clone_from(line);
-            changed.push(y);
+            // Programs also print what is there already.
+            if lines[y] != *line {
+                lines[y].clone_from(line);
+                changed.push(y);
+            }
         });
         if !drawn {
             // Nothing else may arrive to end the wait.
@@ -329,6 +363,9 @@ impl Screen {
         if cursor != self.cursor {
             changed.extend([self.cursor, cursor].into_iter().flatten().map(|c| usize::from(c.row)));
             self.cursor = cursor;
+            if let Some(Cursor { col, row, .. }) = cursor {
+                self.caret.set([f32::from(col) * FONT.width, f32::from(row) * FONT.height]);
+            }
         }
         if self.rows.len() < self.lines.len() {
             self.rows.clear();
@@ -449,17 +486,33 @@ impl Screen {
     }
 }
 
+/// The rows. All that is drawn anew when a program prints, so nothing else may depend on them.
+fn rows(s: &App, _: &mut Cx<App>) -> El {
+    let Some(screen) = &s.screen else { return el() };
+    let grid = grid(screen.size.cols, FONT.width, FONT.height, screen.rows.clone());
+    match screen.cursor {
+        Some(cursor) => grid.grid_caret(cursor.col, cursor.row),
+        None => grid,
+    }
+}
+
 /// Fills what is left of the page. Its size decides the size of the terminal.
 pub fn view(s: &App) -> El {
     let screen = s.screen.as_ref();
-    let grid = screen.map(|screen| {
-        let grid = grid(screen.size.cols, FONT.width, FONT.height, screen.rows.clone());
-        let grid = match screen.cursor {
-            // Accents and other input methods show their choices there.
-            Some(cursor) => grid.grid_caret(cursor.col, cursor.row).ime_cursor(),
-            None => grid,
-        };
-        grid.on_drag(|s: &mut App, drag: &mut Drag, tx: &mut Tx| {
+    // Accents and other input methods show their choices there. A region can't hold that, so it is
+    // moved instead of built again. Below the rows, which get the mouse.
+    let caret = screen.filter(|screen| screen.has_caret()).map(|screen| {
+        el().pin(Some(PADDING), Some(PADDING), None, None)
+            .size(FONT.width, FONT.height)
+            .live_offset(&screen.caret)
+            .ime_cursor()
+    });
+    let rows = screen.map(|screen| {
+        let Size { cols, rows: count, .. } = screen.size;
+        let rows = screen.region.view("terminal-rows", rows);
+        // Without a fixed size, the whole window would be laid out again.
+        let rows = rows.size(f32::from(cols) * FONT.width, f32::from(count) * FONT.height);
+        rows.on_drag(|s: &mut App, drag: &mut Drag, tx: &mut Tx| {
             let mods = tx.mods();
             let Some(screen) = &mut s.screen else { return };
             if drag.phase == Phase::Down {
@@ -495,7 +548,8 @@ pub fn view(s: &App) -> El {
         .no_focus_ring()
         .on_key(App::terminal_key)
         .on_layout(|s: &mut App, [_, _, width, height]: [f32; 4]| s.fit_terminal(width, height))
-        .children(grid)
+        .children(caret)
+        .children(rows)
 }
 
 #[cfg(test)]
