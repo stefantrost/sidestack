@@ -353,7 +353,8 @@ Found out:
 
 After this, the user has one place for what they might build, and gets from an idea to a project with one click.
 
-- [x] An Ideas row above the project list opens a page: add, sort, tick, change the words and notes
+- [x] An Ideas row above the project list opens a page: add, sort, tick, change the words and the description
+- [x] Delete an idea, with an undo until the page is left
 - [x] Start project opens the dialog for a new project with a name made from the idea, and ticks the idea
 - [ ] The user finds the page right
 
@@ -361,7 +362,7 @@ Planned behavior, told to the user:
 
 - The ideas are in `~/Projects/ideas.md`, as a list like the tickets. One that is ticked, because it was started or dropped,
   stays in the file and is gone from the page the next time it is opened.
-- An idea's notes don't go into the new project.
+- An idea's description doesn't go into the new project.
 
 Pointers: `todo.rs` in the core reads and changes both kinds of file, `Kind` tells them apart. `app/src/ideas.rs` draws the
 page. While it is shown, no project is selected, and what `state.rs` does with tickets is done with the ideas.

@@ -92,12 +92,22 @@ pub enum Change {
     Add {
         to: Section,
         title: String,
+        details: String,
     },
     /// Words a ticket anew.
     Edit {
         ticket: Ticket,
         title: String,
         details: String,
+    },
+    Delete {
+        ticket: Ticket,
+    },
+    /// Puts a deleted ticket back as it was: in front of another one while that is there, or behind
+    /// all others.
+    Restore {
+        ticket: Ticket,
+        before: Option<Ticket>,
     },
 }
 
@@ -192,21 +202,25 @@ fn apply(kind: &Kind, text: &str, change: &Change) -> Option<String> {
             let mark = line.find('[')? + 1;
             line.replace_range(mark..=mark, if *done { "x" } else { " " });
         }
-        Change::Add { to, title } => {
-            insert(&mut lines, &list, *to, None, vec![format!("- [ ] {}{end}", one_line(title))], end);
+        Change::Add { to, title, details } => {
+            let mut ticket = vec![format!("- [ ] {}{end}", one_line(title))];
+            ticket.extend(below(details, 0, end));
+            insert(&mut lines, &list, *to, None, ticket, end);
+        }
+        Change::Delete { ticket } => remove(&mut lines, list.find(ticket)?),
+        Change::Restore { ticket, before } => {
+            let before = before.as_ref().and_then(|ticket| list.find(ticket)).map(|range| range.start);
+            let source = ticket.source.lines().map(|line| format!("{line}{end}")).collect();
+            insert(&mut lines, &list, ticket.section, before, source, end);
         }
         Change::Edit { ticket, title, details } => {
             let range = list.find(ticket)?;
             let first = &mut lines[range.start];
             let mark = first.find('[')? + "[ ]".len();
-            let indent = " ".repeat(indent(first) + 2);
+            let indent = indent(first);
             first.replace_range(mark.., &format!(" {}{end}", one_line(title)));
             if *details != ticket.details {
-                let line = |line: &str| match line.trim_end() {
-                    "" => end.to_owned(),
-                    line => format!("{indent}{line}{end}"),
-                };
-                lines.splice(range.start + 1..range.end, details.trim_end().lines().map(line));
+                lines.splice(range.start + 1..range.end, below(details, indent, end));
             }
         }
         Change::Move { ticket, to, before } => {
@@ -231,6 +245,14 @@ fn apply(kind: &Kind, text: &str, change: &Change) -> Option<String> {
 
 fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The lines for `details` below a ticket that is indented by `indent`.
+fn below(details: &str, indent: usize, end: &str) -> impl Iterator<Item = String> {
+    details.trim_end().lines().map(move |line| match line.trim_end() {
+        "" => end.to_owned(),
+        line => format!("{:1$}{line}{end}", "", indent + 2),
+    })
 }
 
 /// Puts `ticket` into a list, in front of the line `before` or behind its other tickets. Returns the
@@ -448,8 +470,10 @@ mod tests {
 
     #[test]
     fn a_missing_list_is_added() {
-        let add =
-            |text: &str| apply(text, &Change::Add { to: Section::Next, title: " a \n b ".into() }).unwrap();
+        let add = |text: &str| {
+            let (title, details) = (" a \n b ".into(), String::new());
+            apply(text, &Change::Add { to: Section::Next, title, details }).unwrap()
+        };
         assert_eq!(add(TICKETS.empty), "# To do\n\n## Next\n\n- [ ] a b\n\n## New\n");
         assert_eq!(add("- [ ] old\n"), "- [ ] old\n\n## Next\n\n- [ ] a b\n");
         assert_eq!(add("# T\n\n## New\n\n- [ ] n\n"), "# T\n\n## Next\n\n- [ ] a b\n\n## New\n\n- [ ] n\n");
@@ -489,7 +513,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let add = |title: &str| {
-            change(&TICKETS, dir.path(), &Change::Add { to: Section::Next, title: title.into() })
+            let (title, details) = (title.into(), String::new());
+            change(&TICKETS, dir.path(), &Change::Add { to: Section::Next, title, details })
         };
         assert!(add("a").unwrap());
         let file = dir.path().join(FILE);
@@ -538,22 +563,43 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_ticket_can_be_put_back_where_it_was() {
+        let delete =
+            |text: &str, title: &str| apply(text, &Change::Delete { ticket: ticket(text, title) }).unwrap();
+        let restore = |text: &str, from: &str, title: &str, before: Option<&str>| {
+            let before = before.map(|title| ticket(from, title));
+            apply(text, &Change::Restore { ticket: ticket(from, title), before }).unwrap()
+        };
+        let without = delete(LIST, "c");
+        assert_eq!(without, LIST.replace("- [ ] c\n      more\n\n      - [ ] sub\n", ""));
+        assert_eq!(restore(&without, LIST, "c", Some("d")), LIST);
+        assert_eq!(restore(&delete(LIST, "d"), LIST, "d", None), LIST);
+        assert_eq!(restore(&delete(LIST, "e"), LIST, "e", None), LIST, "the only one in its list");
+        // The one it was in front of is gone, too.
+        let less = delete(&without, "d");
+        let last = "- [x] b\n- [ ] c\n      more\n\n      - [ ] sub\n\n## New";
+        assert!(restore(&less, LIST, "c", Some("d")).contains(last));
+        assert_eq!(apply(&without, &Change::Delete { ticket: ticket(LIST, "c") }), None);
+    }
+
+    #[test]
     fn ideas_are_a_list_of_their_own() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(IDEAS.file);
         assert_eq!(ideas(dir.path()).unwrap(), []);
         let act = |act: Change| assert!(change(&IDEAS, dir.path(), &act).unwrap());
-        for title in ["Timer", "Map"] {
-            act(Change::Add { to: Section::Ideas, title: title.into() });
+        for (title, details) in [("Timer", ""), ("Map", "Of places.\n\nOffline.\n")] {
+            act(Change::Add { to: Section::Ideas, title: title.into(), details: details.into() });
         }
-        assert_eq!(fs::read_to_string(&file).unwrap(), "# Ideas\n\n- [ ] Timer\n- [ ] Map\n");
-        let [timer, map] = &ideas(dir.path()).unwrap()[..] else { panic!("two ideas") };
-        act(Change::Move { ticket: map.clone(), to: Section::Ideas, before: Some(timer.clone()) });
-        act(Change::Edit { ticket: timer.clone(), title: "Timer".into(), details: "Offline.".into() });
-        assert_eq!(fs::read_to_string(&file).unwrap(), "# Ideas\n\n- [ ] Map\n- [ ] Timer\n  Offline.\n");
-        assert_eq!(ideas(dir.path()).unwrap()[1].details, "Offline.");
+        let map = "- [ ] Map\n  Of places.\n\n  Offline.\n";
+        assert_eq!(fs::read_to_string(&file).unwrap(), format!("# Ideas\n\n- [ ] Timer\n{map}"));
+        let [timer, second] = &ideas(dir.path()).unwrap()[..] else { panic!("two ideas") };
+        assert_eq!(second.details, "Of places.\n\nOffline.");
+        act(Change::Move { ticket: second.clone(), to: Section::Ideas, before: Some(timer.clone()) });
+        act(Change::Edit { ticket: timer.clone(), title: "Timer".into(), details: "Loud.".into() });
+        assert_eq!(fs::read_to_string(&file).unwrap(), format!("# Ideas\n\n{map}- [ ] Timer\n  Loud.\n"));
         fs::write(&file, "- [ ] mine\n").unwrap();
-        act(Change::Add { to: Section::Ideas, title: "Map".into() });
+        act(Change::Add { to: Section::Ideas, title: "Map".into(), details: String::new() });
         assert_eq!(fs::read_to_string(&file).unwrap(), "- [ ] mine\n\n## Ideas\n\n- [ ] Map\n");
     }
 

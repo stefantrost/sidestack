@@ -122,7 +122,7 @@ fn add_menu(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         .build(k, layer)
 }
 
-fn icon_button(icon: &'static Icon, label: &str, press: impl Fn(&mut App) + 'static, k: &Kit) -> El {
+pub fn icon_button(icon: &'static Icon, label: &str, press: impl Fn(&mut App) + 'static, k: &Kit) -> El {
     IconButton::new(icon)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)

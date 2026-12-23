@@ -711,17 +711,39 @@ mod tests {
         }
         let timer = "- [ ] Tea's timer, with sounds that aren't annoying\n";
         assert_eq!(text(), format!("# Ideas\n\n{timer}- [ ] Map\n- [ ] Chess\n"));
+        window.write("Radio");
+        window.click("new-description");
+        window.write("One station.");
+        window.click("add-idea");
+        window.settle();
+        // The field has the keys again, and nothing is left in it.
+        window.write("Go");
+        window.press(Key::Enter);
+        let radio = "- [ ] Radio\n  One station.\n";
+        assert!(text().ends_with(&format!("- [ ] Chess\n{radio}- [ ] Go\n")), "{}", text());
+        let all = text();
+        window.click("delete-Radio");
+        assert_eq!(text(), all.replace(radio, ""));
+        window.settle();
+        window.click("undo-delete");
+        assert_eq!(text(), all);
+        for id in ["delete-Radio", "delete-Go"] {
+            window.settle();
+            window.click(id);
+        }
+        window.settle();
         let (x, y) = window.rt.find("tickets-item-Tea's timer, with sounds that aren't annoying").unwrap();
         window.drag_to("tickets-item-Map", (x, y - 8.0));
         assert!(text().starts_with("# Ideas\n\n- [ ] Map\n"), "{}", text());
 
+        // Without a description yet, that is where the keys go.
         window.click("edit-Map");
-        window.press(Key::End);
-        window.write("s");
-        window.click("idea-notes");
         window.write("Offline.");
         window.press(Key::Enter);
         window.write("Free.");
+        window.click("idea-title");
+        window.press(Key::End);
+        window.write("s");
         window.click("save-idea");
         assert!(text().contains("- [ ] Maps\n  Offline.\n  Free.\n") && window.shows("Offline."));
         window.click("edit-Maps");

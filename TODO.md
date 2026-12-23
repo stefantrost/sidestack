@@ -39,5 +39,5 @@ Only the user can do these.
 - [ ] A new project in another folder, chosen in the system's folder window
 - [ ] Sorting tickets in a real project
 - [ ] Start next ticket: does the agent do only that one, tick it and stop?
-- [ ] The Ideas page: is it the right place, and what should happen to an idea's notes when its project starts?
+- [ ] The Ideas page: is it the right place, and what should happen to an idea's description when its project starts?
 - [ ] Minimize the window: does Sidestack go quiet in Activity Monitor?

@@ -109,8 +109,12 @@ pub struct App {
     /// about them.
     pub ideas_shown: bool,
     pub ideas: Vec<Ticket>,
+    /// What the user writes about a new idea.
+    pub description: TextEdit,
     /// The idea being worded anew.
     pub editing: Option<Editing>,
+    /// The idea deleted last on this page, and the one it was in front of.
+    pub deleted: Option<(Ticket, Option<Ticket>)>,
     /// The tab chosen for that project; see [`crate::tabs::shown`].
     pub tab: Tab,
     /// Paths of that project's plans to show in full.
@@ -231,7 +235,9 @@ impl App {
             selected: None,
             ideas_shown: false,
             ideas: Vec::new(),
+            description: TextEdit::default(),
             editing: None,
+            deleted: None,
             tab: Tab::default(),
             whole_plans: HashSet::new(),
             sorting: SortableState::new(),
@@ -695,25 +701,44 @@ impl App {
     pub fn add_ticket(&mut self) {
         let title = self.ticket.text.trim().to_owned();
         let to = if self.ideas_shown { todo::Section::Ideas } else { todo::Section::Next };
-        if !title.is_empty() && self.change_tickets(&Change::Add { to, title }) {
+        let details = self.description.text.clone();
+        if !title.is_empty() && self.change_tickets(&Change::Add { to, title, details }) {
             // Keeps the focus, for the next one.
             self.ticket.clear();
+            self.description.clear();
         }
     }
 
-    /// Shows fields for the words of an idea.
+    /// Shows fields for the words of an idea, with the keys in the one that is likely wanted.
     pub fn edit_idea(&mut self, id: String, idea: Ticket) {
         let mut title = TextEdit::new(idea.title.clone());
-        title.focused = true;
-        self.editing = Some(Editing { id, title, notes: TextEdit::new(idea.details.clone()), idea });
+        let mut description = TextEdit::new(idea.details.clone());
+        let first = if idea.details.is_empty() { &mut description } else { &mut title };
+        first.focused = true;
+        self.editing = Some(Editing { id, idea, title, description });
     }
 
     /// Writes the idea as it was worded. Without a title, nothing happens.
     pub fn save_idea(&mut self) {
-        let Some(Editing { idea, title, notes, .. }) = &self.editing else { return };
-        let (ticket, title, details) = (idea.clone(), title.text.trim().to_owned(), notes.text.clone());
-        if !title.is_empty() && self.change_tickets(&Change::Edit { ticket, title, details }) {
+        let Some(Editing { idea, title, description, .. }) = &self.editing else { return };
+        let (title, details) = (title.text.trim().to_owned(), description.text.clone());
+        if !title.is_empty() && self.change_tickets(&Change::Edit { ticket: idea.clone(), title, details }) {
             self.editing = None;
+        }
+    }
+
+    pub fn delete_idea(&mut self, ticket: Ticket) {
+        let next = self.ideas.iter().skip_while(|idea| **idea != ticket).nth(1).cloned();
+        if self.change_tickets(&Change::Delete { ticket: ticket.clone() }) {
+            self.deleted = Some((ticket, next));
+        }
+    }
+
+    /// Takes back the last [`App::delete_idea`].
+    pub fn restore_idea(&mut self) {
+        let Some((ticket, before)) = self.deleted.clone() else { return };
+        if self.change_tickets(&Change::Restore { ticket, before }) {
+            self.deleted = None;
         }
     }
 
@@ -859,7 +884,8 @@ impl App {
         self.sorting = SortableState::new();
         self.typing_ticket = false;
         self.ticked.clear();
-        self.editing = None;
+        self.description = TextEdit::default();
+        (self.editing, self.deleted) = (None, None);
     }
 
     /// Shows the project's session in an area of this size.
