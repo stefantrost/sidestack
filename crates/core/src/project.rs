@@ -131,6 +131,22 @@ pub fn check_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// A name for the folder of a project that is still an idea: its first words, up to 24 characters.
+pub fn suggest_name(idea: &str) -> String {
+    let mut name = String::new();
+    let idea = idea.replace(['\'', '’'], "");
+    for word in idea.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()) {
+        if !name.is_empty() {
+            if name.chars().count() + word.chars().count() >= 24 {
+                break;
+            }
+            name.push('-');
+        }
+        name.push_str(&word.to_lowercase());
+    }
+    name
+}
+
 /// Makes an empty folder. Fails when there is anything of that name already.
 pub fn create(place: &Path, name: &str) -> Result<PathBuf> {
     let path = place.join(name);

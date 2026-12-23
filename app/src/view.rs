@@ -10,7 +10,7 @@ use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
 use crate::split::Side;
 use crate::state::App;
 use crate::tabs::{self, Tab};
-use crate::{new_project, sidebar, terminal, tickets};
+use crate::{ideas, new_project, sidebar, terminal, tickets};
 
 pub const TERMINAL: &str = "terminal";
 const NEW: &str = "new-session";
@@ -21,7 +21,7 @@ static BELOW: Icon = Icon {
     body: r#"<rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" stroke-width="1" fill="none"/><path d="M2.5 9H13.5" stroke="currentColor" stroke-width="1"/>"#,
 };
 /// Lines longer than this are hard to read.
-const WIDTH: f32 = 760.0;
+pub const WIDTH: f32 = 760.0;
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = Kit::neutral(cx.system_dark());
@@ -29,6 +29,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         s.wake();
     }
     let mut toolbar = Toolbar::new();
+    if s.ideas_shown {
+        toolbar = toolbar.title("Ideas");
+    }
     if let Some(facts) = s.project() {
         toolbar = toolbar.title(facts.project.name.clone());
         if facts.status != Status::Gone {
@@ -80,6 +83,9 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut top = col().w_full().max_w(WIDTH).px(24.0).pt(24.0).gap(18.0);
     if let Some(error) = &s.error {
         top = top.child(paragraph(error, k.c.danger.fg, k).key("error"));
+    }
+    if s.ideas_shown {
+        return ideas::page(s, top, k);
     }
     let Some(facts) = s.project() else {
         if s.error.is_none() {
@@ -139,7 +145,7 @@ pub fn page_key(s: &App, facts: &Facts, tab: &Tab) -> String {
 }
 
 /// Scrolls also when a ticket is dragged to its edge.
-fn viewport(key: String) -> El {
+pub fn viewport(key: String) -> El {
     let page = col().key(key).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false });
     watch_scroll_viewport(page, tickets::LISTS)
 }

@@ -1,6 +1,8 @@
 //! The user's ordered list of tickets in a project's `TODO.md`. Tickets under `Next` are done from
 //! top to bottom, those under `New` wait for the user. Changing this file, always for the user, is
 //! the only thing Sidestack does to a project's files. It touches no line but those of the ticket.
+//!
+//! The user's ideas for projects are such a list too, in a file beside the projects.
 
 use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, Write};
@@ -12,10 +14,27 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::docs::{Fences, checkbox, heading};
 
 pub const FILE: &str = "TODO.md";
-/// What a new file starts as.
-const EMPTY: &str = "# To do\n\n## Next\n\n## New\n";
 /// How often to start over when someone else writes at the same moment.
 const TRIES: usize = 5;
+
+/// A kind of file with lists.
+pub struct Kind {
+    pub file: &'static str,
+    /// What a new one starts as.
+    empty: &'static str,
+    sections: &'static [Section],
+}
+
+pub const TICKETS: Kind =
+    Kind { file: FILE, empty: "# To do\n\n## Next\n\n## New\n", sections: &[Section::Next, Section::New] };
+pub const IDEAS: Kind = Kind { file: "ideas.md", empty: "# Ideas\n", sections: &[Section::Ideas] };
+
+impl Kind {
+    /// The list under a heading.
+    pub(crate) fn section(&self, heading: &str) -> Option<Section> {
+        self.sections.iter().copied().find(|s| s.title().eq_ignore_ascii_case(heading))
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Section {
@@ -23,6 +42,8 @@ pub enum Section {
     Next,
     /// Suggested, mostly by agents. The user decides whether and when they are done.
     New,
+    /// What could become a project, in the order the user likes them.
+    Ideas,
 }
 
 impl Section {
@@ -30,17 +51,16 @@ impl Section {
         match self {
             Section::Next => "Next",
             Section::New => "New",
+            Section::Ideas => "Ideas",
         }
     }
 
-    pub(crate) fn of(heading: &str) -> Option<Section> {
-        [Section::Next, Section::New].into_iter().find(|s| s.title().eq_ignore_ascii_case(heading))
-    }
-
-    fn other(self) -> Section {
+    /// The other list in the same file.
+    fn other(self) -> Option<Section> {
         match self {
-            Section::Next => Section::New,
-            Section::New => Section::Next,
+            Section::Next => Some(Section::New),
+            Section::New => Some(Section::Next),
+            Section::Ideas => None,
         }
     }
 }
@@ -68,17 +88,30 @@ pub enum Change {
         ticket: Ticket,
         done: bool,
     },
-    /// Adds a ticket at the end of `Next`.
+    /// Adds a ticket at the end of a list.
     Add {
+        to: Section,
         title: String,
+    },
+    /// Words a ticket anew.
+    Edit {
+        ticket: Ticket,
+        title: String,
+        details: String,
     },
 }
 
 /// The tickets in `text`, or `None` when it has neither list.
 pub fn read(text: &str) -> Option<Vec<Ticket>> {
-    let list = List::read(text);
-    let is_list = list.next.is_some() || list.new.is_some();
-    is_list.then(|| list.tickets.into_iter().map(|(ticket, _)| ticket).collect())
+    let list = List::read(&TICKETS, text);
+    (!list.sections.is_empty()).then(|| list.tickets.into_iter().map(|(ticket, _)| ticket).collect())
+}
+
+/// The ideas in the file for them in `dir`. None when there is no such file.
+pub fn ideas(dir: &Path) -> Result<Vec<Ticket>> {
+    let Some(file) = find(&IDEAS, dir)? else { return Ok(Vec::new()) };
+    let text = fs::read_to_string(&file)?;
+    Ok(List::read(&IDEAS, &text).tickets.into_iter().map(|(idea, _)| idea).collect())
 }
 
 /// What an agent is told to do `ticket`, in one line.
@@ -91,16 +124,16 @@ pub fn message(ticket: &Ticket) -> String {
     )
 }
 
-/// Changes the `TODO.md` of the project in `dir`, or creates it for its first ticket. False when the
-/// ticket isn't there anymore as the user saw it; then nothing was written.
-pub fn change(dir: &Path, change: &Change) -> Result<bool> {
+/// Changes the file of this kind in `dir`, or creates it for its first ticket. False when the ticket
+/// isn't there anymore as the user saw it; then nothing was written.
+pub fn change(kind: &Kind, dir: &Path, change: &Change) -> Result<bool> {
     for _ in 0..TRIES {
-        let Some(file) = find(dir)? else {
-            let Some(text) = apply(EMPTY, change) else { return Ok(false) };
-            let new = OpenOptions::new().write(true).create_new(true).open(dir.join(FILE));
+        let Some(file) = find(kind, dir)? else {
+            let Some(text) = apply(kind, kind.empty, change) else { return Ok(false) };
+            let new = OpenOptions::new().write(true).create_new(true).open(dir.join(kind.file));
             match new.and_then(|mut file| file.write_all(text.as_bytes())) {
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-                done => done.with_context(|| format!("can't create {FILE}"))?,
+                done => done.with_context(|| format!("can't create {}", kind.file))?,
             }
             return Ok(true);
         };
@@ -108,7 +141,7 @@ pub fn change(dir: &Path, change: &Change) -> Result<bool> {
         // Another file may be anywhere, even in a project Sidestack must not touch.
         ensure!(seen.is_file(), "it is a link to another file");
         let text = String::from_utf8(fs::read(&file)?).context("it isn't plain text")?;
-        let Some(new) = apply(&text, change) else { return Ok(false) };
+        let Some(new) = apply(kind, &text, change) else { return Ok(false) };
         if new == text || replace(&file, &seen, &new)? {
             return Ok(true);
         }
@@ -116,10 +149,10 @@ pub fn change(dir: &Path, change: &Change) -> Result<bool> {
     bail!("something else keeps writing to it")
 }
 
-fn find(dir: &Path) -> Result<Option<PathBuf>> {
+fn find(kind: &Kind, dir: &Path) -> Result<Option<PathBuf>> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
-        if entry.file_name().eq_ignore_ascii_case(FILE) {
+        if entry.file_name().eq_ignore_ascii_case(kind.file) {
             return Ok(Some(entry.path()));
         }
     }
@@ -148,8 +181,8 @@ fn replace(file: &Path, seen: &Metadata, text: &str) -> Result<bool> {
 }
 
 /// `text` with the change, or `None` when it doesn't have the ticket as the user saw it.
-fn apply(text: &str, change: &Change) -> Option<String> {
-    let list = List::read(text);
+fn apply(kind: &Kind, text: &str, change: &Change) -> Option<String> {
+    let list = List::read(kind, text);
     let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let unended = lines.last_mut().filter(|line| !line.ends_with('\n')).map(|line| line.push_str(end));
@@ -159,9 +192,22 @@ fn apply(text: &str, change: &Change) -> Option<String> {
             let mark = line.find('[')? + 1;
             line.replace_range(mark..=mark, if *done { "x" } else { " " });
         }
-        Change::Add { title } => {
-            let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-            insert(&mut lines, &list, Section::Next, None, vec![format!("- [ ] {title}{end}")], end);
+        Change::Add { to, title } => {
+            insert(&mut lines, &list, *to, None, vec![format!("- [ ] {}{end}", one_line(title))], end);
+        }
+        Change::Edit { ticket, title, details } => {
+            let range = list.find(ticket)?;
+            let first = &mut lines[range.start];
+            let mark = first.find('[')? + "[ ]".len();
+            let indent = " ".repeat(indent(first) + 2);
+            first.replace_range(mark.., &format!(" {}{end}", one_line(title)));
+            if *details != ticket.details {
+                let line = |line: &str| match line.trim_end() {
+                    "" => end.to_owned(),
+                    line => format!("{indent}{line}{end}"),
+                };
+                lines.splice(range.start + 1..range.end, details.trim_end().lines().map(line));
+            }
         }
         Change::Move { ticket, to, before } => {
             let from = list.find(ticket)?;
@@ -181,6 +227,10 @@ fn apply(text: &str, change: &Change) -> Option<String> {
         text.truncate(text.trim_end_matches(['\r', '\n']).len());
     }
     Some(text)
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Puts `ticket` into a list, in front of the line `before` or behind its other tickets. Returns the
@@ -210,7 +260,7 @@ fn insert(
         }
         (None, None, section) => {
             let mut new = Vec::new();
-            let at = match (section, list.section(to.other())) {
+            let at = match (section, to.other().and_then(|other| list.section(other))) {
                 (Some(section), _) => section.end,
                 // Where the list itself has to be added, too.
                 (None, Some(other)) if to == Section::Next => other.start - 1,
@@ -254,17 +304,16 @@ fn remove(lines: &mut Vec<String>, mut range: Range<usize>) {
     lines.drain(range);
 }
 
-/// Both lists with where they are, by line.
+/// The lists of a file with where they are, by line.
 struct List {
-    next: Option<Range<usize>>,
-    new: Option<Range<usize>>,
+    sections: Vec<(Section, Range<usize>)>,
     tickets: Vec<(Ticket, Range<usize>)>,
 }
 
 impl List {
-    fn read(text: &str) -> List {
+    fn read(kind: &Kind, text: &str) -> List {
         let lines: Vec<&str> = text.lines().collect();
-        let mut list = List { next: None, new: None, tickets: Vec::new() };
+        let mut list = List { sections: Vec::new(), tickets: Vec::new() };
         let mut section = None;
         let mut fences = Fences::default();
         let mut i = 0;
@@ -274,10 +323,8 @@ impl List {
             if fences.hide(line) {
                 // Neither a heading nor a ticket.
             } else if let Some((_, title)) = heading(line) {
-                section = Section::of(&title).filter(|s| list.section(*s).is_none());
-                if let Some(section) = section {
-                    *list.section_mut(section) = Some(i..i);
-                }
+                section = kind.section(&title).filter(|s| list.section(*s).is_none());
+                list.sections.extend(section.map(|section| (section, i..i)));
             } else if let (Some(section), Some((done, title))) = (section, checkbox(line)) {
                 let start = i - 1;
                 let below = lines[i..].iter().take_while(|l| l.trim().is_empty() || indent(l) > indent(line));
@@ -297,7 +344,8 @@ impl List {
                 };
                 list.tickets.push((ticket, start..i));
             }
-            if let Some(range) = section.and_then(|section| list.section_mut(section).as_mut()) {
+            // The one it is in was found last.
+            if let (Some(_), Some((_, range))) = (section, list.sections.last_mut()) {
                 range.end = i;
             }
         }
@@ -305,17 +353,7 @@ impl List {
     }
 
     fn section(&self, section: Section) -> Option<&Range<usize>> {
-        match section {
-            Section::Next => self.next.as_ref(),
-            Section::New => self.new.as_ref(),
-        }
-    }
-
-    fn section_mut(&mut self, section: Section) -> &mut Option<Range<usize>> {
-        match section {
-            Section::Next => &mut self.next,
-            Section::New => &mut self.new,
-        }
+        self.sections.iter().find(|(s, _)| *s == section).map(|(_, range)| range)
     }
 
     fn find(&self, ticket: &Ticket) -> Option<Range<usize>> {
@@ -336,6 +374,10 @@ mod tests {
 
     fn ticket(text: &str, title: &str) -> Ticket {
         read(text).unwrap().into_iter().find(|t| t.title == title).unwrap()
+    }
+
+    fn apply(text: &str, change: &Change) -> Option<String> {
+        super::apply(&TICKETS, text, change)
     }
 
     fn moved(text: &str, title: &str, to: Section, before: Option<&str>) -> String {
@@ -406,8 +448,9 @@ mod tests {
 
     #[test]
     fn a_missing_list_is_added() {
-        let add = |text: &str| apply(text, &Change::Add { title: " a \n b ".into() }).unwrap();
-        assert_eq!(add(EMPTY), "# To do\n\n## Next\n\n- [ ] a b\n\n## New\n");
+        let add =
+            |text: &str| apply(text, &Change::Add { to: Section::Next, title: " a \n b ".into() }).unwrap();
+        assert_eq!(add(TICKETS.empty), "# To do\n\n## Next\n\n- [ ] a b\n\n## New\n");
         assert_eq!(add("- [ ] old\n"), "- [ ] old\n\n## Next\n\n- [ ] a b\n");
         assert_eq!(add("# T\n\n## New\n\n- [ ] n\n"), "# T\n\n## Next\n\n- [ ] a b\n\n## New\n\n- [ ] n\n");
         assert_eq!(add("## Next\nIn order.\n## Other\n"), "## Next\nIn order.\n\n- [ ] a b\n\n## Other\n");
@@ -445,7 +488,9 @@ mod tests {
     fn only_a_plain_file_is_changed_and_stays_what_it_was() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let add = |title: &str| change(dir.path(), &Change::Add { title: title.into() });
+        let add = |title: &str| {
+            change(&TICKETS, dir.path(), &Change::Add { to: Section::Next, title: title.into() })
+        };
         assert!(add("a").unwrap());
         let file = dir.path().join(FILE);
         assert_eq!(fs::read_to_string(&file).unwrap(), "# To do\n\n## Next\n\n- [ ] a\n\n## New\n");
@@ -475,6 +520,41 @@ mod tests {
         std::os::unix::fs::symlink(elsewhere.path(), &own).unwrap();
         assert!(add("d").unwrap_err().to_string().contains("link"));
         assert_eq!(fs::read(elsewhere.path()).unwrap(), b"");
+    }
+
+    #[test]
+    fn wording_a_ticket_anew_changes_only_its_own_lines() {
+        let edit = |title: &str, new: &str, details: &str| {
+            let ticket = ticket(LIST, title);
+            apply(LIST, &Change::Edit { ticket, title: new.into(), details: details.into() }).unwrap()
+        };
+        assert_eq!(edit("b", " bee\n ", ""), LIST.replace("- [x] b\n", "- [x] bee\n"));
+        let kept = edit("c", "sea", "more\n\n- [ ] sub");
+        assert_eq!(kept, LIST.replace("- [ ] c\n", "- [ ] sea\n"), "the notes stay as they were written");
+        let notes = "- [ ] c\n  less\n\n    - [ ] sub\n";
+        let c = "- [ ] c\n      more\n\n      - [ ] sub\n";
+        assert_eq!(edit("c", "c", "less\n\n  - [ ] sub \n\n"), LIST.replace(c, notes));
+        assert_eq!(edit("c", "c", " "), LIST.replace(c, "- [ ] c\n"));
+    }
+
+    #[test]
+    fn ideas_are_a_list_of_their_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(IDEAS.file);
+        assert_eq!(ideas(dir.path()).unwrap(), []);
+        let act = |act: Change| assert!(change(&IDEAS, dir.path(), &act).unwrap());
+        for title in ["Timer", "Map"] {
+            act(Change::Add { to: Section::Ideas, title: title.into() });
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), "# Ideas\n\n- [ ] Timer\n- [ ] Map\n");
+        let [timer, map] = &ideas(dir.path()).unwrap()[..] else { panic!("two ideas") };
+        act(Change::Move { ticket: map.clone(), to: Section::Ideas, before: Some(timer.clone()) });
+        act(Change::Edit { ticket: timer.clone(), title: "Timer".into(), details: "Offline.".into() });
+        assert_eq!(fs::read_to_string(&file).unwrap(), "# Ideas\n\n- [ ] Map\n- [ ] Timer\n  Offline.\n");
+        assert_eq!(ideas(dir.path()).unwrap()[1].details, "Offline.");
+        fs::write(&file, "- [ ] mine\n").unwrap();
+        act(Change::Add { to: Section::Ideas, title: "Map".into() });
+        assert_eq!(fs::read_to_string(&file).unwrap(), "- [ ] mine\n\n## Ideas\n\n- [ ] Map\n");
     }
 
     #[test]

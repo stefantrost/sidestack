@@ -1,3 +1,4 @@
+mod ideas;
 mod new_project;
 mod outside;
 mod placement;
@@ -692,6 +693,60 @@ mod tests {
         assert!(window.rt.find("error").is_some() && window.shows("two, but better"));
         window.click("tick-two, but better");
         assert!(text().contains("- [x] two, but better") && window.rt.find("error").is_none());
+    }
+
+    #[test]
+    fn ideas_are_noted_sorted_reworded_and_become_projects() {
+        let mut window = Window::open(REPLY, RECORD);
+        let home = window.home.path().to_owned();
+        let file = home.join("Projects/ideas.md");
+        let text = || fs::read_to_string(&file).unwrap();
+        window.click("playground/alpha");
+        window.choose("add", "new-idea");
+        assert!(window.rt.state.project().is_none() && !file.exists());
+        // The field has the keys already.
+        for title in ["Tea's timer, with sounds that aren't annoying", "Map", "Chess"] {
+            window.write(title);
+            window.press(Key::Enter);
+        }
+        let timer = "- [ ] Tea's timer, with sounds that aren't annoying\n";
+        assert_eq!(text(), format!("# Ideas\n\n{timer}- [ ] Map\n- [ ] Chess\n"));
+        let (x, y) = window.rt.find("tickets-item-Tea's timer, with sounds that aren't annoying").unwrap();
+        window.drag_to("tickets-item-Map", (x, y - 8.0));
+        assert!(text().starts_with("# Ideas\n\n- [ ] Map\n"), "{}", text());
+
+        window.click("edit-Map");
+        window.press(Key::End);
+        window.write("s");
+        window.click("idea-notes");
+        window.write("Offline.");
+        window.press(Key::Enter);
+        window.write("Free.");
+        window.click("save-idea");
+        assert!(text().contains("- [ ] Maps\n  Offline.\n  Free.\n") && window.shows("Offline."));
+        window.click("edit-Maps");
+        window.write("Nothing");
+        window.press(Key::Escape);
+        assert!(window.rt.state.editing.is_none() && text().contains("- [ ] Maps\n"));
+
+        // A scan leaves the page as it is.
+        window.rt.state.scan();
+        window.until("the last look to end", |s| !s.is_looking());
+        window.settle();
+        assert!(window.rt.state.ideas_shown);
+        window.click("tick-Chess");
+        assert!(text().contains("- [x] Chess"));
+
+        window.click("start-Tea's timer, with sounds that aren't annoying");
+        assert_eq!(window.rt.state.new_project.as_ref().unwrap().name.text, "teas-timer-with-sounds");
+        window.settle();
+        window.click("create-project");
+        let shown = |s: &App| s.project().is_some_and(|f| f.project.name == "teas-timer-with-sounds");
+        window.until("the project", shown);
+        assert!(home.join("Projects/personal/teas-timer-with-sounds").is_dir());
+        assert!(text().contains(&timer.replace("[ ]", "[x]")) && !window.rt.state.ideas_shown);
+        window.click("ideas");
+        assert!(window.rt.find("tick-Maps").is_some() && window.rt.find("tick-Chess").is_none());
     }
 
     #[test]

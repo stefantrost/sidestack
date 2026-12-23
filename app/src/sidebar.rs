@@ -26,6 +26,11 @@ static QUESTION: Icon = Icon {
     view: 16.0,
     body: r#"<circle cx="8" cy="8" r="6.5" stroke="currentColor"/><path d="M6.25 6.5C6.25 5.5 7 4.75 8 4.75S9.75 5.5 9.75 6.4C9.75 7.6 8 7.75 8 9M8 10.75V11.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+static BULB: Icon = Icon {
+    name: "bulb",
+    view: 16.0,
+    body: r#"<path d="M6 11V10.2C4.8 9.5 4 8.2 4 6.6C4 4.4 5.8 2.5 8 2.5S12 4.4 12 6.6C12 8.2 11.2 9.5 10 10.2V11ZM6.5 13.5H9.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
 static MORE: Icon = Icon {
     name: "more",
     view: 16.0,
@@ -43,6 +48,9 @@ pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         let header = row().w_full().items_center().gap(6.0);
         sidebar = sidebar.header(header.child(switch(arrangement, k)).child(add_menu(s, k, layer)));
         project_menu(s, arrangement, k, layer);
+    }
+    if s.projects.is_some() {
+        sidebar = sidebar.header_gap(6.0).header(ideas(s, k));
     }
     let Some(arrangement) = arrangement.filter(|a| a.by_group) else {
         for group in projects.chunk_by(|a, b| a.status == b.status) {
@@ -63,6 +71,16 @@ pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         sidebar = sidebar.child(part(s, arrangement, section, &projects, k, layer));
     }
     new.into_iter().fold(sidebar, Sidebar::child).build(k)
+}
+
+/// Leads to the user's ideas, and says how many there are.
+fn ideas(s: &App, k: &Kit) -> El {
+    let open = s.ideas.iter().filter(|idea| !idea.done).count();
+    let mut row = SidebarRow::new("Ideas").icon(&BULB).selected(s.ideas_shown);
+    if open > 0 {
+        row = row.detail(open.to_string());
+    }
+    row.on_select(|s: &mut App, _: &mut Tx| s.show_ideas()).build(k).key("ideas")
 }
 
 /// Chooses between the two ways to show the list.
@@ -90,12 +108,17 @@ fn add_menu(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         s.open_select = None;
         s.start_naming(Naming::New { project: None });
     };
+    let idea = |s: &mut App| {
+        s.open_select = None;
+        s.start_new_idea();
+    };
     Menu::new(ADD)
-        .trigger(icon_button(&glyphs::PLUS, "New project or group", toggle, k))
+        .trigger(icon_button(&glyphs::PLUS, "New project, group or idea", toggle, k))
         .open(open)
         .on_close(|s: &mut App| s.open_select = None)
         .item(MenuItem::new("New project…").key("new-project").on_select(project))
         .item(MenuItem::new("New group…").key("new-group").on_select(group))
+        .item(MenuItem::new("New idea…").key("new-idea").on_select(idea))
         .build(k, layer)
 }
 

@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::text;
-use crate::todo::{self, Section};
+use crate::todo;
 
 /// Docs that describe a project, best first.
 const MAIN: [&str; 3] = ["readme.md", "agents.md", "claude.md"];
@@ -188,7 +188,7 @@ fn plan(source: Source) -> Result<Plan> {
     let tickets = is_todo.then(|| todo::read(&file)).flatten();
     let is_list = |part: &Part| {
         let title = part.heading.as_deref().and_then(|heading| heading.rsplit(" › ").next());
-        tickets.is_some() && title.and_then(Section::of).is_some()
+        tickets.is_some() && title.and_then(|title| todo::TICKETS.section(title)).is_some()
     };
     parts.retain(|part| !part.items.is_empty() && !is_list(part));
     Ok(Plan {

@@ -19,6 +19,7 @@ use rune_kit::shell::PaneState;
 use rune_notify::Permission;
 use serde_json::{Value, json};
 use sidestack_core::arrangement::Section;
+use sidestack_core::project::suggest_name;
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::sessions::{Session, Tool};
 use sidestack_core::terminals::quote;
@@ -27,6 +28,7 @@ use sidestack_core::{
     Agent, Arrangement, Briefing, Config, Facts, Sidestack, Status, Stored, Terminal, agents, tmux,
 };
 
+use crate::ideas::Editing;
 use crate::new_project::NewProject;
 use crate::outside::Outside;
 use crate::split::{self, Side, Split};
@@ -74,6 +76,7 @@ pub struct Scan {
     facts: Vec<Arc<Facts>>,
     /// By project key.
     stored: HashMap<String, Stored>,
+    ideas: Result<Vec<Ticket>>,
     time: Timestamp,
 }
 
@@ -102,6 +105,12 @@ pub struct App {
     pub dark: Cell<bool>,
     /// Key of the project shown.
     pub selected: Option<String>,
+    /// Whether the user's ideas are shown instead of a project. What follows about tickets is then
+    /// about them.
+    pub ideas_shown: bool,
+    pub ideas: Vec<Ticket>,
+    /// The idea being worded anew.
+    pub editing: Option<Editing>,
     /// The tab chosen for that project; see [`crate::tabs::shown`].
     pub tab: Tab,
     /// Paths of that project's plans to show in full.
@@ -220,6 +229,9 @@ impl App {
             keys_were_taken: false,
             dark: Cell::new(true),
             selected: None,
+            ideas_shown: false,
+            ideas: Vec::new(),
+            editing: None,
             tab: Tab::default(),
             whole_plans: HashSet::new(),
             sorting: SortableState::new(),
@@ -319,8 +331,17 @@ impl App {
         let place = shown.map(Path::to_owned).or(folders.into_iter().next());
         let mut name = TextEdit::default();
         name.focused = true;
-        self.new_project =
-            Some(NewProject { name, place: place.unwrap_or(self.expand("~/")), problem: None });
+        let place = place.unwrap_or(self.expand("~/"));
+        self.new_project = Some(NewProject { name, place, idea: None, problem: None });
+    }
+
+    /// Asks for the name and place of a project that comes from an idea.
+    pub fn start_idea(&mut self, idea: Ticket) {
+        self.start_project();
+        let Some(new) = &mut self.new_project else { return };
+        new.name = TextEdit::new(suggest_name(&idea.title));
+        (new.name.anchor, new.name.focus, new.name.focused) = (0, new.name.text.len(), true);
+        new.idea = Some(idea);
     }
 
     pub fn create_project(&mut self) {
@@ -328,7 +349,10 @@ impl App {
         match sidestack.create_project(&new.place, &new.name.text) {
             Ok((changed, key)) => {
                 self.sidestack = Some(Arc::new(changed));
-                self.new_project = None;
+                let idea = self.new_project.take().and_then(|new| new.idea);
+                if let Some(idea) = idea {
+                    self.tick_ticket(idea);
+                }
                 self.created = Some(key);
                 self.scan();
             }
@@ -634,7 +658,9 @@ impl App {
     }
 
     fn tickets(&self) -> impl Iterator<Item = &Ticket> {
-        self.project().into_iter().flat_map(|facts| &facts.plans).flat_map(|plan| &plan.tickets).flatten()
+        let plans = self.project().into_iter().flat_map(|facts| &facts.plans);
+        let ideas = self.ideas.iter().filter(|_| self.ideas_shown);
+        ideas.chain(plans.flat_map(|plan| &plan.tickets).flatten())
     }
 
     /// The tickets on screen, each with an id that stays while it is moved.
@@ -668,25 +694,65 @@ impl App {
 
     pub fn add_ticket(&mut self) {
         let title = self.ticket.text.trim().to_owned();
-        if !title.is_empty() && self.change_tickets(&Change::Add { title }) {
+        let to = if self.ideas_shown { todo::Section::Ideas } else { todo::Section::Next };
+        if !title.is_empty() && self.change_tickets(&Change::Add { to, title }) {
             // Keeps the focus, for the next one.
             self.ticket.clear();
         }
     }
 
-    /// Changes the project's `TODO.md` and shows it as it is then. True when that worked.
+    /// Shows fields for the words of an idea.
+    pub fn edit_idea(&mut self, id: String, idea: Ticket) {
+        let mut title = TextEdit::new(idea.title.clone());
+        title.focused = true;
+        self.editing = Some(Editing { id, title, notes: TextEdit::new(idea.details.clone()), idea });
+    }
+
+    /// Writes the idea as it was worded. Without a title, nothing happens.
+    pub fn save_idea(&mut self) {
+        let Some(Editing { idea, title, notes, .. }) = &self.editing else { return };
+        let (ticket, title, details) = (idea.clone(), title.text.trim().to_owned(), notes.text.clone());
+        if !title.is_empty() && self.change_tickets(&Change::Edit { ticket, title, details }) {
+            self.editing = None;
+        }
+    }
+
+    /// Changes the project's `TODO.md`, or the list of ideas, and shows it as it is then. True when that
+    /// worked.
     fn change_tickets(&mut self, change: &Change) -> bool {
-        let Some(facts) = self.project() else { return false };
-        let changed = todo::change(&facts.project.path, change);
+        let (kind, dir) = match (self.project(), &self.sidestack) {
+            (Some(facts), _) => (&todo::TICKETS, facts.project.path.clone()),
+            (None, Some(sidestack)) if self.ideas_shown => (&todo::IDEAS, sidestack.ideas_dir()),
+            _ => return false,
+        };
+        let (file, changed) = (kind.file, todo::change(kind, &dir, change));
         self.error = match &changed {
             Ok(true) => None,
-            Ok(false) => Some("TODO.md was changed meanwhile, so nothing was written. Try again.".into()),
-            Err(e) => Some(format!("Can't change TODO.md: {e:#}")),
+            Ok(false) => Some(format!("{file} was changed meanwhile, so nothing was written. Try again.")),
+            Err(e) => Some(format!("Can't change {file}: {e:#}")),
         };
-        self.read_plans();
+        if self.ideas_shown {
+            self.read_ideas();
+        } else {
+            self.read_plans();
+        }
         // A scan under way may have read it before.
         self.scan_again |= self.scanning;
         changed.is_ok_and(|changed| changed)
+    }
+
+    fn read_ideas(&mut self) {
+        if let Some(sidestack) = &self.sidestack {
+            let ideas = sidestack.ideas();
+            self.take_ideas(ideas);
+        }
+    }
+
+    fn take_ideas(&mut self, ideas: Result<Vec<Ticket>>) {
+        match ideas {
+            Ok(ideas) => self.ideas = ideas,
+            Err(e) => self.error = Some(format!("Can't read your ideas: {e:#}")),
+        }
     }
 
     fn read_plans(&mut self) {
@@ -793,6 +859,7 @@ impl App {
         self.sorting = SortableState::new();
         self.typing_ticket = false;
         self.ticked.clear();
+        self.editing = None;
     }
 
     /// Shows the project's session in an area of this size.
@@ -947,15 +1014,38 @@ impl App {
     }
 
     pub fn select(&mut self, key: String) {
+        self.leave_page();
         self.selected = Some(key);
+        self.fill_split();
+        self.look();
+    }
+
+    pub fn show_ideas(&mut self) {
+        self.leave_page();
+        self.ideas_shown = true;
+        self.read_ideas();
+    }
+
+    /// Where the ideas are kept.
+    pub fn ideas_file(&self) -> String {
+        let file = |s: &Arc<Sidestack>| s.shorten(&s.ideas_dir().join(todo::IDEAS.file));
+        self.sidestack.as_ref().map(file).unwrap_or_default()
+    }
+
+    /// Shows the ideas, with the keys in the field for a new one.
+    pub fn start_new_idea(&mut self) {
+        self.show_ideas();
+        self.ticket.focused = true;
+    }
+
+    fn leave_page(&mut self) {
+        (self.selected, self.ideas_shown) = (None, false);
         self.tab = Tab::default();
         self.whole_plans.clear();
         self.leave_tickets();
         self.ticket = TextEdit::default();
         self.error = None;
         self.leave_terminal();
-        self.fill_split();
-        self.look();
     }
 
     pub fn toggle_whole_plan(&mut self, path: &str) {
@@ -1161,7 +1251,8 @@ impl App {
             self.reveal = Some(key.clone());
             self.select(key);
         }
-        if self.project().is_none() {
+        self.take_ideas(scan.ideas);
+        if self.project().is_none() && !self.ideas_shown {
             let first = self.projects.iter().flatten().next();
             self.selected = first.map(|f| f.project.key());
             self.tab = Tab::default();
@@ -1187,5 +1278,5 @@ fn scan(sidestack: &Sidestack) -> Result<Scan> {
             stored.insert(facts.project.key(), briefing);
         }
     }
-    Ok(Scan { facts, stored, time: Timestamp::now() })
+    Ok(Scan { facts, stored, ideas: sidestack.ideas(), time: Timestamp::now() })
 }

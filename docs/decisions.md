@@ -153,3 +153,8 @@ Agents often end with a polite question, and the user leaves the session open an
 the question mark never went away. Now it does once they wrote to another session of the project after the question. The
 risk: with two agents at once, writing to one also settles what the other asked. Going away after a day, like the check
 mark, would keep old ones for a day and lose real questions. A permission or choice that stops an agent always stays.
+
+## 33. Ideas are a Markdown file beside the projects, on a page of their own (user chose the page, agent the rest, 2026-12-23)
+A section in the project list would grow a list that is long already, and a project named `ideas` has no way from an idea to
+a project. The file has the format of `TODO.md`, so that nvim and agents can work with it and the same careful code changes it.
+It isn't in the data folder, where nobody would look for something they wrote themselves.

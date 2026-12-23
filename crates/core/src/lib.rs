@@ -1,6 +1,7 @@
 //! Reads side projects and the traces they leave behind (git, docs, coding-agent sessions) and
-//! turns them into briefings. Everything Sidestack stores goes to its own data folder. In a project
-//! it only changes `TODO.md`, when the user does so in the window, and it creates the folder of a new one.
+//! turns them into briefings. Everything Sidestack stores goes to its own data folder, except for the
+//! user's list of ideas, which is beside the projects. In a project it only changes `TODO.md`, when the
+//! user does so in the window, and it creates the folder of a new one.
 
 pub mod agents;
 pub mod arrangement;
@@ -36,6 +37,7 @@ pub use facts::{Facts, Status};
 pub use project::{Places, Project};
 pub use summary::{Briefing, Stored};
 pub use terminals::Terminal;
+use todo::Ticket;
 
 #[derive(Clone)]
 pub struct Sidestack {
@@ -118,6 +120,17 @@ impl Sidestack {
             let _ = fs::remove_dir(&path);
         }
         added
+    }
+
+    /// The folder with the user's list of ideas, [`todo::IDEAS`]: beside those that hold projects.
+    pub fn ideas_dir(&self) -> PathBuf {
+        self.home.join("Projects")
+    }
+
+    /// The user's ideas for projects, in their order.
+    pub fn ideas(&self) -> Result<Vec<Ticket>> {
+        let dir = self.ideas_dir();
+        if dir.is_dir() { todo::ideas(&dir) } else { Ok(Vec::new()) }
     }
 
     /// Facts for every project, most recently active first, including projects whose folder is

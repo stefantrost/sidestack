@@ -6,6 +6,7 @@ use rune::{El, FileDialogOptions, TextEdit, Tx, col, row};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Field, Kit, Select, SelectAppearance, SelectOption, TextInput,
 };
+use sidestack_core::todo::Ticket;
 
 use crate::state::App;
 
@@ -18,6 +19,8 @@ pub struct NewProject {
     pub name: TextEdit,
     /// The folder it will be in.
     pub place: PathBuf,
+    /// What it comes from. Ticked once the project is there.
+    pub idea: Option<Ticket>,
     pub problem: Option<String>,
 }
 
@@ -75,7 +78,10 @@ pub fn dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .child(cancel.build(k).key("cancel-project"))
         .child(create.build(k).key("create-project"));
     Dialog::new("new-project-dialog", "New project")
-        .description("Creates an empty folder.")
+        .description(match new.idea {
+            Some(_) => "Creates an empty folder and ticks the idea.",
+            None => "Creates an empty folder.",
+        })
         .width(WIDTH)
         .fit()
         .open(true)

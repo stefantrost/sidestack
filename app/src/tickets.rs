@@ -30,10 +30,7 @@ pub fn view(s: &App, facts: &Facts, k: &Kit) -> El {
 /// `page` is the key of what they scroll with.
 fn lists(s: &App, tickets: &[Ticket], page: String, k: &Kit) -> El {
     let shown = s.shown_tickets();
-    let mut boxes = k.clone();
-    // The kit's own border is hardly visible in the dark.
-    boxes.metrics.checkbox =
-        Some(CheckboxColors { unchecked_border: Some(k.c.text_faint), ..CheckboxColors::kit(k) });
+    let boxes = boxes(k);
     let group = |section: Section, empty: &str| {
         let own = || tickets.iter().filter(|t| t.section == section);
         let done = own().filter(|t| t.done).count();
@@ -63,10 +60,23 @@ fn lists(s: &App, tickets: &[Ticket], page: String, k: &Kit) -> El {
     col().w_full().child(lists.build(k))
 }
 
+/// The kit for checkboxes: its own border is hardly visible in the dark.
+pub fn boxes(k: &Kit) -> Kit {
+    let mut boxes = k.clone();
+    boxes.metrics.checkbox =
+        Some(CheckboxColors { unchecked_border: Some(k.c.text_faint), ..CheckboxColors::kit(k) });
+    boxes
+}
+
 fn field(s: &App, k: &Kit) -> El {
+    add_field(s, "New ticket", "Add a ticket", k)
+}
+
+/// The field for a new ticket or idea.
+pub fn add_field(s: &App, label: &str, placeholder: &str, k: &Kit) -> El {
     TextInput::new(&s.ticket)
-        .label("New ticket")
-        .placeholder("Add a ticket")
+        .label(label)
+        .placeholder(placeholder)
         .width(None)
         .on_edit(|s: &mut App| &mut s.ticket)
         .on_submit(|s: &mut App, _: &mut Tx| s.add_ticket())
@@ -93,8 +103,25 @@ fn start(s: &App, k: &Kit) -> Option<El> {
     Some(row().w_full().items_center().gap(10.0).child(button).child(small(&note, k).shrink()))
 }
 
-/// `boxes` is the kit for checkboxes.
 fn item(id: &str, ticket: &Ticket, k: &Kit, boxes: &Kit) -> SortableItem {
+    let mut line = line(id, ticket, k, boxes);
+    if ticket.section == Section::New && !ticket.done {
+        let id = id.to_owned();
+        let accept = Button::new("To Next")
+            .variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .on_press({
+                let id = id.clone();
+                move |s: &mut App| s.move_ticket(&id, Section::Next, usize::MAX)
+            })
+            .build(k);
+        line = line.child(accept.key(format!("accept-{id}")));
+    }
+    SortableItem::new(id, ticket.title.as_str(), line).draggable(!ticket.done)
+}
+
+/// The checkbox and the words of a ticket or idea, with room for buttons behind them.
+pub fn line(id: &str, ticket: &Ticket, k: &Kit, boxes: &Kit) -> El {
     let toggle = {
         let ticket = ticket.clone();
         move |s: &mut App| s.tick_ticket(ticket.clone())
@@ -111,19 +138,6 @@ fn item(id: &str, ticket: &Ticket, k: &Kit, boxes: &Kit) -> SortableItem {
             content = content.child(words(&ticket.details).opacity(0.7));
         }
     }
-    let mut line = row().w_full().items_start().gap(10.0).px(6.0).py(6.0);
-    line = line.child(tick.build(boxes).pt(3.0).key(format!("tick-{id}"))).child(content);
-    if ticket.section == Section::New && !ticket.done {
-        let id = id.to_owned();
-        let accept = Button::new("To Next")
-            .variant(ButtonVariant::GhostMuted)
-            .control_size(ControlSize::Small)
-            .on_press({
-                let id = id.clone();
-                move |s: &mut App| s.move_ticket(&id, Section::Next, usize::MAX)
-            })
-            .build(k);
-        line = line.child(accept.key(format!("accept-{id}")));
-    }
-    SortableItem::new(id, ticket.title.as_str(), line).draggable(!ticket.done)
+    let line = row().w_full().items_start().gap(10.0).px(6.0).py(6.0);
+    line.child(tick.build(boxes).pt(3.0).key(format!("tick-{id}"))).child(content)
 }

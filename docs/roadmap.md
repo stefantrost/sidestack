@@ -50,6 +50,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Milestone 10 is built and installed: tickets in `TODO.md`, sorted in the Plan tab and done by agents from top to bottom.
   Tested end to end with a stand-in agent. The user hasn't tried it, and no real agent has done a ticket yet.
 
+- The Ideas page is a prototype, installed for the user to judge: see milestone 11.
+
 **Next:** the first ticket under Next in `TODO.md`. When there is none, ask the user. What only the user can try is under
 "To try" there: ask how it went, and tick what works.
 
@@ -346,6 +348,26 @@ Found out:
   at once, seen with a stand-in LLM. For omp and pi, their help says so. Hermes isn't known to take one, so it isn't used.
 - Sorting is an optional part of `rune-kit` too: `sortable`. A field that is emptied with `TextEdit::clear` keeps the
   focus, one that gets a new `TextEdit` loses it.
+
+## Milestone 11: ideas (prototype)
+
+After this, the user has one place for what they might build, and gets from an idea to a project with one click.
+
+- [x] An Ideas row above the project list opens a page: add, sort, tick, change the words and notes
+- [x] Start project opens the dialog for a new project with a name made from the idea, and ticks the idea
+- [ ] The user finds the page right
+
+Planned behavior, told to the user:
+
+- The ideas are in `~/Projects/ideas.md`, as a list like the tickets. One that is ticked, because it was started or dropped,
+  stays in the file and is gone from the page the next time it is opened.
+- An idea's notes don't go into the new project.
+
+Pointers: `todo.rs` in the core reads and changes both kinds of file, `Kind` tells them apart. `app/src/ideas.rs` draws the
+page. While it is shown, no project is selected, and what `state.rs` does with tickets is done with the ideas.
+
+Not done, as it is a prototype: a change to the file shows only when the page is opened or the window comes to the front, the
+file's place can't be chosen, and the top bar icon has no "New idea…".
 
 ## Known problems
 
