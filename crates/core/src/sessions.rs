@@ -23,7 +23,7 @@ const PROMPTS: usize = 6;
 const PROMPT_CHARS: usize = 600;
 const CLOSING_CHARS: usize = 10_000;
 /// Raise when digests change: transcripts that still exist are read again.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -41,6 +41,9 @@ pub struct Session {
     pub title: Option<String>,
     pub cwd: PathBuf,
     pub ended: Timestamp,
+    /// When the user last wrote. `None` when that isn't known.
+    #[serde(default)]
+    pub asked: Option<Timestamp>,
     /// What the user asked last, oldest first.
     pub prompts: Vec<String>,
     /// The agent's last message.
@@ -200,7 +203,7 @@ fn from_database(
                 let mut talk = Talk::default();
                 for message in database.messages(&listed.id)? {
                     if message.by_user {
-                        talk.user(&message.text)
+                        talk.user(&message.text, message.time)
                     } else {
                         talk.agent(message.text)
                     }
@@ -350,15 +353,17 @@ impl Message<'_> {
 struct Talk {
     prompts: Vec<String>,
     closing: String,
+    asked: Option<Timestamp>,
     ended: Option<Timestamp>,
 }
 
 impl Talk {
-    fn user(&mut self, text: &str) {
+    fn user(&mut self, text: &str, time: Option<Timestamp>) {
         let text = text.trim();
         if text.is_empty() {
             return;
         }
+        self.asked = time.or(self.asked);
         if self.prompts.len() == PROMPTS {
             self.prompts.remove(0);
         }
@@ -373,12 +378,12 @@ impl Talk {
 
     /// `None` when one side said nothing.
     fn finish(self, tool: Tool, title: Option<String>, cwd: PathBuf) -> Option<Session> {
-        let Talk { prompts, closing, ended } = self;
+        let Talk { prompts, closing, asked, ended } = self;
         let ended = ended.filter(|_| !prompts.is_empty() && !closing.is_empty())?;
         let title = title.map(|t| tidy(&t).trim().to_owned()).filter(|t| !t.is_empty());
         // Redacted before clipping, so a cut can't hide the start of a secret.
         let closing = text::clip_middle(tidy(closing.trim()).trim(), CLOSING_CHARS);
-        Some(Session { tool, title, cwd, ended, prompts, closing, id: None })
+        Some(Session { tool, title, cwd, ended, asked, prompts, closing, id: None })
     }
 }
 
@@ -417,6 +422,7 @@ fn digest(tool: Tool, file: &Path, scope: &[PathBuf]) -> Result<Option<Session>>
             continue;
         }
         let Some(message) = line.message else { continue };
+        let time = line.timestamp.and_then(|t| serde_json::from_str(t.get()).ok());
         match message.role.as_deref() {
             Some("user") => {
                 let injected = line.prompt_source.as_deref() == Some("system")
@@ -431,14 +437,12 @@ fn digest(tool: Tool, file: &Path, scope: &[PathBuf]) -> Result<Option<Session>>
                 {
                     continue;
                 }
-                talk.user(text);
+                talk.user(text, time);
             }
             Some("assistant") => talk.agent(message.text()),
             _ => continue,
         }
-        if let Some(time) = line.timestamp.and_then(|t| serde_json::from_str(t.get()).ok()) {
-            talk.ended = Some(time);
-        }
+        talk.ended = time.or(talk.ended);
     }
     Ok(cwd.and_then(|cwd| talk.finish(tool, custom_title.or(auto_title), cwd)))
 }

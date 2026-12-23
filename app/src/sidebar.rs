@@ -252,7 +252,8 @@ fn project(s: &App, facts: &Facts, k: &Kit) -> El {
     let mut item = SidebarRow::new(facts.project.name.clone());
     // Agents come sorted: the one that needs the user most is marked at the edge.
     let mut states: Vec<State> = agents.iter().filter(|a| !is_old_news(a, s.now)).map(|a| a.state).collect();
-    states.dedup();
+    // Both are a question to the user.
+    states.dedup_by_key(|state| if *state == State::Asked { State::Waiting } else { *state });
     let mut marks = states.into_iter().filter_map(|state| mark(state, k));
     if let Some(first) = marks.next() {
         item = item.status(RowStatus::Other(first));
@@ -288,7 +289,7 @@ fn mark(state: State, k: &Kit) -> Option<El> {
     let (shape, color) = match state {
         // Agents work for hours. The usual 30 frames a second take 4 % of a processor core.
         State::Working => return Some(Spinner::new().size(size).color(k.c.icon_muted).fps(12.0).build(k)),
-        State::Waiting => (&QUESTION, k.c.warning.icon),
+        State::Waiting | State::Asked => (&QUESTION, k.c.warning.icon),
         State::Failed => (&glyphs::CIRCLE_X, k.c.danger.icon),
         State::Done => (&glyphs::CIRCLE_CHECK, k.c.success.icon),
         State::Idle | State::Unknown => return None,

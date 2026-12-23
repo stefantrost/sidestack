@@ -3,6 +3,7 @@
 //! The user's other projects have agents too. Only an agent's folder is looked at before it is
 //! known to be in a project Sidestack may read; everything else about it is read after that.
 
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::databases::Database;
+use crate::facts::Facts;
 use crate::project::Places;
 use crate::sessions::Tool;
 use crate::store;
@@ -20,8 +22,10 @@ use crate::turns;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum State {
-    /// Waits for the user's permission or answer.
+    /// Can't go on without the user's permission or answer.
     Waiting,
+    /// Finished its turn with a question.
+    Asked,
     /// An error ended its turn.
     Failed,
     Working,
@@ -77,6 +81,20 @@ pub fn look(home: &Path, mut agents: Vec<Agent>) -> Vec<Agent> {
     }
     sort(&mut agents);
     agents
+}
+
+/// Takes a question at the end of a turn for settled once the user wrote to another session of the
+/// project after it. One that keeps the agent from going on stays.
+pub fn settle<F: Borrow<Facts>>(agents: &mut [Agent], projects: &[F]) {
+    for agent in agents.iter_mut().filter(|a| a.state == State::Asked && a.since.is_some()) {
+        let project = projects.iter().map(Borrow::borrow).find(|f| f.project.key() == agent.project);
+        let sessions = project.into_iter().flat_map(|facts| &facts.sessions);
+        // In its own session, the user last wrote before the question.
+        if sessions.filter_map(|session| session.asked).max() > agent.since {
+            agent.state = State::Idle;
+        }
+    }
+    sort(agents);
 }
 
 /// Those that need the user first.
@@ -310,7 +328,7 @@ mod tests {
         };
         assert_eq!(claude("idle"), State::Idle, "nothing was said yet");
         write(".claude/projects/-home-me-Projects-personal-my-app/s1.jsonl", &says("Which one?"));
-        assert_eq!([claude("idle"), claude("busy")], [State::Waiting, State::Working]);
+        assert_eq!([claude("idle"), claude("busy")], [State::Asked, State::Working]);
 
         let transcript = write("omp.jsonl", &says("Done."));
         let omp = |dir: &Path| {
@@ -327,7 +345,7 @@ mod tests {
             serde_json::from_value::<Block>(block).unwrap().doing().unwrap().0
         };
         assert_eq!(block(json!({"omp_session_file": transcript, "last_message": "Old?"})), State::Done);
-        assert_eq!(block(json!({"last_message": "Shall I?"})), State::Waiting);
+        assert_eq!(block(json!({"last_message": "Shall I?"})), State::Asked);
         assert_eq!(block(json!({"last_message": ""})), State::Idle);
     }
 }

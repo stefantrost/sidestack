@@ -242,7 +242,8 @@ asked for this instead of giving new sessions Sidestack's summary (decision 24).
 Planned behavior, told to the user:
 
 - A question is a permission or choice the agent waits for, or a last message that ends with a question mark. It stays
-  until it is answered, however old it is. A check mark goes away after a day.
+  until it is answered, however old it is. One at the end of a last message also goes away once the user has written to
+  another session of the project (decision 32). A check mark goes away after a day.
 - No mark: the user stopped the agent, or it wasn't asked anything yet. An agent that was closed has none either.
 
 Done when: the user knows from the list alone which agent to go to.
@@ -257,7 +258,8 @@ Found out (2026-12-23):
 - opencode notes `idle_outcome`: `succeeded`, `failed` or `interrupted`. Questions it asks with its tool are seen, but one
   that waits for a permission looks like one that is working.
 - pi and Hermes show no mark. pi doesn't note which transcript is open. In Tern's own chat, a failed turn of Claude Code
-  may show as finished: Tern gives only the last message.
+  may show as finished: Tern gives only the last message. It gives no time either, so a question there stays.
+- What the user wrote is read with a scan, so an old question goes away when the window next comes to the front.
 - To see an agent in every state without using the user's limit, give it a stand-in LLM: `ANTHROPIC_BASE_URL` for
   Claude Code, a provider in the config for opencode, each with a home folder of its own.
 

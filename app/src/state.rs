@@ -24,7 +24,7 @@ use sidestack_core::sessions::{Session, Tool};
 use sidestack_core::terminals::quote;
 use sidestack_core::todo::{self, Change, Ticket};
 use sidestack_core::{
-    Agent, Arrangement, Briefing, Config, Facts, Sidestack, Status, Stored, Terminal, tmux,
+    Agent, Arrangement, Briefing, Config, Facts, Sidestack, Status, Stored, Terminal, agents, tmux,
 };
 
 use crate::new_project::NewProject;
@@ -598,8 +598,10 @@ impl App {
         let Outside { agents, go_to, open, .. } = self.outside;
         self.show_in_terminal("Can't continue", move |key| {
             // Looked up anew: with one that has just been started, this would open it twice.
-            if let Some(agent) = agents(&sidestack)?.into_iter().find(|a| a.project == key) {
-                return go_to(&agent, terminal);
+            let mut running = agents(&sidestack)?;
+            agents::settle(&mut running, std::slice::from_ref(&facts));
+            if let Some(agent) = running.iter().find(|a| a.project == key) {
+                return go_to(agent, terminal);
             }
             let last = facts.sessions.first().and_then(|s| Some((&s.cwd, s.resume()?)));
             match (last, start) {
@@ -1046,7 +1048,10 @@ impl App {
     /// Takes in what the background work found. True when something other than the terminal's rows changed.
     pub fn receive(&mut self) -> bool {
         let mut changed = self.refresh_terminal();
-        while let Ok(news) = self.inbox.try_recv() {
+        while let Ok(mut news) = self.inbox.try_recv() {
+            if let News::Looked { agents: Ok(agents), .. } = &mut news {
+                agents::settle(agents, self.projects.as_deref().unwrap_or_default());
+            }
             // Most of these change nothing worth drawing.
             changed |= match &news {
                 News::Tick => false,
@@ -1149,6 +1154,7 @@ impl App {
     fn show(&mut self, scan: Scan) {
         self.now = scan.time;
         self.stored = scan.stored;
+        agents::settle(&mut self.agents, &scan.facts);
         self.projects = Some(scan.facts);
         let there = |key: &mut String| self.projects.iter().flatten().any(|f| f.project.key() == *key);
         if let Some(key) = self.created.take_if(there) {

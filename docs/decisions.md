@@ -147,3 +147,9 @@ so that none of them puts work in front of another. The rule for that is in the 
 ## 31. Sidestack's own plan is in tickets (user, 2026-12-23)
 Changes decision 10: `TODO.md` holds what to do, and `docs/roadmap.md` keeps its name but only goal, state and what was found
 out. As a plan with everything ticked, it is still a source for summaries.
+
+## 32. A question is settled when the user goes on elsewhere (agent, 2026-12-23)
+Agents often end with a polite question, and the user leaves the session open and starts another one. The user reported that
+the question mark never went away. Now it does once they wrote to another session of the project after the question. The
+risk: with two agents at once, writing to one also settles what the other asked. Going away after a day, like the check
+mark, would keep old ones for a day and lose real questions. A permission or choice that stops an agent always stays.

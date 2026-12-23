@@ -9,11 +9,13 @@ use std::thread;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde_json::{Value, json};
+use sidestack_core::agents::{self, Agent, Place, State};
 use sidestack_core::arrangement::{Arrangement, Section};
 use sidestack_core::config::{Day, Provider, Reminder};
 use sidestack_core::describe::{Event, timeline};
 use sidestack_core::git::{Commit, Git};
 use sidestack_core::reminder::{self, Log};
+use sidestack_core::sessions::Tool;
 use sidestack_core::{Config, Facts, Project, Sidestack, Status, describe, docs, facts, git, project};
 use tempfile::TempDir;
 
@@ -528,6 +530,34 @@ fn sessions_keep_what_the_user_asked_and_the_last_answer() {
     assert_eq!(sessions[0].prompts, ["add login, my password: [redacted]"]);
     assert_eq!(sessions[0].closing, "Done. Should I add logout with [redacted]?");
     assert_eq!(sessions[0].ended.to_string(), "2026-01-01T10:03:00Z");
+}
+
+#[test]
+fn a_question_is_settled_once_the_user_wrote_to_another_session() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let agent_in = |state| Agent {
+        project: "personal/app".into(),
+        tool: Some(Tool::Claude),
+        state,
+        since: Some("2026-01-01T10:00:00Z".parse().unwrap()),
+        cwd: world.dir.path().join("Projects/personal/app"),
+        place: Place::Tern(1),
+    };
+    let states = || {
+        let mut agents = vec![agent_in(State::Waiting), agent_in(State::Asked), agent_in(State::Working)];
+        agents::settle(&mut agents, &world.scan());
+        agents.iter().map(|a| a.state).collect::<Vec<_>>()
+    };
+    let asks = [user("2026-01-01T09:00:00Z", "build it"), agent("2026-01-01T10:00:00Z", "Go on?")];
+    world.claude("personal/app", "one", &asks);
+    // Another agent goes on by itself: the user may not have seen the question yet.
+    let works = [user("2026-01-01T09:30:00Z", "test it"), agent("2026-01-01T12:00:00Z", "Testing.")];
+    world.claude("personal/app", "two", &works);
+    assert_eq!(states(), [State::Waiting, State::Asked, State::Working]);
+    let more = [user("2026-01-01T12:30:00Z", "and now this"), agent("2026-01-01T12:31:00Z", "Sure.")];
+    world.claude("personal/app", "two", &[&works[..], &more].concat());
+    assert_eq!(states(), [State::Waiting, State::Working, State::Idle]);
 }
 
 #[test]

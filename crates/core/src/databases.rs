@@ -247,7 +247,7 @@ mod tests {
         assert_eq!((state("/old"), state("/none")), (None, None));
         assert_eq!((state("/first"), state("/again")), (Some(State::Working), Some(State::Working)));
         assert_eq!((state("/done"), state("/two")), (Some(State::Done), Some(State::Failed)));
-        assert_eq!((state("/asks"), state("/choice")), (Some(State::Waiting), Some(State::Waiting)));
+        assert_eq!((state("/asks"), state("/choice")), (Some(State::Asked), Some(State::Waiting)));
         assert_eq!(state("/stopped"), Some(State::Idle));
     }
 }

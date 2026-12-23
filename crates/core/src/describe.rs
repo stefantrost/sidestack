@@ -33,7 +33,7 @@ pub fn running(agent: &Agent, now: Timestamp) -> String {
     let name = agent.tool.map_or("An agent", Tool::label);
     let when = agent.since.map(|since| ago(Some(since), now));
     match (agent.state, when) {
-        (State::Waiting, _) => format!("{name} is waiting for you."),
+        (State::Waiting | State::Asked, _) => format!("{name} is waiting for you."),
         (State::Working, _) => format!("{name} is working."),
         (State::Failed, Some(when)) => format!("{name} stopped with an error {when}."),
         (State::Failed, None) => format!("{name} stopped with an error."),

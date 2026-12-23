@@ -454,6 +454,53 @@ mod tests {
     }
 
     #[test]
+    fn a_question_is_marked_until_the_user_goes_on_in_another_session() {
+        let agents = |_: &Sidestack| {
+            let agent = |state, pane| Agent {
+                project: "playground/alpha".into(),
+                tool: Some(Tool::Omp),
+                state,
+                since: Some("2026-01-01T10:00:00Z".parse().unwrap()),
+                cwd: "/".into(),
+                place: Place::Tern(pane),
+            };
+            Ok(vec![agent(State::Asked, 1), agent(State::Working, 2)])
+        };
+        let go_to = |agent: &Agent, terminal| {
+            let Place::Tern(pane) = agent.place else { unreachable!() };
+            OPENED.lock().unwrap().push((terminal, agent.cwd.clone(), Some(format!("asked {pane}"))));
+            Ok(None)
+        };
+        let mut window = Window::open(REPLY, Outside { agents, go_to, ..RECORD });
+        let went_to = |pane: u32| {
+            let all = OPENED.lock().unwrap();
+            all.iter().any(|(.., command)| *command == Some(format!("asked {pane}")))
+        };
+        window.click("playground/alpha");
+        window.until("the agents", |s| s.agents.len() == 2);
+        assert!(window.shows("omp is waiting for you."));
+        window.click("resume");
+        window.until("the agent that asked", |_| went_to(1));
+
+        let cwd = window.home.path().join("Projects/playground/alpha");
+        let folder: String = cwd.to_str().unwrap().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let line = |role: &str| {
+            json!({"type": role, "timestamp": "2026-01-01T11:00:00Z", "cwd": cwd,
+                   "message": {"role": role, "content": "Something else"}})
+        };
+        let transcript = window.home.path().join(format!(".claude/projects/{folder}/11aa-22.jsonl"));
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        fs::write(&transcript, format!("{}\n{}\n", line("user"), line("assistant"))).unwrap();
+        window.rt.state.scan();
+        window.until("the session", |s| s.project().is_some_and(|f| !f.sessions.is_empty()));
+        // A look that began earlier must not bring it back.
+        window.until("the last look to end", |s| !s.is_looking());
+        assert!(!window.shows("omp is waiting for you.") && window.shows("omp is open, last active"));
+        window.click("resume");
+        window.until("the agent that works", |_| went_to(2));
+    }
+
+    #[test]
     fn projects_are_put_into_groups_by_menu_and_by_dragging() {
         let mut window = Window::open(REPLY, RECORD);
         let file = window.home.path().join("data/arrangement.json");

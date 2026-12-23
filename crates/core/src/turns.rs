@@ -154,7 +154,7 @@ fn read<'a>(lines: impl Iterator<Item = &'a [u8]>) -> Option<(State, Option<Time
 /// The state of an agent whose turn ended with `text`. Most questions are asked this way.
 pub fn finished(text: &str) -> State {
     let end = text.trim_end_matches(|c: char| c.is_whitespace() || "*_`\"')”’".contains(c));
-    if end.ends_with('?') { State::Waiting } else { State::Done }
+    if end.ends_with('?') { State::Asked } else { State::Done }
 }
 
 #[cfg(test)]
@@ -196,7 +196,7 @@ mod tests {
             state(&[user("Go"), omp("stop", says("Done. Why not?\nIt works.")), usage()]),
             Some(State::Done)
         );
-        assert_eq!(state(&[omp("stop", says("**Shall I go on?**\n")), usage()]), Some(State::Waiting));
+        assert_eq!(state(&[omp("stop", says("**Shall I go on?**\n")), usage()]), Some(State::Asked));
         assert_eq!(state(&[omp("error", says(""))]), Some(State::Failed));
         // omp adds results for the calls that were cut off.
         let cut = json!([call("a", "bash")]);
@@ -228,7 +228,7 @@ mod tests {
         failure["isApiErrorMessage"] = json!(true);
         assert_eq!(state(&[said("Done."), failure]), Some(State::Failed));
         let command = typed("<command-name>/cost</command-name>");
-        assert_eq!(state(&[said("Which one?"), command]), Some(State::Waiting));
+        assert_eq!(state(&[said("Which one?"), command]), Some(State::Asked));
         assert_eq!(state(&[said("Hm"), typed("[Request interrupted by user]")]), Some(State::Idle));
         let mut helper = said("Is it?");
         helper["isSidechain"] = json!(true);
