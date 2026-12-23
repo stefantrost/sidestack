@@ -1,4 +1,4 @@
-//! The terminal tab: shows a tmux session of the project.
+//! The terminal, in its tab or in a split: shows a tmux session of the project.
 
 mod draw;
 mod ghostty;
@@ -464,6 +464,7 @@ pub fn view(s: &App) -> El {
             let Some(screen) = &mut s.screen else { return };
             if drag.phase == Phase::Down {
                 tx.focus(KEY, false);
+                tx.clear_text_selection();
                 if mods.cmd {
                     screen.pressed = None;
                     if let Some(link) = screen.link(drag.x, drag.y) {

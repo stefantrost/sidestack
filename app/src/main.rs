@@ -1,6 +1,7 @@
 mod outside;
 mod placement;
 mod settings;
+mod split;
 mod state;
 mod tabs;
 mod terminal;
@@ -19,6 +20,8 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.sidebar.toggle();
     } else if ev.is_command('r') {
         s.scan();
+    } else if ev.is_command('j') {
+        s.toggle_split(s.split.side);
     } else {
         // Wherever the focus is.
         return s.terminal_key(ev, tx);
@@ -35,6 +38,8 @@ fn app(state: App) -> rune::App<App> {
         Err(_) => item,
     };
     let refresh = with_key(MenuItem::new("Refresh", |s: &mut App, _| s.scan()).menu("View"), "mod+r");
+    let split = MenuItem::new("Show or Hide Terminal", |s: &mut App, _| s.toggle_split(s.split.side));
+    let split = with_key(split.menu("View"), "mod+j");
     let settings = with_key(MenuItem::new("Settings…", |s: &mut App, _| s.show_settings()), "mod+,");
     let spec = AppSpec {
         setup: Some(App::start),
@@ -47,6 +52,7 @@ fn app(state: App) -> rune::App<App> {
         .chrome(chrome)
         .menu_item(settings)
         .menu_item(refresh)
+        .menu_item(split)
         // The icon in the top bar stays when the window is closed.
         .keep_running()
         .release_gpu_when_closed()

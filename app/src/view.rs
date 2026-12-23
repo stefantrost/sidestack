@@ -1,18 +1,27 @@
-use rune::{Color, Cx, El, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::shell::{Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitView, Toolbar};
+use rune::{Color, Cx, El, Icon, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::shell::{
+    INSPECTOR, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitPane, SplitView, Toolbar,
+};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Kit, Markdown, Menu, MenuItem, Select, SelectAppearance,
-    SelectOption, Spinner,
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, Menu, MenuItem, Select,
+    SelectAppearance, SelectOption, Spinner,
 };
 use sidestack_core::describe::{agent_name, ago, busy, dated, history, risks, running, state};
 use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
 
+use crate::split::Side;
 use crate::state::App;
 use crate::tabs::{self, Tab};
 use crate::terminal;
 
 pub const TERMINAL: &str = "terminal";
 const NEW: &str = "new-session";
+/// The kit's icon for a split beside the page, turned.
+static BELOW: Icon = Icon {
+    name: "terminal-below",
+    view: 16.0,
+    body: r#"<rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" stroke-width="1" fill="none"/><path d="M2.5 9H13.5" stroke="currentColor" stroke-width="1"/>"#,
+};
 /// Lines longer than this are hard to read.
 const WIDTH: f32 = 760.0;
 
@@ -24,6 +33,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let mut toolbar = Toolbar::new();
     if let Some(facts) = s.project() {
         toolbar = toolbar.title(facts.project.name.clone());
+        if facts.status != Status::Gone {
+            toolbar = toolbar.trailing(split_buttons(s, &k));
+        }
     }
     let mut layer = Vec::new();
     let split = SplitView::new(page(s, &k, &mut layer))
@@ -38,6 +50,29 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 
 fn button(label: &str, variant: ButtonVariant, press: fn(&mut App), k: &Kit) -> El {
     Button::new(label).variant(variant).control_size(ControlSize::Regular).on_press(press).build(k)
+}
+
+/// Where the terminal shows next to the page.
+fn split_buttons(s: &App, k: &Kit) -> El {
+    let sides = [
+        (Side::Below, &BELOW, "split-below", "Terminal below"),
+        (Side::Beside, &INSPECTOR, "split-beside", "Terminal beside"),
+    ];
+    let buttons = sides.map(|(side, icon, key, label)| {
+        let current = s.split.side == side;
+        // The key opens the side used last.
+        let help = if current { format!("{label} (⌘J)") } else { label.into() };
+        IconButton::new(icon)
+            .variant(IconButtonVariant::GhostMuted)
+            .control_size(ControlSize::Regular)
+            .pressed(current && s.split_is_open())
+            .label(label)
+            .help(help)
+            .on_press(move |s: &mut App| s.toggle_split(side))
+            .build(k)
+            .key(key)
+    });
+    row().gap(2.0).children(buttons).key("split-buttons")
 }
 
 fn sidebar(s: &App, k: &Kit) -> El {
@@ -104,16 +139,31 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         Tab::Summary => summary(s, facts, k),
         tab => tabs::content(s, facts, tab, k),
     };
+    if s.split_is_open() {
+        // There may be little room for the page, so all of it scrolls.
+        let page = col().w_full().child(top).child(content.w_full().max_w(WIDTH).padding(24.0));
+        let page = k.scroll_bar(viewport(format!("page/{key}")).child(page));
+        let (least, terminal) = match s.split.side {
+            Side::Below => ((160.0, 120.0), "terminal-below"),
+            Side::Beside => ((300.0, 320.0), "terminal-beside"),
+        };
+        return SplitPane::new(s.split.side.axis(), s.split.share(), page, terminal::view(s))
+            .key(terminal)
+            .min_sizes(least.0, least.1)
+            .label("Resize the terminal")
+            .on_change(|s: &mut App, share| s.split.set_share(share))
+            .on_double_press(|s: &mut App| s.split.halve())
+            .build(k);
+    }
     // Keyed by project and tab, so each one starts at the top.
-    let viewport = col()
-        .key(format!("page/{key}/{}", tab.id()))
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(content.w_full().max_w(WIDTH).padding(24.0));
-    let content = col().w_full().grow(1.0).min_h(0.0).child(k.scroll_bar(viewport));
+    let content =
+        viewport(format!("page/{key}/{}", tab.id())).child(content.w_full().max_w(WIDTH).padding(24.0));
+    let content = col().w_full().grow(1.0).min_h(0.0).child(k.scroll_bar(content));
     col().w_full().h_full().child(top).child(content)
+}
+
+fn viewport(key: String) -> El {
+    col().key(key).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false })
 }
 
 fn summary(s: &App, facts: &Facts, k: &Kit) -> El {

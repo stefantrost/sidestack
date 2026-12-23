@@ -100,3 +100,8 @@ Tried side by side with Alacritty's engine: the same for nvim and git, and both 
 right and brings the handling of keys, mouse and pasting, which would be ours to maintain otherwise. The price is
 Zig for building it. Rewriting Sidestack in Zig was considered and dropped: it would mean a new interface library
 and gain neither speed nor memory. Agents run in tmux, so that they survive an update of Sidestack.
+
+## 23. The terminal as a tab or a split (user asked for the split, 2026-12-23)
+The tab stays for full size; the split shows the page next to it. There is one terminal per project, so it is in
+one of the two, never both. ⌘J as in VSCode, because keys without ⌘ belong to the terminal. In a split all of the
+page scrolls, also its buttons, since little may be left of its height.

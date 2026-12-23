@@ -333,3 +333,61 @@ fn an_agent_already_in_tmux_shows_in_the_tab_and_takes_the_mouse_and_clipboard()
         "nothing was started"
     );
 }
+
+#[test]
+fn the_split_shows_each_projects_shell_next_to_its_page() {
+    let world = World::new();
+    let _server = Tmux(&world);
+    world.write("Projects/personal/other/README.md", "# Other");
+    world.write(".zshrc", "");
+    world.write(".bash_profile", "");
+    let click = |t: f64, key: &str| json!({"t": t, "key": key, "wait_s": 20});
+    let press = |t: f64, name: &str| json!({"t": t, "type": "key", "name": name, "cmd": true});
+    let write = |t: f64, text: &str| json!({"t": t, "type": "type", "text": text});
+    let enter = |t: f64| json!({"t": t, "type": "key", "name": "Enter"});
+    let (app, other) = (world.app().display().to_string(), world.path("Projects/personal/other"));
+
+    let window = world.play(vec![
+        // The key opens a shell here, whichever terminal is chosen for the buttons.
+        click(1.0, "personal/app"),
+        press(1.5, "j"),
+        json!({"t": 2.0, "type": "move", "key": "terminal-below", "wait_s": 20}),
+        write(4.0, "pwd >> ~/calls"),
+        enter(4.8),
+        click(5.5, "personal/other"),
+        press(6.0, "j"),
+        write(8.0, "pwd >> ~/calls"),
+        enter(8.8),
+        // Back to the first one, in a split that didn't change its size.
+        click(9.5, "personal/app"),
+        write(11.0, "echo back $PWD >> ~/calls"),
+        enter(12.0),
+        // Text of the page can be copied while the terminal gets the keys.
+        write(13.0, "echo "),
+        json!({"t": 13.5, "type": "triple-click", "key": "path"}),
+        press(14.5, "c"),
+        press(15.0, "v"),
+        write(15.5, " >> ~/calls"),
+        enter(16.3),
+        // Closed and opened, it is the same shell.
+        write(17.0, "x=same"),
+        enter(17.5),
+        press(18.0, "j"),
+        click(18.5, "tab-terminal"),
+        click(19.5, "split-beside"),
+        json!({"t": 20.0, "type": "move", "key": "terminal-beside", "wait_s": 20}),
+        write(21.0, "echo $x >> ~/calls; exit"),
+        enter(22.0),
+        // The split closed with its shell. The other project still has one.
+        click(23.5, "split-below"),
+        write(25.5, "echo new$x >> ~/calls"),
+        enter(26.5),
+    ]);
+    let calls =
+        [app.clone(), other.display().to_string(), format!("back {app}"), app, "same".into(), "new".into()];
+    world.expect(window, &calls);
+    let windows = tmux(&world, &["list-windows", "-a", "-F", "#{session_name}"]);
+    let mut windows: Vec<_> = windows.lines().collect();
+    windows.sort();
+    assert_eq!(windows, ["personal/app", "personal/other"]);
+}

@@ -17,9 +17,10 @@ use rune_notify::Permission;
 use serde_json::{Value, json};
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::sessions::{Session, Tool};
-use sidestack_core::{Agent, Briefing, Config, Facts, Sidestack, Stored, Terminal, tmux};
+use sidestack_core::{Agent, Briefing, Config, Facts, Sidestack, Status, Stored, Terminal, tmux};
 
 use crate::outside::Outside;
+use crate::split::{self, Side, Split};
 use crate::tabs::{self, Tab};
 use crate::terminal::{self, Screen, Size};
 use crate::{placement, settings, tray};
@@ -70,9 +71,10 @@ pub struct App {
     sessions: Vec<String>,
     /// The tmux session shown for the selected project, once something was opened in it.
     session: Option<String>,
-    /// It on the screen. `None` until the terminal tab is shown.
+    /// It on the screen. `None` until the terminal is shown.
     pub screen: Option<Screen>,
     terminal_size: Option<Size>,
+    pub split: Split,
     /// Whether the terminal should get the keys with the next frame.
     focus_terminal: bool,
     /// Whether the system is dark, as the window last saw it.
@@ -149,6 +151,7 @@ impl App {
             session: None,
             screen: None,
             terminal_size: None,
+            split: sidestack.as_ref().map(|s| split::load(s.data())).unwrap_or_default(),
             focus_terminal: false,
             dark: Cell::new(true),
             selected: None,
@@ -413,19 +416,19 @@ impl App {
     }
 
     pub fn start_agent(&mut self, tool: Tool) {
-        self.open(Some(tool.command()));
+        self.open(self.terminal(), Some(tool.command()));
     }
 
     pub fn edit(&mut self) {
-        self.open(Some("nvim ."));
+        self.open(self.terminal(), Some("nvim ."));
     }
 
     pub fn open_terminal(&mut self) {
-        self.open(None);
+        self.open(self.terminal(), None);
     }
 
-    fn open(&mut self, command: Option<&'static str>) {
-        let (Some(terminal), Some(facts)) = (self.terminal(), self.project().cloned()) else { return };
+    fn open(&mut self, terminal: Option<Terminal>, command: Option<&'static str>) {
+        let (Some(terminal), Some(facts)) = (terminal, self.project().cloned()) else { return };
         let open = self.outside.open;
         self.show_in_terminal("Can't open a terminal", move |key| {
             open(terminal, key, &facts.project.path, command)
@@ -452,8 +455,41 @@ impl App {
         self.session.clone().or_else(own)
     }
 
+    pub fn split_is_open(&self) -> bool {
+        self.split.open && self.session().is_some() && self.project().is_some()
+    }
+
     fn terminal_is_shown(&self) -> bool {
-        self.project().is_some_and(|facts| tabs::shown(self, facts) == Tab::Terminal)
+        self.split_is_open() || self.project().is_some_and(|facts| tabs::shown(self, facts) == Tab::Terminal)
+    }
+
+    /// Shows the terminal on `side` of the page, or closes the split when it is there already.
+    pub fn toggle_split(&mut self, side: Side) {
+        if self.split_is_open() && self.split.side == side {
+            self.split.open = false;
+            return;
+        }
+        if self.project().is_none_or(|facts| facts.status == Status::Gone) {
+            return;
+        }
+        (self.split.side, self.split.open, self.split.preferred) = (side, true, true);
+        if self.tab == Tab::Terminal {
+            self.tab = Tab::default();
+        }
+        if self.session().is_some() {
+            self.focus_terminal = true;
+        } else {
+            self.open(Some(Terminal::Sidestack), None);
+        }
+    }
+
+    /// Shows a tab. The terminal's takes it out of the split.
+    pub fn show_tab(&mut self, tab: Tab) {
+        if tab == Tab::Terminal {
+            (self.split.open, self.split.preferred) = (false, false);
+            self.focus_terminal = true;
+        }
+        self.tab = tab;
     }
 
     /// Shows the project's session in an area of this size.
@@ -490,6 +526,7 @@ impl App {
         let over = screen.ended;
         if over {
             // Its tab goes with it, unless the session goes on: then it is there to show again.
+            self.split.open = false;
             let ended = self.screen.take().map(|screen| screen.session);
             self.sessions.retain(|session| Some(session) != ended.as_ref());
             self.session = None;
@@ -506,6 +543,10 @@ impl App {
         }
         let Some(screen) = &mut self.screen else { return false };
         if event.is_command('c') {
+            if tx.text_selection().is_some() {
+                // Text of the page, next to the terminal.
+                return false;
+            }
             if let Some(text) = screen.selected() {
                 tx.copy(text);
             }
@@ -562,10 +603,12 @@ impl App {
     }
 
     pub fn quit(&mut self) {
-        if let (Some(sidestack), Some(placement)) = (&self.sidestack, &self.placement)
-            && let Err(e) = placement::save(sidestack.data(), placement)
-        {
-            eprintln!("sidestack: {e:#}");
+        let Some(sidestack) = &self.sidestack else { return };
+        let placed = self.placement.as_ref().map(|p| placement::save(sidestack.data(), p));
+        for saved in placed.into_iter().chain([split::save(sidestack.data(), &self.split)]) {
+            if let Err(e) = saved {
+                eprintln!("sidestack: {e:#}");
+            }
         }
     }
 
@@ -594,6 +637,14 @@ impl App {
         self.tab = Tab::default();
         self.error = None;
         self.leave_terminal();
+        self.fill_split();
+    }
+
+    /// Shows the project's session in a split that is open already: its size won't change.
+    fn fill_split(&mut self) {
+        if self.screen.is_none() && self.split_is_open() {
+            self.prepare_terminal();
+        }
     }
 
     /// Stops showing a session. It goes on in tmux.
@@ -675,7 +726,11 @@ impl App {
                 News::Session { project, session } => {
                     if self.selected.as_ref() == Some(&project) {
                         self.session = Some(session);
-                        self.tab = Tab::Terminal;
+                        if self.split.preferred {
+                            self.split.open = true;
+                        } else {
+                            self.tab = Tab::Terminal;
+                        }
                         self.focus_terminal = true;
                         self.prepare_terminal();
                     }
@@ -683,6 +738,7 @@ impl App {
                 News::Agents(result, sessions) => {
                     self.finding_agents = false;
                     self.sessions = sessions;
+                    self.fill_split();
                     match result {
                         Ok(agents) => self.agents = agents,
                         Err(e) => self.error = Some(format!("Can't look for running agents: {e:#}")),

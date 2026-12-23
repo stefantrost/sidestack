@@ -43,6 +43,8 @@ In Sidestack, agents, nvim and shells open in the project's Terminal tab. They r
 which you need to install, in a session named after the project. So they go on when you close Sidestack, and you can
 show them elsewhere with `tmux attach`. Links open with ⌘ and a click.
 
+⌘J, or one of the two buttons at the top right, shows the terminal below or beside the page.
+
 Every folder directly inside a group is a project. To have Claude write the summaries with your Claude
 Code login (never with an API key), set `"provider": "claude-code"`, `"model": "claude-sonnet-5-6"` and `"allow_remote": true`.
 Summaries then send session excerpts, commit messages, names of uncommitted files, plans and docs to

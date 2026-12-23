@@ -35,11 +35,11 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Milestone 5 is installed. The user has not said yet how the tabs work for them.
 
 - Milestone 6 is built and installed: a Terminal tab, with programs in tmux. Tested end to end with stand-ins and
-  drawn with nvim and a shell on a real project. Not tried yet with a real agent, nor by the user. Chosen with
-  "Sidestack" in the list of terminals; the user's setting is still Ghostty.
+  drawn with nvim and a shell on a real project. The user chose it as their terminal, says it works, and asked for
+  a split as in VSCode, which is built and installed but not tried by the user yet.
 - The repository is on GitHub and public: keep private details of the user and their projects out of it.
 
-**Next:** hear how the terminal tab works for the user, with a real agent for a day and through an update. Also
+**Next:** hear how the split and the terminal work for the user, with a real agent for a day and through an update. Also
 how the tabs of milestone 5 work for them.
 
 ## Milestone 1: a real Mac app
@@ -174,6 +174,8 @@ After this, the user works with a project's agent inside Sidestack. Ghostty and 
       go to the terminal
 - [x] Links open with ⌘ and a click
 - [x] End-to-end test: click Continue, and the right command runs in a real tmux server of the test's own
+- [x] A split shows the terminal below or beside the page, with a divider to drag. Two buttons in the title bar
+      and ⌘J open and close it. It is remembered, and programs open there once it was used
 - [ ] The user worked in it with a real agent for a day
 
 Planned behavior, told to the user:
@@ -183,7 +185,7 @@ Planned behavior, told to the user:
 - An agent running without tmux can't move: the button goes to its terminal, as now.
 - Without tmux installed, the tab says so and offers the other terminals. It doesn't run agents that would end
   with Sidestack.
-- Not in this milestone: images, split panes, Linux.
+- Not in this milestone: images, several terminals side by side (tmux can do that), Linux.
 
 Risks: the engine's Rust package is young and pinned to a revision; its newest one didn't compile with Rust 1.99.1.
 If it gets in the way, call the C interface directly, which is stable. tmux draws the screen itself, so wide emoji
@@ -220,6 +222,9 @@ survives an update of Sidestack.
 
 ## Known problems
 
+- Twice, the first shell of a new tmux server said `can't open pseudo terminal: device not configured`, from a zsh
+  plugin of the user's prompt. It didn't come back in over 50 more shells, with and without Sidestack. The Mac had
+  far fewer terminals open than it allows. If the user sees it, look at what else opened terminals at that moment.
 - While an earlier reminder is still in Notification Center, macOS adds the next one there without a banner.
   Giving each its own id didn't change that. The user is fine with it: leave it.
 - macOS asks again whether Sidestack may control Ghostty after every install, because the app isn't signed

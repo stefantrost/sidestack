@@ -51,7 +51,7 @@ impl Tab {
 fn of(s: &App, facts: &Facts) -> Vec<Tab> {
     let git = facts.git.as_ref().is_some_and(|g| !g.commits.is_empty() || !g.changed.is_empty());
     let mut tabs = vec![Tab::Summary];
-    tabs.extend(s.session().map(|_| Tab::Terminal));
+    tabs.extend((s.session().is_some() && !s.split_is_open()).then_some(Tab::Terminal));
     tabs.extend((git || !facts.sessions.is_empty()).then_some(Tab::History));
     tabs.extend((!facts.plans.is_empty()).then_some(Tab::Plan));
     tabs.extend(facts.docs.iter().map(|doc| Tab::Doc(doc.path.clone())));
@@ -74,7 +74,7 @@ pub fn bar(s: &App, facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
     }
     let bar = bar.on_pick(|s: &mut App, i, _: &mut Tx| {
         if let Some(tab) = s.project().and_then(|facts| of(s, facts).into_iter().nth(i)) {
-            s.tab = tab;
+            s.show_tab(tab);
         }
     });
     (tabs.len() > 1).then(|| row().w_full().child(bar.build(k)))
