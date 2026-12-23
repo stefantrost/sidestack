@@ -368,7 +368,8 @@ const OPENCODE: &str = "
     CREATE TABLE session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL, title TEXT,
         time_updated INTEGER NOT NULL, time_busy INTEGER, time_idle INTEGER);
     CREATE TABLE session_message (id INTEGER PRIMARY KEY, session_id TEXT, type TEXT, seq INTEGER,
-        time_created INTEGER, data TEXT);";
+        time_created INTEGER, data TEXT);
+    CREATE TABLE session_part (message_id INTEGER, ordinal INTEGER, type TEXT, data TEXT);";
 const HERMES: &str = "
     CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, parent_session_id TEXT, title TEXT, cwd TEXT);
     CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT,
@@ -415,9 +416,18 @@ fn opencode_sessions_come_from_its_database() {
     let stored = fs::read_to_string(world.dir.path().join("data/sessions.json")).unwrap();
     assert!(!stored.contains("ses_3") && !stored.contains("client"));
 
-    say("ses_1", 3, "assistant", answer("Did more."));
+    // Newer messages have their parts in another table.
+    say("ses_1", 3, "assistant", json!({"content": []}));
+    let message = db.last_insert_rowid();
+    for (ordinal, kind, text) in
+        [(3, "text", "Then more."), (0, "reasoning", "hmm"), (1, "text", "Did more."), (2, "tool", "ls")]
+    {
+        let data = json!({"type": kind, "text": text}).to_string();
+        let values = rusqlite::params![message, ordinal, kind, data];
+        db.execute("INSERT INTO session_part VALUES (?1, ?2, ?3, ?4)", values).unwrap();
+    }
     db.execute("UPDATE session_v2 SET time_updated = 2 WHERE id = 'ses_1'", []).unwrap();
-    assert_eq!(world.facts("personal/app").sessions[0].closing, "Did more.");
+    assert_eq!(world.facts("personal/app").sessions[0].closing, "Did more.\nThen more.");
 
     db.execute("DELETE FROM session_v2", []).unwrap();
     let sessions = world.facts("personal/app").sessions;

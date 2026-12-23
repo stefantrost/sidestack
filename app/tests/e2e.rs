@@ -82,11 +82,13 @@ impl World {
         let file = self.write(".local/share/opencode/opencode.db", "");
         let sql = format!(
             r#"CREATE TABLE session_v2 (id, directory, title, time_updated, parent_id, time_busy, time_idle);
-               CREATE TABLE session_message (session_id, type, data, time_created, seq);
+               CREATE TABLE session_message (id, session_id, type, data, time_created, seq);
+               CREATE TABLE session_part (message_id, ordinal, type, data);
                INSERT INTO session_v2 VALUES ('{id}', '{}', 'Old idea', 1767261600000, NULL, 1, 2);
                INSERT INTO session_message VALUES
-                 ('{id}', 'user', '{{"text": "Try it"}}', 1767261600000, 1),
-                 ('{id}', 'assistant', '{{"content": [{{"type": "text", "text": "Done"}}]}}', 1767261600000, 2);"#,
+                 (1, '{id}', 'user', '{{"text": "Try it"}}', 1767261600000, 1),
+                 (2, '{id}', 'assistant', '{{"content": []}}', 1767261600000, 2);
+               INSERT INTO session_part VALUES (2, 0, 'text', '{{"type": "text", "text": "Done"}}');"#,
             self.app().display()
         );
         assert!(Command::new("/usr/bin/sqlite3").arg(file).arg(sql).status().unwrap().success());

@@ -21,7 +21,7 @@ const PROMPTS: usize = 6;
 const PROMPT_CHARS: usize = 600;
 const CLOSING_CHARS: usize = 10_000;
 /// Raise when digests change: transcripts that still exist are read again.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

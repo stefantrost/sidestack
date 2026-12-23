@@ -36,12 +36,11 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 
 - Milestone 6 is built and installed: a Terminal tab, with programs in tmux. Tested end to end with stand-ins and
   drawn with nvim and a shell on a real project. The user chose it as their terminal and likes the split and ⌘J.
-- Milestone 7 is built and installed: marks in the project list for what agents are doing. Drawn with the user's real
-  agents and with stand-ins for every mark, but the user hasn't tried them yet.
+- Milestone 7 is done: marks in the project list for what agents are doing. The user says they look good.
 - The repository is on GitHub and public: keep private details of the user and their projects out of it.
 
-**Next:** hear whether the marks are right and useful, above all the question mark. Then how the terminal works with a
-real agent for a day and through an update, and how the tabs of milestone 5 work.
+**Next:** hear how the terminal works with a real agent for a day and through an update, and how the tabs of
+milestone 5 work. No milestone is planned after 7: ask the user what comes next.
 
 ## Milestone 1: a real Mac app
 
@@ -137,9 +136,10 @@ Found out (2026-12-22, Tern 1.0.2, omp 19.8.9, Claude Code 2.1.345, Ghostty 1.4.
 - `omp`'s path contains a space, Tern's background process is just `tern daemon`, and tmux replaces tabs in its
   output when the environment names no UTF-8 language.
 - Ghostty's commands are in `Ghostty.sdef` in its bundle. A new tab takes its window to the desktop shown.
-- opencode 2.6 keeps all projects in `~/.local/share/opencode/opencode.db`. It is working when `time_busy` is later
-  than `time_idle`; waiting for a permission also counts as working. Hermes uses `~/.hermes/state.db`. Both
-  layouts can change with an update: then their sessions are missing and stderr says why.
+- opencode 2.6 keeps all projects in `~/.local/share/opencode/opencode.db`. What its agent says is in
+  `session_part`, in older messages in `session_message` itself. It is working when `time_busy` is later than
+  `time_idle`; waiting for a permission also counts as working. Hermes uses `~/.hermes/state.db`. Both layouts can
+  change with an update: then their sessions are missing and stderr says why.
 
 ## Milestone 5: a new project view
 
@@ -213,7 +213,7 @@ asked for this instead of giving new sessions Sidestack's summary (decision 24).
 - [x] A mark for each: working, finished, failed, a question. Pointing at the project says which agent it is
 - [x] With several agents in a project, each different state is marked, the one that needs the user most at the edge
 - [x] Claude Code and omp in any terminal, and opencode
-- [ ] The user finds the marks right and useful
+- [x] The user finds the marks right and useful
 
 Planned behavior, told to the user:
 
@@ -250,8 +250,6 @@ Found out (2026-12-23):
 
 ## Known problems
 
-- opencode now keeps the words of its messages in the table `session_part`. Sidestack looks there only for the marks, so
-  new sessions will be missing from the history and from summaries. The two in the user's groups are older.
 - Twice, the first shell of a new tmux server said `can't open pseudo terminal: device not configured`, from a zsh
   plugin of the user's prompt. It didn't come back in over 50 more shells, with and without Sidestack. The Mac had
   far fewer terminals open than it allows. If the user sees it, look at what else opened terminals at that moment.

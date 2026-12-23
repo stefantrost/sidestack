@@ -93,20 +93,26 @@ impl Database {
     /// What the user and the agent wrote, oldest first.
     pub fn messages(&self, id: &str) -> Result<Vec<Message>> {
         let query = match self.tool {
+            // Its newer messages have their parts in a table of their own, older ones in themselves.
             Tool::Opencode => {
-                "SELECT type, data, time_created FROM session_message
+                "SELECT type, data, time_created,
+                     (SELECT group_concat(json_extract(p.data, '$.text'), char(10) ORDER BY p.ordinal)
+                      FROM session_part p WHERE p.message_id = m.id AND p.type = 'text')
+                 FROM session_message m
                  WHERE session_id = ?1 AND type IN ('user', 'assistant') ORDER BY seq"
             }
             _ => {
-                "SELECT role, coalesce(content, ''), CAST(timestamp * 1000 AS INTEGER) FROM messages
+                "SELECT role, coalesce(content, ''), CAST(timestamp * 1000 AS INTEGER), NULL FROM messages
                  WHERE session_id = ?1 AND role IN ('user', 'assistant') AND active = 1 ORDER BY id"
             }
         };
         let message = |row: &Row| {
             let content: String = row.get(1)?;
+            let parts: Option<String> = row.get(3)?;
+            let own = if self.tool == Tool::Opencode { opencode_text(&content) } else { content };
             Ok(Message {
                 by_user: row.get::<_, String>(0)? == "user",
-                text: if self.tool == Tool::Opencode { opencode_text(&content) } else { content },
+                text: parts.unwrap_or(own),
                 time: Timestamp::from_millisecond(row.get(2)?).ok(),
             })
         };
@@ -187,7 +193,7 @@ impl Part {
     }
 }
 
-/// The words in an opencode message, without its reasoning and tool calls.
+/// The words an opencode message holds itself, without its reasoning and tool calls.
 fn opencode_text(data: &str) -> String {
     #[derive(Default, Deserialize)]
     #[serde(default)]
