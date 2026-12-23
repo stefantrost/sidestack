@@ -158,3 +158,8 @@ mark, would keep old ones for a day and lose real questions. A permission or cho
 A section in the project list would grow a list that is long already, and a project named `ideas` has no way from an idea to
 a project. The file has the format of `TODO.md`, so that nvim and agents can work with it and the same careful code changes it.
 It isn't in the data folder, where nobody would look for something they wrote themselves.
+
+## 34. The ideas are in the data folder after all (user, 2026-12-23)
+Changes the place in decision 33. That is where a Unix system keeps an app's data, and where the rest of Sidestack's is. The
+folder with the projects can be anywhere, or not exist. A button opens the file in nvim, since nobody would type that path.
+Agents don't come across the file there: one that should add ideas needs to be told where it is.

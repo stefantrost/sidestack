@@ -2,7 +2,7 @@
 //! top to bottom, those under `New` wait for the user. Changing this file, always for the user, is
 //! the only thing Sidestack does to a project's files. It touches no line but those of the ticket.
 //!
-//! The user's ideas for projects are such a list too, in a file beside the projects.
+//! The user's ideas for projects are such a list too, in Sidestack's data folder.
 
 use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, Write};

@@ -360,12 +360,14 @@ After this, the user has one place for what they might build, and gets from an i
 
 Planned behavior, told to the user:
 
-- The ideas are in `~/Projects/ideas.md`, as a list like the tickets. One that is ticked, because it was started or dropped,
-  stays in the file and is gone from the page the next time it is opened.
+- The ideas are in `ideas.md` in Sidestack's data folder, as a list like the tickets. One that is ticked, because it was
+  started or dropped, stays in the file and is gone from the page the next time it is opened.
+- Edit in nvim opens the file in the chosen terminal. With Sidestack's own, it takes the place of the list until nvim ends.
 - An idea's description doesn't go into the new project.
 
 Pointers: `todo.rs` in the core reads and changes both kinds of file, `Kind` tells them apart. `app/src/ideas.rs` draws the
-page. While it is shown, no project is selected, and what `state.rs` does with tickets is done with the ideas.
+page. While it is shown, no project is selected, and what `state.rs` does with tickets is done with the ideas. nvim runs in a
+tmux session of its own, `sidestack/ideas`.
 
 Not done, as it is a prototype: a change to the file shows only when the page is opened or the window comes to the front, the
 file's place can't be chosen, and the top bar icon has no "New idea…".

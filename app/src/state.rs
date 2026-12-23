@@ -36,6 +36,8 @@ use crate::tabs::{self, Tab};
 use crate::terminal::{self, Screen, Size};
 use crate::{placement, settings, tray};
 
+/// Stands for the ideas where a terminal needs the key of a project.
+const IDEAS: &str = "sidestack/ideas";
 /// How often to check whether the weekly reminder is due.
 const TICK: Duration = Duration::from_secs(60);
 /// How often to look for agents that came or went while the window is shown. That lists every process
@@ -89,7 +91,7 @@ pub struct App {
     pub agents: Vec<Agent>,
     /// What runs in tmux: session and program of each pane.
     programs: Vec<(String, String)>,
-    /// The tmux session shown for the selected project, once something was opened in it.
+    /// The tmux session shown for the selected project or the ideas, once something was opened in it.
     session: Option<String>,
     /// It on the screen. `None` until the terminal is shown.
     pub screen: Option<Screen>,
@@ -745,12 +747,11 @@ impl App {
     /// Changes the project's `TODO.md`, or the list of ideas, and shows it as it is then. True when that
     /// worked.
     fn change_tickets(&mut self, change: &Change) -> bool {
-        let (kind, dir) = match (self.project(), &self.sidestack) {
-            (Some(facts), _) => (&todo::TICKETS, facts.project.path.clone()),
-            (None, Some(sidestack)) if self.ideas_shown => (&todo::IDEAS, sidestack.ideas_dir()),
+        let (file, changed) = match (self.project(), &self.sidestack) {
+            (Some(facts), _) => (todo::FILE, todo::change(&todo::TICKETS, &facts.project.path, change)),
+            (None, Some(sidestack)) if self.ideas_shown => (todo::IDEAS.file, sidestack.change_ideas(change)),
             _ => return false,
         };
-        let (file, changed) = (kind.file, todo::change(kind, &dir, change));
         self.error = match &changed {
             Ok(true) => None,
             Ok(false) => Some(format!("{file} was changed meanwhile, so nothing was written. Try again.")),
@@ -820,13 +821,18 @@ impl App {
         });
     }
 
-    /// Runs `work` with the selected project's key, and shows the tmux session it returns, if any.
+    /// What a terminal opens for: the project shown, by key, or the ideas.
+    fn place(&self) -> Option<&str> {
+        if self.ideas_shown { Some(IDEAS) } else { self.selected.as_deref() }
+    }
+
+    /// Runs `work` with the key of what is shown, and shows the tmux session it returns, if any.
     fn show_in_terminal(
         &mut self,
         failure: &'static str,
         work: impl FnOnce(&str) -> Result<Option<String>> + Send + 'static,
     ) {
-        let Some(project) = self.selected.clone() else { return };
+        let Some(project) = self.place().map(str::to_owned) else { return };
         self.error = None;
         self.background("run this", move || match work(&project) {
             Ok(session) => session.map(|session| News::Session { project, session }),
@@ -846,7 +852,37 @@ impl App {
     }
 
     fn terminal_is_shown(&self) -> bool {
-        self.split_is_open() || self.project().is_some_and(|facts| tabs::shown(self, facts) == Tab::Terminal)
+        let tab = || self.project().is_some_and(|facts| tabs::shown(self, facts) == Tab::Terminal);
+        self.edits_ideas() || self.split_is_open() || tab()
+    }
+
+    /// Whether the file with the ideas is open here, in place of the list.
+    pub fn edits_ideas(&self) -> bool {
+        self.ideas_shown && self.session.is_some()
+    }
+
+    pub fn edit_ideas(&mut self) {
+        let (Some(terminal), Some(sidestack)) = (self.terminal(), &self.sidestack) else { return };
+        let Outside { open, programs, .. } = self.outside;
+        let (dir, file) = (sidestack.data().to_owned(), todo::IDEAS.file);
+        self.show_in_terminal("Can't open a terminal", move |key| {
+            if terminal != Terminal::Sidestack {
+                return open(terminal, key, &dir, Some(&format!("nvim {file}")));
+            }
+            // It may be open since the page was left.
+            let session = tmux::session(key);
+            if programs().iter().any(|(open, _)| *open == session) {
+                return Ok(Some(session));
+            }
+            // Takes the place of the shell, so that the list is back when it ends.
+            open(terminal, key, &dir, Some(&format!("exec nvim {file}")))
+        });
+    }
+
+    /// Shows the list again. The file stays open in tmux.
+    pub fn list_ideas(&mut self) {
+        self.leave_terminal();
+        self.read_ideas();
     }
 
     /// Shows the terminal on `side` of the page, or closes the split when it is there already.
@@ -924,8 +960,12 @@ impl App {
         let caret_changed = screen.has_caret() != had_caret;
         let over = screen.ended;
         if over {
-            // Its tab goes with it, unless the session goes on: then it is there to show again.
-            self.split.open = false;
+            if self.ideas_shown {
+                self.read_ideas();
+            } else {
+                // Its tab goes with it, unless the session goes on: then it is there to show again.
+                self.split.open = false;
+            }
             let ended = self.screen.take().map(|screen| screen.session);
             self.programs.retain(|(session, _)| Some(session) != ended.as_ref());
             self.session = None;
@@ -1054,7 +1094,7 @@ impl App {
 
     /// Where the ideas are kept.
     pub fn ideas_file(&self) -> String {
-        let file = |s: &Arc<Sidestack>| s.shorten(&s.ideas_dir().join(todo::IDEAS.file));
+        let file = |s: &Arc<Sidestack>| s.shorten(&s.data().join(todo::IDEAS.file));
         self.sidestack.as_ref().map(file).unwrap_or_default()
     }
 
@@ -1182,9 +1222,12 @@ impl App {
                 News::Focused if !self.scanning => self.scan(),
                 News::Focused => {}
                 News::Session { project, session } => {
-                    if self.selected.as_ref() == Some(&project) {
+                    if self.place() == Some(&project) {
                         self.session = Some(session);
-                        if self.split.preferred {
+                        if self.ideas_shown {
+                            // The field for a new one is gone, and can't tell that it lost the keys.
+                            self.typing_ticket = false;
+                        } else if self.split.preferred {
                             self.split.open = true;
                         } else {
                             self.tab = Tab::Terminal;

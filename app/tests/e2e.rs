@@ -397,6 +397,46 @@ fn a_ticket_goes_from_the_field_to_the_file_to_an_agent() {
 }
 
 #[test]
+fn the_ideas_are_edited_in_nvim_and_the_list_is_back_when_it_ends() {
+    let world = World::new();
+    let _server = Tmux(&world);
+    world.write(".config/sidestack/config.json", r#"{"terminal": "sidestack"}"#);
+    world.write(".zshrc", "PATH=$HOME/.local/bin:$PATH");
+    world.write(".bash_profile", "PATH=$HOME/.local/bin:$PATH");
+    // Adds an idea once it gets a line.
+    let nvim = r#"echo "nvim $* in $PWD" >> "$HOME/calls"
+                  read line; echo "- [ ] $line" >> "$1"; echo "got $line" >> "$HOME/calls""#;
+    world.program(".local/bin/nvim", nvim);
+    let click = |t: f64, key: &str| json!({"t": t, "key": key, "wait_s": 20});
+    let window = world.play(vec![
+        click(1.0, "ideas"),
+        click(1.5, "new-ticket"),
+        json!({"t": 2.0, "type": "type", "text": "Map"}),
+        json!({"t": 2.8, "type": "key", "name": "Enter"}),
+        click(3.5, "edit-ideas"),
+        json!({"t": 4.0, "type": "move", "key": "ideas-file", "wait_s": 20}),
+        // Shown again, it is the same one.
+        click(6.0, "edit-ideas"),
+        json!({"t": 6.5, "type": "move", "key": "tick-Map", "wait_s": 20}),
+        click(7.0, "edit-ideas"),
+        json!({"t": 7.5, "type": "move", "key": "ideas-file", "wait_s": 20}),
+        json!({"t": 9.0, "type": "type", "text": "Timer"}),
+        json!({"t": 10.0, "type": "key", "name": "Enter"}),
+        click(11.0, "tick-Timer"),
+    ]);
+    let data = world.path("Library/Application Support/sidestack");
+    let calls = [format!("nvim ideas.md in {}", data.display()), "got Timer".into()];
+    let start = Instant::now();
+    let done = "# Ideas\n\n- [ ] Map\n- [x] Timer\n";
+    while fs::read_to_string(data.join("ideas.md")).unwrap_or_default() != done {
+        assert!(start.elapsed() < LIMIT, "the list didn't come back");
+        thread::sleep(Duration::from_millis(20));
+    }
+    world.expect(window, &calls);
+    assert_eq!(tmux(&world, &["list-sessions", "-F", "#{session_name}"]), "", "nothing is left running");
+}
+
+#[test]
 fn the_split_shows_each_projects_shell_next_to_its_page() {
     let world = World::new();
     let _server = Tmux(&world);

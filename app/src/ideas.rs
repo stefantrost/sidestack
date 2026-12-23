@@ -9,8 +9,8 @@ use sidestack_core::todo::{Section, Ticket};
 
 use crate::sidebar::icon_button;
 use crate::state::App;
-use crate::tickets;
 use crate::view::{WIDTH, paragraph, small, viewport};
+use crate::{terminal, tickets};
 
 const PAGE: &str = "page/ideas";
 static BIN: Icon = Icon {
@@ -30,9 +30,22 @@ pub struct Editing {
 
 /// `top` stays in place while the list is scrolled.
 pub fn page(s: &App, top: El, k: &Kit) -> El {
-    let hint = paragraph("What you might build one day, your favorites first.", k.c.text_muted, k);
-    let about = col().w_full().gap(6.0).child(small(&s.ideas_file(), k).selectable(true)).child(hint);
-    let top = top.child(about.key("about")).child(add(s, k)).children(undo(s, k));
+    let edits = s.edits_ideas();
+    let (hint, label, press): (_, _, fn(&mut App)) = match edits {
+        true => ("Quit nvim to get back to the list.", "Show the list", App::list_ideas),
+        false => ("What you might build one day, your favorites first.", "Edit in nvim", App::edit_ideas),
+    };
+    let about = col().grow(1.0).min_w(0.0).gap(6.0);
+    let about = about.child(small(&s.ideas_file(), k).selectable(true));
+    let about = about.child(paragraph(hint, k.c.text_muted, k));
+    let switch = s.terminal().map(|_| button(label, ButtonVariant::Outline).on_press(press).build(k));
+    let switch = switch.map(|switch| switch.key("edit-ideas"));
+    let about = row().w_full().items_center().gap(10.0).child(about).children(switch);
+    let top = top.child(about.key("about"));
+    if edits {
+        return col().key("ideas-file").w_full().h_full().child(top.pb(12.0)).child(terminal::view(s));
+    }
+    let top = top.child(add(s, k)).children(undo(s, k));
     let content = viewport(PAGE.into()).child(col().w_full().max_w(WIDTH).padding(24.0).child(list(s, k)));
     let content = col().w_full().grow(1.0).min_h(0.0).child(k.scroll_bar(content));
     col().key("ideas-page").w_full().h_full().child(top).child(content)

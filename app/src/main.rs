@@ -699,7 +699,7 @@ mod tests {
     fn ideas_are_noted_sorted_reworded_and_become_projects() {
         let mut window = Window::open(REPLY, RECORD);
         let home = window.home.path().to_owned();
-        let file = home.join("Projects/ideas.md");
+        let file = home.join("data/ideas.md");
         let text = || fs::read_to_string(&file).unwrap();
         window.click("playground/alpha");
         window.choose("add", "new-idea");
@@ -751,6 +751,10 @@ mod tests {
         window.press(Key::Escape);
         assert!(window.rt.state.editing.is_none() && text().contains("- [ ] Maps\n"));
 
+        assert_eq!(
+            window.click_and_open("edit-ideas"),
+            (Terminal::Tern, "data".into(), Some("nvim ideas.md".into()))
+        );
         // A scan leaves the page as it is.
         window.rt.state.scan();
         window.until("the last look to end", |s| !s.is_looking());
