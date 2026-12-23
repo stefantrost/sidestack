@@ -260,7 +260,8 @@ Pointers: `Places` in `crates/core/src/project.rs` knows where projects are, `ar
 
 Found out: closing a menu or a text field leaves the focus on some button, which then reacts to a space. So `poll` in
 `app/src/state.rs` gives the keys back to the terminal. To draw the settings, let `main.rs` use `settings::view`
-for the main window for a moment.
+for the main window for a moment. Some of Rune is optional and missing without an error at build time, like the folder
+picker: `features` in Rune's `Cargo.toml` lists it. Tests answer such windows themselves, so open each new one for real.
 
 ## Later, not planned in detail
 
