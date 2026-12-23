@@ -360,7 +360,7 @@ mod tests {
         fs::write(home.join("data/agent"), "").unwrap();
         window.rt.state.scan();
         window.until("the agent", |s| !s.agents.is_empty());
-        assert!(window.shows("Go to Claude Code") && window.shows("waiting for you · playground"));
+        assert!(window.shows("Go to Claude Code"));
         assert_eq!(window.click_and_open("resume"), (Terminal::Tern, "data".into(), Some("go to".into())));
         // The agent runs in another folder, so the session isn't the one it has open.
         window.click("tab-history");
@@ -374,6 +374,38 @@ mod tests {
         assert!(window.rt.find("continue-11aa-22").is_none(), "that would open it twice");
         window.click("personal/zeta");
         assert!(window.shows("Start omp"), "the agent runs in another project");
+    }
+
+    #[test]
+    fn the_sidebar_marks_projects_by_the_agent_that_needs_the_user_most() {
+        let mut window = Window::open(REPLY, RECORD);
+        window.click("personal/zeta");
+        assert!(window.rt.find("status-mark").is_none());
+        fs::create_dir_all(window.home.path().join("data")).unwrap();
+        fs::write(window.home.path().join("data/agent"), "").unwrap();
+        window.rt.state.scan();
+        window.until("the agent", |s| !s.agents.is_empty());
+        let change = |window: &mut Window, change: &dyn Fn(&mut Vec<Agent>)| {
+            window.rt.update(|s, _| change(&mut s.agents));
+            window.rt.frame(1.0 / 60.0);
+        };
+        for (state, words) in [
+            (State::Waiting, "Claude Code is waiting for you."),
+            (State::Failed, "Claude Code stopped with an error."),
+            (State::Working, "Claude Code is working."),
+            (State::Done, "Claude Code has finished."),
+        ] {
+            change(&mut window, &|agents| agents[0].state = state);
+            // The page shows another project, so the words are the row's.
+            assert!(window.rt.find("status-mark").is_some() && window.shows(words), "{words}");
+        }
+        change(&mut window, &|agents| agents.push(Agent { state: State::Idle, ..agents[0].clone() }));
+        assert!(window.shows("Claude Code has finished.\\nClaude Code is open."));
+        let old = Some("2026-01-01T10:00:00Z".parse().unwrap());
+        change(&mut window, &|agents| agents[0].since = old);
+        assert!(window.rt.find("status-mark").is_none(), "only what finished lately is marked");
+        change(&mut window, &|agents| agents[0].state = State::Waiting);
+        assert!(window.rt.find("status-mark").is_some(), "a question stays open");
     }
 
     #[test]

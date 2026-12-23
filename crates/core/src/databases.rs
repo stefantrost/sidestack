@@ -13,6 +13,7 @@ use serde::Deserialize;
 
 use crate::agents::State;
 use crate::sessions::Tool;
+use crate::turns;
 
 pub struct Database {
     tool: Tool,
@@ -116,16 +117,73 @@ impl Database {
 
     /// What the session used last in `cwd` is doing, and since when. opencode only.
     pub fn state(&self, cwd: &Path) -> Result<Option<(State, Option<Timestamp>)>> {
-        let query = "SELECT time_busy, time_idle FROM session_v2
+        let query = "SELECT id, time_busy, time_idle, idle_outcome FROM session_v2
                      WHERE directory = ?1 AND parent_id IS NULL ORDER BY time_updated DESC LIMIT 1";
-        let times = |row: &Row| Ok((row.get::<_, Option<i64>>(0)?, row.get::<_, Option<i64>>(1)?));
-        let found = self.connection.query_row(query, [cwd.display().to_string()], times).optional()?;
-        let time = |ms: i64| Timestamp::from_millisecond(ms).ok();
-        Ok(found.and_then(|(busy, idle)| match (busy, idle) {
-            (Some(busy), idle) if idle.is_none_or(|idle| busy > idle) => Some((State::Working, time(busy))),
-            (_, Some(idle)) => Some((State::Idle, time(idle))),
-            _ => None,
-        }))
+        type Found = (String, Option<i64>, Option<i64>, Option<String>);
+        let found = |row: &Row| -> rusqlite::Result<Found> {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        };
+        let found = self.connection.query_row(query, [cwd.display().to_string()], found).optional()?;
+        let Some((id, busy, idle, outcome)) = found else { return Ok(None) };
+        let (state, since) = match (busy, idle) {
+            (Some(busy), idle) if idle.is_none_or(|idle| busy > idle) => {
+                let asks = self.last_parts(&id)?.iter().any(Part::asks);
+                (if asks { State::Waiting } else { State::Working }, busy)
+            }
+            (_, Some(idle)) => {
+                let state = match outcome.as_deref() {
+                    Some("succeeded") => {
+                        let parts = self.last_parts(&id)?;
+                        turns::finished(parts.iter().rev().find_map(Part::words).unwrap_or_default())
+                    }
+                    Some("failed") => State::Failed,
+                    _ => State::Idle,
+                };
+                (state, idle)
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some((state, Timestamp::from_millisecond(since).ok())))
+    }
+
+    /// What the agent's last message in an opencode session is made of.
+    fn last_parts(&self, session: &str) -> Result<Vec<Part>> {
+        let query = "SELECT data FROM session_part WHERE message_id =
+                         (SELECT id FROM session_message WHERE session_id = ?1 AND type = 'assistant'
+                          ORDER BY seq DESC LIMIT 1)
+                     ORDER BY ordinal";
+        let mut statement = self.connection.prepare(query)?;
+        let parts = statement.query_map([session], |row| row.get::<_, String>(0))?;
+        let parts = parts.map(|data| Ok(serde_json::from_str(&data?)?));
+        parts.collect()
+    }
+}
+
+/// A part of an opencode message.
+#[derive(Deserialize)]
+struct Part {
+    #[serde(rename = "type")]
+    kind: String,
+    text: Option<String>,
+    /// The tool it calls.
+    name: Option<String>,
+    state: Option<Call>,
+}
+
+#[derive(Deserialize)]
+struct Call {
+    #[serde(default)]
+    status: String,
+}
+
+impl Part {
+    fn words(&self) -> Option<&str> {
+        self.text.as_deref().filter(|_| self.kind == "text")
+    }
+
+    /// Whether it is a question the user hasn't answered yet.
+    fn asks(&self) -> bool {
+        self.name.as_deref() == Some("question") && self.state.as_ref().is_some_and(|s| s.status == "running")
     }
 }
 
@@ -137,16 +195,9 @@ fn opencode_text(data: &str) -> String {
         text: String,
         content: Vec<Part>,
     }
-    #[derive(Deserialize)]
-    struct Part {
-        #[serde(rename = "type")]
-        kind: String,
-        #[serde(default)]
-        text: Option<String>,
-    }
     let data: Data = serde_json::from_str(data).unwrap_or_default();
-    let parts = data.content.into_iter().filter(|p| p.kind == "text").filter_map(|p| p.text);
-    let texts: Vec<String> = Some(data.text).filter(|t| !t.is_empty()).into_iter().chain(parts).collect();
+    let parts = data.content.iter().filter_map(Part::words);
+    let texts: Vec<&str> = Some(&*data.text).filter(|t| !t.is_empty()).into_iter().chain(parts).collect();
     texts.join("\n")
 }
 
@@ -163,18 +214,32 @@ mod tests {
     }
 
     #[test]
-    fn opencode_works_while_it_was_busy_after_it_was_idle() {
+    fn opencode_works_while_it_was_busy_after_it_was_idle_and_notes_how_it_went() {
         let database = Database::with(
             Tool::Opencode,
-            "CREATE TABLE session_v2 (directory, parent_id, time_updated, time_busy, time_idle);
+            r#"CREATE TABLE session_v2 (id, directory, parent_id, time_updated, time_busy, time_idle, idle_outcome);
+             CREATE TABLE session_message (id, session_id, type, seq);
+             CREATE TABLE session_part (message_id, ordinal, data);
              INSERT INTO session_v2 VALUES
-                ('/old', NULL, 1, NULL, NULL), ('/first', NULL, 1, 5, NULL),
-                ('/done', NULL, 1, 5, 9), ('/again', NULL, 1, 12, 9),
-                ('/two', NULL, 1, 12, 9), ('/two', NULL, 2, 5, 9), ('/two', 'x', 3, 12, 9);",
+                ('a', '/old', NULL, 1, NULL, NULL, NULL), ('b', '/first', NULL, 1, 5, NULL, NULL),
+                ('c', '/done', NULL, 1, 5, 9, 'succeeded'), ('d', '/again', NULL, 1, 12, 9, 'failed'),
+                ('e', '/two', NULL, 1, 12, 9, NULL), ('f', '/two', NULL, 2, 5, 9, 'failed'),
+                ('g', '/two', 'f', 3, 12, 9, NULL), ('h', '/stopped', NULL, 1, 5, 9, 'interrupted'),
+                ('i', '/asks', NULL, 1, 5, 9, 'succeeded'), ('j', '/choice', NULL, 1, 12, 9, 'succeeded');
+             INSERT INTO session_message VALUES
+                ('c1', 'c', 'assistant', 1), ('c2', 'c', 'assistant', 2), ('c3', 'c', 'idle', 3),
+                ('i1', 'i', 'assistant', 1), ('d1', 'd', 'assistant', 1), ('j1', 'j', 'assistant', 1);
+             INSERT INTO session_part VALUES
+                ('c1', 0, '{"type": "text", "text": "Shall I?"}'), ('c2', 0, '{"type": "text", "text": "Done."}'),
+                ('i1', 1, '{"type": "text", "text": "Go on?"}'), ('i1', 0, '{"type": "text", "text": "Hm."}'),
+                ('d1', 0, '{"type": "tool", "name": "question", "state": {"status": "completed"}}'),
+                ('j1', 0, '{"type": "tool", "name": "question", "state": {"status": "running"}}');"#,
         );
         let state = |dir: &str| database.state(Path::new(dir)).unwrap().map(|(state, _)| state);
         assert_eq!((state("/old"), state("/none")), (None, None));
         assert_eq!((state("/first"), state("/again")), (Some(State::Working), Some(State::Working)));
-        assert_eq!((state("/done"), state("/two")), (Some(State::Idle), Some(State::Idle)));
+        assert_eq!((state("/done"), state("/two")), (Some(State::Done), Some(State::Failed)));
+        assert_eq!((state("/asks"), state("/choice")), (Some(State::Waiting), Some(State::Waiting)));
+        assert_eq!(state("/stopped"), Some(State::Idle));
     }
 }

@@ -105,3 +105,12 @@ and gain neither speed nor memory. Agents run in tmux, so that they survive an u
 The tab stays for full size; the split shows the page next to it. There is one terminal per project, so it is in
 one of the two, never both. ⌘J as in VSCode, because keys without ⌘ belong to the terminal. In a split all of the
 page scrolls, also its buttons, since little may be left of its height.
+
+## 24. New sessions don't get Sidestack's summary (user, 2026-12-23)
+It was planned for milestone 7. What an agent has to know about a project belongs in the project's `AGENTS.md`, which
+agents read anyway. Handing over a summary would be a second source for the same thing.
+
+## 25. How a turn ended is read from the agent's own files (agent, 2026-12-23)
+The alternative, hooks in each agent that report to Sidestack, would be exact but change the user's settings for each of
+them. The end of a transcript says the same: an error, a stop by the user, or the last words. Agents mostly ask in plain
+text, so a last message that ends with a question mark counts as a question.

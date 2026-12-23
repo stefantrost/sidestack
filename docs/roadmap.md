@@ -35,12 +35,13 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Milestone 5 is installed. The user has not said yet how the tabs work for them.
 
 - Milestone 6 is built and installed: a Terminal tab, with programs in tmux. Tested end to end with stand-ins and
-  drawn with nvim and a shell on a real project. The user chose it as their terminal, says it works, and asked for
-  a split as in VSCode, which is built and installed but not tried by the user yet.
+  drawn with nvim and a shell on a real project. The user chose it as their terminal and likes the split and ⌘J.
+- Milestone 7 is built and installed: marks in the project list for what agents are doing. Drawn with the user's real
+  agents and with stand-ins for every mark, but the user hasn't tried them yet.
 - The repository is on GitHub and public: keep private details of the user and their projects out of it.
 
-**Next:** hear how the split and the terminal work for the user, with a real agent for a day and through an update. Also
-how the tabs of milestone 5 work for them.
+**Next:** hear whether the marks are right and useful, above all the question mark. Then how the terminal works with a
+real agent for a day and through an update, and how the tabs of milestone 5 work.
 
 ## Milestone 1: a real Mac app
 
@@ -131,8 +132,8 @@ Found out (2026-12-22, Tern 1.0.2, omp 19.8.9, Claude Code 2.1.345, Ghostty 1.4.
 - `tern docs` is Tern's manual. `tern agents --json` lists running agents of every project with their state.
 - `claude` typed in Tern opens Tern's own chat (`tern acp`). Its `claude` process has no terminal, and Tern
   reports the state.
-- Elsewhere the state comes from `~/.claude/sessions/PID.json`, which is undocumented. Only `idle` was seen
-  there; `busy` and `waiting` are guesses, and an unknown word shows no state. omp outside Tern has no state.
+- Elsewhere the state comes from `~/.claude/sessions/PID.json`, which is undocumented. It says `idle`, `busy` or
+  `waiting`, all three seen on 2026-12-23. An unknown word shows no state.
 - `omp`'s path contains a space, Tern's background process is just `tern daemon`, and tmux replaces tabs in its
   output when the environment names no UTF-8 language.
 - Ghostty's commands are in `Ghostty.sdef` in its bundle. A new tab takes its window to the desktop shown.
@@ -204,14 +205,41 @@ Found out:
 Done when: the user continues a project's last conversation and works in it without leaving Sidestack, and it
 survives an update of Sidestack.
 
-## Milestone 7: closer to the agent
+## Milestone 7: see what the agents are doing
 
-- [ ] Give a new session Sidestack's summary, so it knows where the project stands. Tell the agent to check it
-      against the project, because summaries can be wrong
-- [ ] Sidestack inside Tern, as a plugin
+After this, a look at the project list tells where an agent is working, has finished, failed or has a question. The user
+asked for this instead of giving new sessions Sidestack's summary (decision 24).
+
+- [x] A mark for each: working, finished, failed, a question. Pointing at the project says which agent it is
+- [x] With several agents in a project, each different state is marked, the one that needs the user most at the edge
+- [x] Claude Code and omp in any terminal, and opencode
+- [ ] The user finds the marks right and useful
+
+Planned behavior, told to the user:
+
+- A question is a permission or choice the agent waits for, or a last message that ends with a question mark. It stays
+  until it is answered, however old it is. A check mark goes away after a day.
+- No mark: the user stopped the agent, or it wasn't asked anything yet. An agent that was closed has none either.
+
+Done when: the user knows from the list alone which agent to go to.
+
+Pointers: `crates/core/src/turns.rs` reads how the last turn ended, `agents.rs` asks for it, `mark` in `app/src/view.rs`
+draws it.
+
+Found out (2026-12-23):
+
+- omp notes the transcript open in a terminal in `~/.omp/agent/terminal-sessions/TTY`: folder, then transcript. After a
+  stopped or failed message it still adds results for the calls that were cut off.
+- opencode notes `idle_outcome`: `succeeded`, `failed` or `interrupted`. Questions it asks with its tool are seen, but one
+  that waits for a permission looks like one that is working.
+- pi and Hermes show no mark. pi doesn't note which transcript is open. In Tern's own chat, a failed turn of Claude Code
+  may show as finished: Tern gives only the last message.
+- To see an agent in every state without using the user's limit, give it a stand-in LLM: `ANTHROPIC_BASE_URL` for
+  Claude Code, a provider in the config for opencode, each with a home folder of its own.
 
 ## Later, not planned in detail
 
+- [ ] Sidestack inside Tern, as a plugin
 - [ ] Tickets of the user's own ticket system as a plan source: one project moved there, and its `tickets/` folder
       is frozen
 - [ ] GitHub repositories that aren't cloned, only ones the user picks
@@ -222,6 +250,8 @@ survives an update of Sidestack.
 
 ## Known problems
 
+- opencode now keeps the words of its messages in the table `session_part`. Sidestack looks there only for the marks, so
+  new sessions will be missing from the history and from summaries. The two in the user's groups are older.
 - Twice, the first shell of a new tmux server said `can't open pseudo terminal: device not configured`, from a zsh
   plugin of the user's prompt. It didn't come back in over 50 more shells, with and without Sidestack. The Mac had
   far fewer terminals open than it allows. If the user sees it, look at what else opened terminals at that moment.

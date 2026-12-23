@@ -27,22 +27,19 @@ pub fn agent_name(agent: &Agent) -> &'static str {
     agent.tool.map_or("the agent", Tool::label)
 }
 
-/// What an agent is doing, for lists. `None` when there is nothing to say.
-pub fn busy(state: State) -> Option<&'static str> {
-    match state {
-        State::Waiting => Some("waiting for you"),
-        State::Working => Some("working"),
-        State::Idle | State::Unknown => None,
-    }
-}
-
 /// A sentence about a running agent.
 pub fn running(agent: &Agent, now: Timestamp) -> String {
     let name = agent.tool.map_or("An agent", Tool::label);
-    match (busy(agent.state), agent.state, agent.since) {
-        (Some(doing), ..) => format!("{name} is {doing}."),
-        (None, State::Idle, Some(since)) => format!("{name} is open, last active {}.", ago(Some(since), now)),
-        _ => format!("{name} is open."),
+    let when = agent.since.map(|since| ago(Some(since), now));
+    match (agent.state, when) {
+        (State::Waiting, _) => format!("{name} is waiting for you."),
+        (State::Working, _) => format!("{name} is working."),
+        (State::Failed, Some(when)) => format!("{name} stopped with an error {when}."),
+        (State::Failed, None) => format!("{name} stopped with an error."),
+        (State::Done, Some(when)) => format!("{name} finished {when}."),
+        (State::Done, None) => format!("{name} has finished."),
+        (State::Idle, Some(when)) => format!("{name} is open, last active {when}."),
+        (State::Idle, None) | (State::Unknown, _) => format!("{name} is open."),
     }
 }
 
