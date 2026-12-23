@@ -1,3 +1,4 @@
+mod new_project;
 mod outside;
 mod placement;
 mod settings;
@@ -484,8 +485,7 @@ mod tests {
         window.press(Key::Enter);
         assert_eq!(groups(&window), (some("Home"), some("Home")));
 
-        window.click("new-group");
-        window.settle();
+        window.choose("add", "new-group");
         window.write("Later");
         // Clicking elsewhere is enough.
         window.click("tab-summary");
@@ -506,6 +506,37 @@ mod tests {
         assert!(state.error.take().unwrap().contains("Can't read your groups"));
         state.arrange(|a| a.by_group = true);
         assert_eq!(fs::read_to_string(&file).unwrap(), "{", "what the user made isn't overwritten");
+    }
+
+    #[test]
+    fn a_new_project_is_created_and_shown() {
+        let mut window = Window::open(REPLY, RECORD);
+        let home = window.home.path().to_owned();
+        window.click("personal/zeta");
+        window.choose("add", "new-project");
+        window.write("zeta");
+        window.press(Key::Enter);
+        assert!(window.shows("zeta already exists in this folder"));
+        window.write("2");
+        assert!(!window.shows("already exists"), "typing takes the problem back");
+        window.press(Key::Enter);
+        window.until("the new project", |s| s.project().is_some_and(|f| f.project.key() == "personal/zeta2"));
+        assert!(home.join("Projects/personal/zeta2").is_dir() && window.rt.find("create-project").is_none());
+
+        // Next to the project shown, unless another place is chosen.
+        window.choose("add", "new-project");
+        window.write("tool");
+        window.choose(new_project::PLACE, &format!("{}-option-other", new_project::PLACE));
+        window.rt.resolve_file_dialog(Some(home.clone())).unwrap();
+        window.settle();
+        window.click("create-project");
+        window
+            .until("the other project", |s| s.project().is_some_and(|f| f.project.path == home.join("tool")));
+        assert_eq!(saved(&window)["projects"], json!(["~/tool"]));
+
+        window.choose("add", "new-project");
+        window.press(Key::Escape);
+        assert!(window.rt.find("create-project").is_none() && window.rt.state.new_project.is_none());
     }
 
     #[test]

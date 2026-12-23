@@ -17,6 +17,7 @@ use sidestack_core::describe::{ago, risks, running};
 use crate::state::{App, Naming};
 use crate::view::small;
 
+const ADD: &str = "add";
 /// Seconds for which it is news that an agent has finished. Some stay open for weeks after.
 const NEWS: i64 = 86_400;
 /// In the style of the kit's circled check and cross.
@@ -37,9 +38,10 @@ struct Dragged(String);
 pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut sidebar = Sidebar::new().label("Projects");
     let projects = s.projects.as_deref().unwrap_or_default();
-    let arrangement = s.arrangement.as_ref().filter(|_| !projects.is_empty());
+    let arrangement = s.arrangement.as_ref().filter(|_| s.projects.is_some());
     if let Some(arrangement) = arrangement {
-        sidebar = sidebar.header(switch(arrangement, k));
+        let header = row().w_full().items_center().gap(6.0);
+        sidebar = sidebar.header(header.child(switch(arrangement, k)).child(add_menu(s, k, layer)));
         project_menu(s, arrangement, k, layer);
     }
     let Some(arrangement) = arrangement.filter(|a| a.by_group) else {
@@ -65,19 +67,36 @@ pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
 
 /// Chooses between the two ways to show the list.
 fn switch(arrangement: &Arrangement, k: &Kit) -> El {
-    let by_group = arrangement.by_group;
-    let control = SegmentedControl::new(&["Activity", "Groups"], Some(usize::from(by_group)))
+    SegmentedControl::new(&["Activity", "Groups"], Some(usize::from(arrangement.by_group)))
         .label("Show projects by")
         .key("arrange")
         .segment_key(0, "by-activity")
         .segment_key(1, "by-group")
         .on_pick(|s: &mut App, picked, _: &mut Tx| s.arrange(|a| a.by_group = picked == 1))
-        .build(k);
-    let new = by_group.then(|| {
-        icon_button(&glyphs::PLUS, "New group", |s| s.start_naming(Naming::New { project: None }), k)
-            .key("new-group")
-    });
-    row().w_full().items_center().gap(6.0).child(control.grow(1.0).min_w(0.0)).children(new)
+        .build(k)
+        .grow(1.0)
+        .min_w(0.0)
+}
+
+/// The button for a new project or group.
+fn add_menu(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+    let open = s.open_select == Some(ADD);
+    let toggle = move |s: &mut App| s.open_select = (!open).then_some(ADD);
+    let project = |s: &mut App| {
+        s.open_select = None;
+        s.start_project();
+    };
+    let group = |s: &mut App| {
+        s.open_select = None;
+        s.start_naming(Naming::New { project: None });
+    };
+    Menu::new(ADD)
+        .trigger(icon_button(&glyphs::PLUS, "New project or group", toggle, k))
+        .open(open)
+        .on_close(|s: &mut App| s.open_select = None)
+        .item(MenuItem::new("New project…").key("new-project").on_select(project))
+        .item(MenuItem::new("New group…").key("new-group").on_select(group))
+        .build(k, layer)
 }
 
 fn icon_button(icon: &'static Icon, label: &str, press: impl Fn(&mut App) + 'static, k: &Kit) -> El {

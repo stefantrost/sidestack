@@ -10,7 +10,7 @@ use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
 use crate::split::Side;
 use crate::state::App;
 use crate::tabs::{self, Tab};
-use crate::{sidebar, terminal};
+use crate::{new_project, sidebar, terminal};
 
 pub const TERMINAL: &str = "terminal";
 const NEW: &str = "new-session";
@@ -44,6 +44,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .sidebar_toggle(SidebarToggle::new())
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
+    new_project::dialog(s, &k, &mut layer);
     rune_kit::root(split, layer)
 }
 

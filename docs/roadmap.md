@@ -37,11 +37,11 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Milestone 6 is built and installed: a Terminal tab, with programs in tmux. Tested end to end with stand-ins and
   drawn with nvim and a shell on a real project. The user chose it as their terminal and likes the split and ⌘J.
 - Milestone 7 is done: marks in the project list for what agents are doing. The user says they look good.
-- Milestone 8 is built and installed: folders in the settings, and a second view of the list with the user's own groups.
-  Tested in the window and end to end, and drawn with the user's real projects. The user hasn't tried it yet.
+- Milestone 8 is built and installed: folders in the settings, and a second view of the list with the user's own groups,
+  which the user says works great. New since then: creating a project, which the user hasn't tried yet.
 - The repository is on GitHub and public: keep private details of the user and their projects out of it.
 
-**Next:** hear how groups and folders work for the user. Also how the terminal works with a real agent for a day and
+**Next:** hear how creating a project works for the user. Also how the terminal works with a real agent for a day and
 through an update, and how the tabs of milestone 5 work. No milestone is planned after 8: ask the user what comes next.
 
 ## Milestone 1: a real Mac app
@@ -248,12 +248,15 @@ After this, the user decides which folders Sidestack looks in, and sorts project
 - [x] Above the list, a switch between Activity, the list as it was, and Groups. The choice is remembered
 - [x] Groups: add, rename, move up and down, close, remove. Projects get in by dragging or with a right click
 - [x] Projects without a group are listed by folder, below the groups
-- [ ] The user finds their way with their own groups
+- [x] The user finds their way with their own groups
+- [x] A new project: the user gives a name and a place, one of the folders or any other, and Sidestack creates the empty
+      folder and shows it. One in another place is added to the settings
+- [ ] The user created a project with it
 
-Done when: the user has added a folder and works with groups of their own.
+Done when: the user has added a folder, works with groups of their own and starts projects from Sidestack.
 
 Pointers: `Places` in `crates/core/src/project.rs` knows where projects are, `arrangement.rs` keeps the groups,
-`app/src/sidebar.rs` draws both views.
+`app/src/sidebar.rs` draws both views, `new_project.rs` the dialog.
 
 Found out: closing a menu or a text field leaves the focus on some button, which then reacts to a space. So `poll` in
 `app/src/state.rs` gives the keys back to the terminal. To draw the settings, let `main.rs` use `settings::view`

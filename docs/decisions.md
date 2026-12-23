@@ -125,3 +125,7 @@ projects would be there twice.
 The list by activity stays the default. In the other view, projects without a group are listed by folder, so that new
 ones show up without any upkeep (decision 1). Groups are kept in the data folder, not in the config: they are changed by
 dragging, and nobody would edit them by hand.
+
+## 28. Sidestack may create a project's folder (user, 2026-12-23)
+The one exception to decision 2. It creates an empty folder when the user asks for a new project, and never touches
+anything that is there already. What goes into it, git included, is up to the user or their agent.

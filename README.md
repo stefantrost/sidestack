@@ -51,6 +51,8 @@ nothing outside them. You can add and remove both in the settings.
 The list shows projects by activity, or in your own groups: choose **Groups** above it, then drag projects into a
 group or right-click them. Projects without a group are listed by the folder they are in.
 
+**+** above the list adds a group or creates a new project: an empty folder with the name and in the place you choose.
+
 To have Claude write the summaries with your Claude
 Code login (never with an API key), set `"provider": "claude-code"`, `"model": "claude-sonnet-5-6"` and `"allow_remote": true`.
 Summaries then send session excerpts, commit messages, names of uncommitted files, plans and docs to

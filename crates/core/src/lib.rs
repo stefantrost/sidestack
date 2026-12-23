@@ -1,6 +1,6 @@
 //! Reads side projects and the traces they leave behind (git, docs, coding-agent sessions) and
 //! turns them into briefings. Never writes to a project: everything Sidestack stores goes to its
-//! own data folder.
+//! own data folder. It only creates the empty folder of a new one.
 
 pub mod agents;
 pub mod arrangement;
@@ -21,11 +21,12 @@ pub mod text;
 pub mod tmux;
 mod turns;
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub use agents::Agent;
 pub use arrangement::Arrangement;
@@ -89,6 +90,33 @@ impl Sidestack {
 
     pub fn projects(&self) -> Result<Vec<Project>> {
         self.places()?.projects()
+    }
+
+    /// Creates the folder of a new project, the only thing Sidestack ever does outside its own data.
+    /// One outside the configured folders is added to the config. Returns its key too.
+    pub fn create_project(&self, place: &Path, name: &str) -> Result<(Sidestack, String)> {
+        let name = name.trim();
+        project::check_name(name)?;
+        let path = place.join(name);
+        let within = self.places()?.project(&path);
+        if let Some(project) = within.as_ref().filter(|p| p.path != path) {
+            bail!("This folder is in the project {}", project.name);
+        }
+        let path = project::create(place, name)?;
+        if let Some(project) = within {
+            return Ok((self.clone(), project.key()));
+        }
+        let mut projects = self.config.projects.clone();
+        projects.push(self.shorten(&path));
+        let added = self.change_config(json!({"projects": projects})).and_then(|changed| {
+            let project = changed.places()?.project(&path).context("the new project isn't found")?;
+            Ok((changed, project.key()))
+        });
+        if added.is_err() {
+            // It is still empty. A failure here would hide the first one.
+            let _ = fs::remove_dir(&path);
+        }
+        added
     }
 
     /// Facts for every project, most recently active first, including projects whose folder is

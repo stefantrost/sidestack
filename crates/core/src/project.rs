@@ -121,6 +121,28 @@ impl Places {
     }
 }
 
+/// Fails when `name` can't be that of a project's folder.
+pub fn check_name(name: &str) -> Result<()> {
+    // Hidden folders are no projects, and the Finder shows `:` as `/`.
+    let fits = !name.is_empty()
+        && !name.starts_with('.')
+        && !name.chars().any(|c| c == '/' || c == ':' || c.is_control());
+    ensure!(fits, "A name can't start with a dot or contain / or :");
+    Ok(())
+}
+
+/// Makes an empty folder. Fails when there is anything of that name already.
+pub fn create(place: &Path, name: &str) -> Result<PathBuf> {
+    let path = place.join(name);
+    match fs::create_dir(&path) {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+            bail!("{name} already exists in this folder")
+        }
+        made => made.with_context(|| format!("Can't create {}", path.display()))?,
+    }
+    Ok(path)
+}
+
 /// `text` as a path; a leading `~/` is the home folder.
 pub fn expand(text: &str, home: &Path) -> PathBuf {
     match text.strip_prefix("~/") {

@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -24,6 +24,7 @@ use sidestack_core::{
     Agent, Arrangement, Briefing, Config, Facts, Sidestack, Status, Stored, Terminal, tmux,
 };
 
+use crate::new_project::NewProject;
 use crate::outside::Outside;
 use crate::split::{self, Side, Split};
 use crate::tabs::{self, Tab};
@@ -121,6 +122,11 @@ pub struct App {
     pub name: TextEdit,
     /// The part of the list a project is dragged over.
     pub drop: Option<Section>,
+    pub new_project: Option<NewProject>,
+    /// Key of a project just created, to show once it is found.
+    created: Option<String>,
+    /// Key of a project to scroll to in the list.
+    reveal: Option<String>,
     /// The terminals installed.
     pub terminals: Vec<Terminal>,
     /// The coding agents installed, looked up with every scan.
@@ -205,6 +211,9 @@ impl App {
             naming: None,
             name: TextEdit::default(),
             drop: None,
+            new_project: None,
+            created: None,
+            reveal: None,
             terminals: (outside.terminals)(),
             tools: Vec::new(),
             settings_problem: None,
@@ -263,6 +272,36 @@ impl App {
         let without = |all: &[String]| all.iter().filter(|f| *f != folder).cloned().collect::<Vec<_>>();
         let changes = json!({"folders": without(&config.folders), "projects": without(&config.projects)});
         self.change_settings(changes);
+    }
+
+    /// `path` as it is written in the config.
+    pub fn shorten(&self, path: &Path) -> String {
+        self.sidestack.as_ref().map(|s| s.shorten(path)).unwrap_or_default()
+    }
+
+    /// Asks for the name and place of a new project.
+    pub fn start_project(&mut self) {
+        let Some(config) = self.config() else { return };
+        let folders: Vec<PathBuf> = config.folders.iter().map(|folder| self.expand(folder)).collect();
+        let shown = self.project().and_then(|facts| facts.project.path.parent());
+        let place = shown.map(Path::to_owned).or(folders.into_iter().next());
+        let mut name = TextEdit::default();
+        name.focused = true;
+        self.new_project =
+            Some(NewProject { name, place: place.unwrap_or(self.expand("~/")), problem: None });
+    }
+
+    pub fn create_project(&mut self) {
+        let (Some(new), Some(sidestack)) = (&mut self.new_project, &self.sidestack) else { return };
+        match sidestack.create_project(&new.place, &new.name.text) {
+            Ok((changed, key)) => {
+                self.sidestack = Some(Arc::new(changed));
+                self.new_project = None;
+                self.created = Some(key);
+                self.scan();
+            }
+            Err(e) => new.problem = Some(format!("{e:#}")),
+        }
     }
 
     /// Changes how the project list is arranged, and remembers it.
@@ -649,7 +688,7 @@ impl App {
     /// Whether a menu or a field gets what is typed.
     fn keys_are_taken(&self) -> bool {
         let menu = self.open_select.is_some() || self.project_menu.is_some() || self.group_menu.is_some();
-        menu || self.naming.is_some()
+        menu || self.naming.is_some() || self.new_project.is_some()
     }
 
     /// Gives a key to the terminal while it is shown. Those with ⌘ stay with the app.
@@ -818,6 +857,9 @@ impl App {
         if let Some(text) = self.screen.as_mut().and_then(Screen::copied) {
             tx.copy(text);
         }
+        if let Some(key) = self.reveal.take() {
+            tx.scroll_into_view(key);
+        }
         let taken = self.keys_are_taken();
         if std::mem::replace(&mut self.keys_were_taken, taken) && !taken && self.terminal_is_shown() {
             // Closing a menu or field leaves the focus on some button, which would react to a space.
@@ -924,6 +966,11 @@ impl App {
         self.now = scan.time;
         self.stored = scan.stored;
         self.projects = Some(scan.facts);
+        let there = |key: &mut String| self.projects.iter().flatten().any(|f| f.project.key() == *key);
+        if let Some(key) = self.created.take_if(there) {
+            self.reveal = Some(key.clone());
+            self.select(key);
+        }
         if self.project().is_none() {
             let first = self.projects.iter().flatten().next();
             self.selected = first.map(|f| f.project.key());

@@ -44,7 +44,7 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 
 ## Rules
 
-- Never write to a user's project. Sidestack's own data goes to its data folder (`config::data_dir`).
+- Never write to a user's project; only create the empty folder of a new one. Sidestack's data goes to `config::data_dir`.
 - Never open sessions or files outside the configured folders. The user's employer projects sit next to them.
 - Project data leaves the computer only when `llm.allow_remote` is set, and only when the user asks for a summary.
 - Git and file facts come from code, never from the LLM. Every LLM statement names its sources.

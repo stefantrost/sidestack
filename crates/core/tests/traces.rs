@@ -153,6 +153,42 @@ fn projects_can_be_anywhere_the_user_says() {
 }
 
 #[test]
+fn a_new_project_is_an_empty_folder_and_shows_up_wherever_it_is() {
+    let world = World::new();
+    let home = world.dir.path();
+    let file = world.write("Projects/personal/app/a.txt", "a");
+    let personal = home.join("Projects/personal");
+    let (same, key) = world.sidestack.create_project(&personal, " my idea ").unwrap();
+    assert_eq!((key.as_str(), same.config.projects.len()), ("personal/my idea", 0));
+    assert_eq!(world.facts("personal/my idea").status, Status::Empty);
+
+    fs::create_dir_all(home.join("elsewhere")).unwrap();
+    let (changed, key) = world.sidestack.create_project(&home.join("elsewhere"), "tool").unwrap();
+    assert_eq!(
+        (key.as_str(), &changed.config.projects[..]),
+        ("elsewhere/tool", &["~/elsewhere/tool".to_owned()][..])
+    );
+    assert!(changed.scan().unwrap().iter().any(|f| f.project.key() == key));
+
+    for (place, name, why) in [
+        (&personal, "app", "app already exists"),
+        (&personal, "a/b", "can't start with"),
+        (&personal, "..", "can't start with"),
+        (&personal, " ", "can't start with"),
+        (&personal.join("app"), "sub", "in the project app"),
+        (&home.join("nowhere"), "x", "Can't create"),
+    ] {
+        let error = changed.create_project(place, name).err().unwrap().to_string();
+        assert!(error.contains(why), "{name}: {error}");
+    }
+    assert_eq!(fs::read_to_string(file).unwrap(), "a");
+    // The folder goes again when the config can't be changed.
+    world.write(".config/sidestack/config.json", "{ not json");
+    assert!(changed.create_project(&home.join("elsewhere"), "other").is_err());
+    assert!(!home.join("elsewhere/other").exists() && home.join("elsewhere/tool").exists());
+}
+
+#[test]
 fn the_users_groups_come_first_and_the_rest_is_listed_by_folder() {
     let world = World::new();
     for project in ["personal/a", "personal/b", "playground/c", "playground/d"] {
