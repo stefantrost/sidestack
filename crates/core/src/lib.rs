@@ -17,6 +17,7 @@ pub mod store;
 pub mod summary;
 pub mod terminals;
 pub mod text;
+pub mod tmux;
 
 use std::path::{Path, PathBuf};
 

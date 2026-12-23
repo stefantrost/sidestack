@@ -13,6 +13,8 @@ strip = "symbols"
 [workspace.dependencies]
 anyhow = "1"
 jiff = { version = "1", features = ["serde"] }
+# The published version is older than the stable engine. Newer revisions need a newer Rust.
+libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "675952476a34", features = ["vendored"] }
 regex = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }

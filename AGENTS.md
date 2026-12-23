@@ -20,6 +20,8 @@ This file is loaded into every session. Keep it under 60 lines and put detail in
 
 ## Checks
 
+Run `scripts/zig.sh` once: building the app needs Zig, the core and the command don't.
+
     cargo fmt --check
     cargo clippy --workspace --all-targets
     cargo test --workspace
@@ -36,7 +38,7 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 - `crates/core`: everything Sidestack knows and does. No UI, no Rune. Wording shared by both front ends is in `describe.rs`.
 - `crates/cli`: the `sidestack` command. Prints what the core returns.
 - `app`: the window, built with Rune. `state.rs` runs slow work in the background, `view.rs` and `tabs.rs` draw.
-  `app/macos` and `scripts/bundle.sh` make it a Mac app.
+  `app/macos` and `scripts/bundle.sh` make it a Mac app. `terminal/` is the terminal tab, on Ghostty's engine.
 - `crates/core/tests/traces.rs`: tests on real files, repositories and stand-in LLMs. Copy from it for new ones.
 - `app/tests/e2e.rs`: starts the real app without a screen, clicks, and checks which commands it runs.
 

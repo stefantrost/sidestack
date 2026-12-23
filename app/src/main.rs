@@ -3,23 +3,25 @@ mod placement;
 mod settings;
 mod state;
 mod tabs;
+mod terminal;
 mod tray;
 mod view;
 
-use rune::{AppSpec, Chrome, KeyEvent, MenuItem, Shortcut, Tx};
+use rune::{AppSpec, Chrome, Ime, KeyEvent, MenuItem, Shortcut, Tx};
 use rune_kit::shell;
 use sidestack_core::Sidestack;
 
 use outside::Outside;
 use state::{App, News};
 
-fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
+fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
     } else if ev.is_command('r') {
         s.scan();
     } else {
-        return false;
+        // Wherever the focus is.
+        return s.terminal_key(ev, tx);
     }
     true
 }
@@ -36,7 +38,7 @@ fn app(state: App) -> rune::App<App> {
     let settings = with_key(MenuItem::new("Settings…", |s: &mut App, _| s.show_settings()), "mod+,");
     let spec = AppSpec {
         setup: Some(App::start),
-        poll: Some(|s, _, _| s.receive()),
+        poll: Some(App::poll),
         on_key: Some(on_key),
         ..AppSpec::new("Sidestack", (1040.0, 680.0), || unreachable!("started with a state"), view::view)
     };
@@ -52,6 +54,7 @@ fn app(state: App) -> rune::App<App> {
             s.placement = Some(placement);
             false
         })
+        .on_ime(|s, ime, _| matches!(ime, Ime::Commit(text) if s.terminal_text(text)))
         .on_quit(|s, _| s.quit())
         .on_window_focus(move |event| {
             if event.focused() {
@@ -115,9 +118,9 @@ mod tests {
     const RECORD: Outside = Outside {
         terminals: || Terminal::ALL.to_vec(),
         tools: || vec![Tool::Omp, Tool::Hermes],
-        open: |terminal, dir, command| {
+        open: |terminal, _, dir, command| {
             OPENED.lock().unwrap().push((terminal, dir.to_owned(), command.map(str::to_owned)));
-            Ok(())
+            Ok(None)
         },
         agents: |sidestack| {
             let agent = Agent {
@@ -132,8 +135,9 @@ mod tests {
         },
         go_to: |agent, terminal| {
             OPENED.lock().unwrap().push((terminal, agent.cwd.clone(), Some("go to".into())));
-            Ok(())
+            Ok(None)
         },
+        sessions: Vec::new,
         browse: |_| Ok(()),
         notify: None,
     };
@@ -394,7 +398,7 @@ mod tests {
     #[test]
     fn a_terminal_that_does_not_open_is_reported() {
         let mut window =
-            Window::open(REPLY, Outside { open: |_, _, _| Err(anyhow::anyhow!("no such app")), ..RECORD });
+            Window::open(REPLY, Outside { open: |_, _, _, _| Err(anyhow::anyhow!("no such app")), ..RECORD });
         window.click("open-terminal");
         window.until("the error", |s| s.error.is_some());
         assert!(window.shows("no such app"));

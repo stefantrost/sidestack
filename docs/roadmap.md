@@ -12,7 +12,7 @@ start, without ever having written a note for it, and when it reminds them of pr
 
 Not a goal: managing tasks, changing projects, or tracking employer projects.
 
-## Where it stands (2026-12-22)
+## Where it stands (2026-12-23)
 
 - Works: finding projects, git facts, plans, sessions, summaries with sources, the `sidestack` command,
   and a window with the project list and briefings.
@@ -34,11 +34,13 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 
 - Milestone 5 is installed. The user has not said yet how the tabs work for them.
 
-- A terminal inside Sidestack was tried on the branch `terminal-trial`, with Alacritty's and Ghostty's engine.
-  Claude Code works fine in it for the user. It becomes milestone 6, with Ghostty's engine.
+- Milestone 6 is built and installed: a Terminal tab, with programs in tmux. Tested end to end with stand-ins and
+  drawn with nvim and a shell on a real project. Not tried yet with a real agent, nor by the user. Chosen with
+  "Sidestack" in the list of terminals; the user's setting is still Ghostty.
 - The repository is on GitHub and public: keep private details of the user and their projects out of it.
 
-**Next:** milestone 6. Also hear from the user how the tabs of milestone 5 work for them.
+**Next:** hear how the terminal tab works for the user, with a real agent for a day and through an update. Also
+how the tabs of milestone 5 work for them.
 
 ## Milestone 1: a real Mac app
 
@@ -160,18 +162,18 @@ document, the latest 12 commits and an excerpt of each plan: changing that marks
 
 After this, the user works with a project's agent inside Sidestack. Ghostty and Tern stay as choices.
 
-- [ ] A script gets Zig 0.17 for building the engine, checked by its sum and kept outside `target`, so that
+- [x] A script gets Zig 0.17 for building the engine, checked by its sum and kept outside `target`, so that
       `cargo clean` doesn't remove it. `crates/core` and the `sidestack` command build without it
-- [ ] A Terminal tab on each project, drawn with Ghostty's engine, in light and dark
-- [ ] "Sidestack" next to Tern and Ghostty in the choice of terminal. With it, every button that opens a
+- [x] A Terminal tab on each project, drawn with Ghostty's engine, in light and dark
+- [x] "Sidestack" next to Tern and Ghostty in the choice of terminal. With it, every button that opens a
       terminal uses the tab: continue, new session, nvim and Terminal
-- [ ] Each project gets one tmux session, and each agent or shell a window in it. They go on when Sidestack is
+- [x] Each project gets one tmux session, and each agent or shell a window in it. They go on when Sidestack is
       closed or updated, and are there again when it is back
-- [ ] An agent already running in tmux, started anywhere, shows in the tab instead of being started again
-- [ ] Typing, accents, pasting, selecting, copying and scrolling back work. ⌘ keys stay Sidestack's, all others
+- [x] An agent already running in tmux, started anywhere, shows in the tab instead of being started again
+- [x] Typing, accents, pasting, selecting, copying and scrolling back work. ⌘ keys stay Sidestack's, all others
       go to the terminal
-- [ ] Links open with ⌘ and a click
-- [ ] End-to-end test: click Continue, and the right command runs in a real tmux server of the test's own
+- [x] Links open with ⌘ and a click
+- [x] End-to-end test: click Continue, and the right command runs in a real tmux server of the test's own
 - [ ] The user worked in it with a real agent for a day
 
 Planned behavior, told to the user:
@@ -183,13 +185,19 @@ Planned behavior, told to the user:
   with Sidestack.
 - Not in this milestone: images, split panes, Linux.
 
-Start from the trial: `git show terminal-trial:trial/README.md` for the findings, and `trial/src` for
-`ghostty.rs`, `draw.rs` and `shell.rs`. Leave out `alacritty.rs` and the trait both engines share. Keep the
-engine's own types inside its file, so that another one could replace it.
-
 Risks: the engine's Rust package is young and pinned to a revision; its newest one didn't compile with Rust 1.99.1.
 If it gets in the way, call the C interface directly, which is stable. tmux draws the screen itself, so wide emoji
 may be a column off where its idea of their width differs.
+
+Found out:
+
+- With tmux's mouse on, as in sessions Sidestack starts, tmux gets the wheel and selecting. It copies when the button
+  is let go, without ⌘C. Shift selects in Sidestack instead. In sessions started elsewhere with the mouse off,
+  selecting is Sidestack's and the wheel moves like the arrow keys.
+- The engine's package: revision `2ebb50de3415` fails on Rust 1.99.1. By default it keeps fewer than 1000 lines.
+- To see it without tmux, run the app with `sandbox-exec` and a profile that denies reading tmux.
+- In scripts for the window, `{"hold": "cmd"}` holds ⌘ for clicks.
+- Tests must give tmux their own `HOME` too, not only `TMUX_TMPDIR`: its programs get the server's environment.
 
 Done when: the user continues a project's last conversation and works in it without leaving Sidestack, and it
 survives an update of Sidestack.

@@ -1,5 +1,6 @@
 //! The window's state. Everything slow runs in the background and reports back as [`News`].
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -10,16 +11,17 @@ use std::time::Duration;
 use anyhow::Result;
 use jiff::{Timestamp, ZonedDateTime};
 use rune::login_item::{self, LoginItemError, LoginItemStatus};
-use rune::{AppHandle, Tray, TrayItem, Waker, WindowHandle, WindowPlacement};
+use rune::{AppHandle, KeyEvent, Tray, TrayItem, Tx, Waker, WindowHandle, WindowPlacement};
 use rune_kit::shell::PaneState;
 use rune_notify::Permission;
 use serde_json::{Value, json};
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::sessions::{Session, Tool};
-use sidestack_core::{Agent, Briefing, Config, Facts, Sidestack, Stored, Terminal};
+use sidestack_core::{Agent, Briefing, Config, Facts, Sidestack, Stored, Terminal, tmux};
 
 use crate::outside::Outside;
-use crate::tabs::Tab;
+use crate::tabs::{self, Tab};
+use crate::terminal::{self, Screen, Size};
 use crate::{placement, settings, tray};
 
 /// How often to check whether the weekly reminder is due.
@@ -33,7 +35,13 @@ pub enum News {
         key: String,
         result: Result<Option<Briefing>>,
     },
-    Agents(Result<Vec<Agent>>),
+    /// Running agents, and the names of all tmux sessions.
+    Agents(Result<Vec<Agent>>, Vec<String>),
+    /// A tmux session to show for a project.
+    Session {
+        project: String,
+        session: String,
+    },
     /// Something the user asked for didn't work.
     Failed(String),
     Login(Result<LoginItemStatus, LoginItemError>),
@@ -58,6 +66,17 @@ pub struct App {
     pub stored: HashMap<String, Stored>,
     /// Agents running in the projects, those that need the user first.
     pub agents: Vec<Agent>,
+    /// Names of the tmux sessions there are.
+    sessions: Vec<String>,
+    /// The tmux session shown for the selected project, once something was opened in it.
+    session: Option<String>,
+    /// It on the screen. `None` until the terminal tab is shown.
+    pub screen: Option<Screen>,
+    terminal_size: Option<Size>,
+    /// Whether the terminal should get the keys with the next frame.
+    focus_terminal: bool,
+    /// Whether the system is dark, as the window last saw it.
+    pub dark: Cell<bool>,
     /// Key of the project shown.
     pub selected: Option<String>,
     /// The tab chosen for that project; see [`crate::tabs::shown`].
@@ -126,6 +145,12 @@ impl App {
             projects: None,
             stored: HashMap::new(),
             agents: Vec::new(),
+            sessions: Vec::new(),
+            session: None,
+            screen: None,
+            terminal_size: None,
+            focus_terminal: false,
+            dark: Cell::new(true),
             selected: None,
             tab: Tab::default(),
             writing: HashSet::new(),
@@ -318,9 +343,9 @@ impl App {
 
     fn find_agents(&mut self) {
         let Some(sidestack) = self.sidestack.clone().filter(|_| !self.finding_agents) else { return };
-        let agents = self.outside.agents;
+        let Outside { agents, sessions, .. } = self.outside;
         self.finding_agents =
-            self.background("look for agents", move || Some(News::Agents(agents(&sidestack))));
+            self.background("look for agents", move || Some(News::Agents(agents(&sidestack), sessions())));
     }
 
     /// The running agent to go to from the project shown.
@@ -365,17 +390,16 @@ impl App {
         };
         let start = self.tools.first().map(|tool| tool.command());
         let Outside { agents, go_to, open, .. } = self.outside;
-        self.attempt("Can't continue", move || {
+        self.show_in_terminal("Can't continue", move |key| {
             // Looked up anew: with one that has just been started, this would open it twice.
-            let key = facts.project.key();
             if let Some(agent) = agents(&sidestack)?.into_iter().find(|a| a.project == key) {
                 return go_to(&agent, terminal);
             }
             let last = facts.sessions.first().and_then(|s| Some((&s.cwd, s.resume()?)));
             match (last, start) {
-                (Some((dir, command)), _) => open(terminal, dir, Some(&command)),
-                (None, Some(command)) => open(terminal, &facts.project.path, Some(command)),
-                (None, None) => Ok(()),
+                (Some((dir, command)), _) => open(terminal, key, dir, Some(&command)),
+                (None, Some(command)) => open(terminal, key, &facts.project.path, Some(command)),
+                (None, None) => Ok(None),
             }
         });
     }
@@ -383,7 +407,9 @@ impl App {
     pub fn continue_session(&mut self, dir: PathBuf, command: String) {
         let Some(terminal) = self.terminal() else { return };
         let open = self.outside.open;
-        self.attempt("Can't continue the session", move || open(terminal, &dir, Some(&command)));
+        self.show_in_terminal("Can't continue the session", move |key| {
+            open(terminal, key, &dir, Some(&command))
+        });
     }
 
     pub fn start_agent(&mut self, tool: Tool) {
@@ -401,18 +427,123 @@ impl App {
     fn open(&mut self, command: Option<&'static str>) {
         let (Some(terminal), Some(facts)) = (self.terminal(), self.project().cloned()) else { return };
         let open = self.outside.open;
-        self.attempt("Can't open a terminal", move || open(terminal, &facts.project.path, command));
+        self.show_in_terminal("Can't open a terminal", move |key| {
+            open(terminal, key, &facts.project.path, command)
+        });
+    }
+
+    /// Runs `work` with the selected project's key, and shows the tmux session it returns, if any.
+    fn show_in_terminal(
+        &mut self,
+        failure: &'static str,
+        work: impl FnOnce(&str) -> Result<Option<String>> + Send + 'static,
+    ) {
+        let Some(project) = self.selected.clone() else { return };
+        self.error = None;
+        self.background("run this", move || match work(&project) {
+            Ok(session) => session.map(|session| News::Session { project, session }),
+            Err(e) => Some(News::Failed(format!("{failure}: {e:#}"))),
+        });
+    }
+
+    /// The tmux session to show for the selected project: what was opened last, or its own.
+    pub fn session(&self) -> Option<String> {
+        let own = || self.selected.as_deref().map(tmux::session).filter(|own| self.sessions.contains(own));
+        self.session.clone().or_else(own)
+    }
+
+    fn terminal_is_shown(&self) -> bool {
+        self.project().is_some_and(|facts| tabs::shown(self, facts) == Tab::Terminal)
+    }
+
+    /// Shows the project's session in an area of this size.
+    pub fn fit_terminal(&mut self, width: f32, height: f32) {
+        self.terminal_size = Some(Screen::fitting(width, height));
+        self.prepare_terminal();
+    }
+
+    fn prepare_terminal(&mut self) {
+        let (Some(size), Some(waker), Some(session)) =
+            (self.terminal_size, self.waker.clone(), self.session())
+        else {
+            return;
+        };
+        if let Some(screen) = self.screen.as_mut().filter(|screen| screen.session == session) {
+            screen.resize(size);
+            screen.refresh();
+            return;
+        }
+        let home = std::env::home_dir().unwrap_or("/".into());
+        match Screen::start(&session, &home, size, self.dark.get(), waker) {
+            Ok(screen) => {
+                self.screen = Some(screen);
+                self.focus_terminal = true;
+            }
+            Err(e) => self.error = Some(format!("Can't show the terminal: {e:#}")),
+        }
+    }
+
+    fn refresh_terminal(&mut self) -> bool {
+        let Some(screen) = &mut self.screen else { return false };
+        screen.set_dark(self.dark.get());
+        let changed = screen.refresh();
+        let over = screen.ended;
+        if over {
+            // Its tab goes with it, unless the session goes on: then it is there to show again.
+            let ended = self.screen.take().map(|screen| screen.session);
+            self.sessions.retain(|session| Some(session) != ended.as_ref());
+            self.session = None;
+            self.find_agents();
+        }
+        // Output behind another tab changes nothing on screen.
+        over || changed && self.terminal_is_shown()
+    }
+
+    /// Gives a key to the terminal while it is shown. Those with ⌘ stay with the app.
+    pub fn terminal_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if !self.terminal_is_shown() || self.open_select.is_some() {
+            return false;
+        }
+        let Some(screen) = &mut self.screen else { return false };
+        if event.is_command('c') {
+            if let Some(text) = screen.selected() {
+                tx.copy(text);
+            }
+        } else if event.is_command('v') {
+            tx.read_clipboard(|s: &mut App, content, _| {
+                if let Some(screen) = &mut s.screen {
+                    screen.paste(content.text());
+                }
+            });
+        } else if event.mods.cmd {
+            return false;
+        } else {
+            screen.key(event);
+        }
+        self.refresh_terminal();
+        true
+    }
+
+    /// Text of an input method, such as an accented letter.
+    pub fn terminal_text(&mut self, text: &str) -> bool {
+        let shown = self.terminal_is_shown();
+        let Some(screen) = self.screen.as_mut().filter(|_| shown) else { return false };
+        screen.text(text);
+        true
     }
 
     pub fn browse(&mut self) {
-        let Some(page) = self.project().and_then(|f| f.git.as_ref()?.page.clone()) else { return };
-        let browse = self.outside.browse;
-        self.attempt("Can't open the repository page", move || browse(&page));
+        if let Some(page) = self.project().and_then(|f| f.git.as_ref()?.page.clone()) {
+            self.browse_to(page);
+        }
     }
 
-    fn attempt(&mut self, failure: &'static str, work: impl FnOnce() -> Result<()> + Send + 'static) {
+    pub fn browse_to(&mut self, address: String) {
+        let browse = self.outside.browse;
         self.error = None;
-        self.background("run this", move || work().err().map(|e| News::Failed(format!("{failure}: {e:#}"))));
+        self.background("open this", move || {
+            browse(&address).err().map(|e| News::Failed(format!("Can't open {address}: {e:#}")))
+        });
     }
 
     fn update_tray(&mut self) {
@@ -438,6 +569,13 @@ impl App {
         }
     }
 
+    /// Has the window take in news soon.
+    pub fn wake(&self) {
+        if let Some(wake) = &self.waker {
+            wake();
+        }
+    }
+
     pub fn outbox(&self) -> Sender<News> {
         self.outbox.clone()
     }
@@ -455,6 +593,12 @@ impl App {
         self.selected = Some(key);
         self.tab = Tab::default();
         self.error = None;
+        self.leave_terminal();
+    }
+
+    /// Stops showing a session. It goes on in tmux.
+    fn leave_terminal(&mut self) {
+        (self.session, self.screen) = (None, None);
     }
 
     pub fn scan(&mut self) {
@@ -501,14 +645,26 @@ impl App {
         started.is_ok()
     }
 
+    /// [`App::receive`], and what of it needs the window.
+    pub fn poll(&mut self, _: f64, tx: &mut Tx) -> bool {
+        let changed = self.receive();
+        if let Some(text) = self.screen.as_mut().and_then(Screen::copied) {
+            tx.copy(text);
+        }
+        if std::mem::take(&mut self.focus_terminal) {
+            tx.focus(terminal::KEY, false);
+        }
+        changed
+    }
+
     /// Takes in what the background work found. True when something changed.
     pub fn receive(&mut self) -> bool {
-        let mut changed = false;
+        let mut changed = self.refresh_terminal();
         while let Ok(news) = self.inbox.try_recv() {
             // Most of these change nothing worth drawing.
             changed |= match &news {
                 News::Tick => false,
-                News::Agents(Ok(agents)) => *agents != self.agents,
+                News::Agents(Ok(agents), sessions) => *agents != self.agents || *sessions != self.sessions,
                 _ => true,
             };
             match news {
@@ -516,8 +672,17 @@ impl App {
                 News::Notifications(permission) => self.notifications = Some(permission),
                 News::Focused if !self.scanning => self.scan(),
                 News::Focused => {}
-                News::Agents(result) => {
+                News::Session { project, session } => {
+                    if self.selected.as_ref() == Some(&project) {
+                        self.session = Some(session);
+                        self.tab = Tab::Terminal;
+                        self.focus_terminal = true;
+                        self.prepare_terminal();
+                    }
+                }
+                News::Agents(result, sessions) => {
                     self.finding_agents = false;
+                    self.sessions = sessions;
                     match result {
                         Ok(agents) => self.agents = agents,
                         Err(e) => self.error = Some(format!("Can't look for running agents: {e:#}")),
@@ -586,6 +751,7 @@ impl App {
             let first = self.projects.iter().flatten().next();
             self.selected = first.map(|f| f.project.key());
             self.tab = Tab::default();
+            self.leave_terminal();
         }
     }
 }

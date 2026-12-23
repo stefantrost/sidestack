@@ -9,6 +9,7 @@ use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
 
 use crate::state::App;
 use crate::tabs::{self, Tab};
+use crate::terminal;
 
 pub const TERMINAL: &str = "terminal";
 const NEW: &str = "new-session";
@@ -17,6 +18,9 @@ const WIDTH: f32 = 760.0;
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = Kit::neutral(cx.system_dark());
+    if s.dark.replace(cx.system_dark()) != cx.system_dark() {
+        s.wake();
+    }
     let mut toolbar = Toolbar::new();
     if let Some(facts) = s.project() {
         toolbar = toolbar.title(facts.project.name.clone());
@@ -92,7 +96,10 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if facts.status != Status::Gone {
         top = top.children(actions(s, facts, k, layer));
     }
-    top = top.children(tabs::bar(facts, &tab, k));
+    top = top.children(tabs::bar(s, facts, &tab, k));
+    if tab == Tab::Terminal {
+        return col().key("terminal").w_full().h_full().child(top.pb(12.0)).child(terminal::view(s));
+    }
     let content = match &tab {
         Tab::Summary => summary(s, facts, k),
         tab => tabs::content(s, facts, tab, k),

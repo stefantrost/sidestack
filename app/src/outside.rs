@@ -8,7 +8,8 @@ use jiff::Timestamp;
 use rune_notify::Notification;
 use sidestack_core::reminder::Message;
 use sidestack_core::sessions::Tool;
-use sidestack_core::{Agent, Sidestack, Terminal, terminals};
+use sidestack_core::terminals::ToShow;
+use sidestack_core::{Agent, Sidestack, Terminal, terminals, tmux};
 
 /// Where a click on the reminder finds the project to show.
 pub const PROJECT: &str = "project";
@@ -18,11 +19,13 @@ pub struct Outside {
     pub terminals: fn() -> Vec<Terminal>,
     /// The coding agents installed.
     pub tools: fn() -> Vec<Tool>,
-    /// Opens a tab in a folder and runs a command there.
-    pub open: fn(Terminal, &Path, Option<&str>) -> Result<()>,
+    /// Opens a tab for a project in a folder and runs a command there.
+    pub open: fn(Terminal, &str, &Path, Option<&str>) -> Result<ToShow>,
     pub agents: fn(&Sidestack) -> Result<Vec<Agent>>,
-    /// Shows a running agent; the terminal is for one that no terminal shows.
-    pub go_to: fn(&Agent, Terminal) -> Result<()>,
+    /// Names of all tmux sessions.
+    pub sessions: fn() -> Vec<String>,
+    /// Shows a running agent; the terminal is for one that no terminal shows. Returns the same as `open`.
+    pub go_to: fn(&Agent, Terminal) -> Result<ToShow>,
     pub browse: fn(&str) -> Result<()>,
     /// Shows a notification. `None` when this process can't, such as outside an app bundle.
     pub notify: Option<fn(&Message)>,
@@ -35,6 +38,7 @@ impl Outside {
             tools: terminals::agents_installed,
             open: terminals::open,
             agents: Sidestack::agents,
+            sessions: tmux::sessions,
             go_to: terminals::go_to,
             browse,
             notify: rune_notify::available().then_some(notify),

@@ -11,22 +11,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::agents::{Agent, Block, Place};
 use crate::sessions::Tool;
-use crate::text;
+use crate::{text, tmux};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Terminal {
     Tern,
     Ghostty,
+    /// The tab in Sidestack's own window.
+    Sidestack,
 }
 
 impl Terminal {
-    pub const ALL: [Terminal; 2] = [Terminal::Tern, Terminal::Ghostty];
+    pub const ALL: [Terminal; 3] = [Terminal::Tern, Terminal::Ghostty, Terminal::Sidestack];
 
     pub fn label(self) -> &'static str {
         match self {
             Terminal::Tern => "Tern",
             Terminal::Ghostty => "Ghostty",
+            Terminal::Sidestack => "Sidestack",
         }
     }
 
@@ -39,7 +42,7 @@ impl Terminal {
     }
 
     pub fn is_installed(self) -> bool {
-        self.app().is_some()
+        self == Terminal::Sidestack || self.app().is_some()
     }
 
     /// Starts the terminal, or brings it to the front.
@@ -48,9 +51,13 @@ impl Terminal {
     }
 }
 
+/// The tmux session that Sidestack has to show itself. `None` when another terminal shows what was asked for.
+pub type ToShow = Option<String>;
+
 /// Opens a tab in `dir` and types `command` there, so that the shell stays when it ends.
-pub fn open(terminal: Terminal, dir: &Path, command: Option<&str>) -> Result<()> {
+pub fn open(terminal: Terminal, project: &str, dir: &Path, command: Option<&str>) -> Result<ToShow> {
     match (terminal, command) {
+        (Terminal::Sidestack, _) => return tmux::open(project, dir, command).map(Some),
         (Terminal::Tern, _) => {
             #[derive(Deserialize)]
             struct Opened {
@@ -78,52 +85,55 @@ pub fn open(terminal: Terminal, dir: &Path, command: Option<&str>) -> Result<()>
             if let Some(command) = command {
                 tern(["run", &block.to_string(), command])?;
             }
-            Ok(())
         }
         // Needs no permission, unlike the script.
         (Terminal::Ghostty, None) => {
-            run(Command::new("open").args(["-a", terminal.label()]).arg(dir)).map(drop)
+            run(Command::new("open").args(["-a", terminal.label()]).arg(dir))?;
         }
         (Terminal::Ghostty, Some(command)) => {
-            ghostty(OPEN_IN_GHOSTTY, [dir.as_os_str(), command.as_ref()]).map(drop)
+            ghostty(OPEN_IN_GHOSTTY, [dir.as_os_str(), command.as_ref()])?;
         }
     }
+    Ok(None)
 }
 
 /// Shows the tab `agent` runs in. A tmux session can be shown anywhere, so one that `terminal`
 /// doesn't show yet gets a new tab there.
-pub fn go_to(agent: &Agent, terminal: Terminal) -> Result<()> {
+pub fn go_to(agent: &Agent, terminal: Terminal) -> Result<ToShow> {
     let (mut pid, mut tty) = match &agent.place {
-        Place::Tern(block) => return show_block(*block),
+        Place::Tern(block) => return show_block(*block).map(|()| None),
         Place::Process { pid, tty } => (*pid, tty.clone()),
     };
     let processes = Processes::read()?;
     if processes.0.get(&pid).is_none_or(|p| p.tty != tty) {
         bail!("The agent has just ended.");
     }
-    if let Some(pane) = tmux_pane(&tty) {
-        tmux(["select-window", "-t", &pane.window])?;
-        tmux(["select-pane", "-t", &pane.id])?;
-        let shown = tmux_clients(&pane.session)?;
+    if let Some(pane) = tmux::Pane::at(&tty) {
+        pane.select()?;
+        if terminal == Terminal::Sidestack {
+            return Ok(Some(pane.session_name));
+        }
+        let shown = pane.clients()?;
         let Some(client) = shown.into_iter().find(|(pid, _)| processes.app(*pid) == Some(terminal.label()))
         else {
             let attach = format!("tmux attach -t {}", quote(&format!("={}", pane.session_name)));
-            return open(terminal, &agent.cwd, Some(&attach));
+            return open(terminal, &agent.project, &agent.cwd, Some(&attach));
         };
         (pid, tty) = client;
     }
     match processes.app(pid) {
         Some("Tern") => {
             let block = tern_block(&processes.above(pid))?;
-            show_block(block.context("Tern doesn't list the tab this agent runs in.")?)
+            show_block(block.context("Tern doesn't list the tab this agent runs in.")?)?;
         }
         Some("Ghostty") => match ghostty(SHOW_IN_GHOSTTY, [format!("/dev/{tty}")])?.trim() {
-            "shown" => Ok(()),
+            "shown" => {}
             _ => bail!("Ghostty doesn't list the tab this agent runs in ({tty})."),
         },
         Some(app) => bail!("It runs in {app} ({tty}). Sidestack can't switch to tabs there."),
         None => bail!("It runs on {tty}, but not in a terminal Sidestack knows."),
     }
+    Ok(None)
 }
 
 /// Every process with its parent, terminal and command line.
@@ -333,51 +343,13 @@ fn ghostty<S: AsRef<std::ffi::OsStr>>(script: &str, args: impl IntoIterator<Item
     })
 }
 
-struct TmuxPane {
-    id: String,
-    window: String,
-    session: String,
-    session_name: String,
-}
-
-/// `None` when the terminal isn't tmux's, or tmux isn't running.
-fn tmux_pane(tty: &str) -> Option<TmuxPane> {
-    // No tabs: tmux replaces them when the environment names no UTF-8 language, as in the Dock's.
-    let format = "#{pane_tty} #{pane_id} #{window_id} #{session_id} #{session_name}";
-    let panes = tmux(["list-panes", "-a", "-F", format]).ok()?;
-    let mut fields = panes
-        .lines()
-        .map(|l| l.splitn(5, ' '))
-        .find_map(|mut fields| (fields.next()?.strip_prefix("/dev/")? == tty).then_some(fields))?;
-    let mut next = || fields.next().map(str::to_owned);
-    Some(TmuxPane { id: next()?, window: next()?, session: next()?, session_name: next()? })
-}
-
-/// Process and terminal of each client that shows `session`, the one used last first.
-fn tmux_clients(session: &str) -> Result<Vec<(u32, String)>> {
-    let format = "#{client_activity} #{client_pid} #{client_tty}";
-    let clients = tmux(["list-clients", "-t", session, "-F", format])?;
-    let client = |line: &str| {
-        let mut fields = line.split(' ');
-        let (used, pid) = (fields.next()?.parse::<u64>().ok()?, fields.next()?.parse().ok()?);
-        Some((used, pid, fields.next()?.strip_prefix("/dev/")?.to_owned()))
-    };
-    let mut clients: Vec<_> = clients.lines().filter_map(client).collect();
-    clients.sort_by_key(|(used, ..)| std::cmp::Reverse(*used));
-    Ok(clients.into_iter().map(|(_, pid, tty)| (pid, tty)).collect())
-}
-
-fn tmux<const N: usize>(args: [&str; N]) -> Result<String> {
-    run(Command::new(tool("tmux")).args(args))
-}
-
 /// The path of a command, or its name when it can't be found.
 fn tool(name: &str) -> PathBuf {
     find(name).unwrap_or(name.into())
 }
 
 /// Finds a command, also where apps started from the Dock don't search.
-fn find(name: &str) -> Option<PathBuf> {
+pub(crate) fn find(name: &str) -> Option<PathBuf> {
     let path = env::var_os("PATH").unwrap_or_default();
     let usual = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/sbin"].map(PathBuf::from);
     let home = env::var_os("HOME").map(PathBuf::from);
@@ -397,7 +369,7 @@ pub fn quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }
 
-fn run(command: &mut Command) -> Result<String> {
+pub(crate) fn run(command: &mut Command) -> Result<String> {
     let name =
         Path::new(command.get_program()).file_name().unwrap_or_default().to_string_lossy().into_owned();
     let out = command.output().with_context(|| format!("can't run {name}"))?;

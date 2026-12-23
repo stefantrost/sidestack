@@ -6,6 +6,8 @@ edition.workspace = true
 [dependencies]
 anyhow.workspace = true
 jiff.workspace = true
+libghostty-vt.workspace = true
+portable-pty = "0.9"
 rune.workspace = true
 rune-kit.workspace = true
 rune-notify.workspace = true

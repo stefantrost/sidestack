@@ -10,9 +10,10 @@ It only reads your projects. It uses git, READMEs and plans, and sessions from C
     cargo run --release -- list                  # all projects, most recently active first
     cargo run --release -- show my-app           # one project, with a summary
     cargo run --release -- show my-app --facts   # the same without the LLM
-    cargo run --release -p sidestack-app         # the window
+    cargo run --release -p sidestack-app         # the window; run scripts/zig.sh once before
 
-`scripts/bundle.sh --install` builds the window as a Mac app, copies it to Applications and opens it. It needs Xcode.
+`scripts/bundle.sh --install` builds the window as a Mac app, copies it to Applications and opens it. It needs Xcode, and
+downloads Zig into `.zig` the first time, to build the terminal.
 The app keeps an icon in the top bar when its window is closed. Quit it from there or with ⌘Q.
 
 In the window, ⌘R reads your projects again. It also does that when you switch back to it.
@@ -35,7 +36,12 @@ edit by hand; the app reads it when it starts. These are the defaults:
       "reminder": { "enabled": true, "day": "friday", "time": "16:00" }
     }
 
-Projects open in Tern or Ghostty, whichever you chose last in the app (`"terminal": "tern"` or `"ghostty"`).
+Projects open in Tern, Ghostty or Sidestack itself, whichever you chose last in the app (`"terminal": "tern"`,
+`"ghostty"` or `"sidestack"`).
+
+In Sidestack, agents, nvim and shells open in the project's Terminal tab. They run in [tmux](https://github.com/tmux/tmux),
+which you need to install, in a session named after the project. So they go on when you close Sidestack, and you can
+show them elsewhere with `tmux attach`. Links open with ⌘ and a click.
 
 Every folder directly inside a group is a project. To have Claude write the summaries with your Claude
 Code login (never with an API key), set `"provider": "claude-code"`, `"model": "claude-sonnet-5-6"` and `"allow_remote": true`.

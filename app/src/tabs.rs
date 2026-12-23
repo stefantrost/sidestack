@@ -20,6 +20,8 @@ pub enum Tab {
     Summary,
     History,
     Plan,
+    /// Programs running in tmux.
+    Terminal,
     /// A document, by path.
     Doc(String),
 }
@@ -30,6 +32,7 @@ impl Tab {
             Tab::Summary => "Summary",
             Tab::History => "History",
             Tab::Plan => "Plan",
+            Tab::Terminal => "Terminal",
             Tab::Doc(path) => path,
         }
     }
@@ -39,14 +42,16 @@ impl Tab {
             Tab::Summary => "summary",
             Tab::History => "history",
             Tab::Plan => "plan",
+            Tab::Terminal => "terminal",
             Tab::Doc(path) => path,
         }
     }
 }
 
-fn of(facts: &Facts) -> Vec<Tab> {
+fn of(s: &App, facts: &Facts) -> Vec<Tab> {
     let git = facts.git.as_ref().is_some_and(|g| !g.commits.is_empty() || !g.changed.is_empty());
     let mut tabs = vec![Tab::Summary];
+    tabs.extend(s.session().map(|_| Tab::Terminal));
     tabs.extend((git || !facts.sessions.is_empty()).then_some(Tab::History));
     tabs.extend((!facts.plans.is_empty()).then_some(Tab::Plan));
     tabs.extend(facts.docs.iter().map(|doc| Tab::Doc(doc.path.clone())));
@@ -55,12 +60,12 @@ fn of(facts: &Facts) -> Vec<Tab> {
 
 /// The chosen tab, or the summary once that one has nothing to show anymore.
 pub fn shown(s: &App, facts: &Facts) -> Tab {
-    if of(facts).contains(&s.tab) { s.tab.clone() } else { Tab::Summary }
+    if of(s, facts).contains(&s.tab) { s.tab.clone() } else { Tab::Summary }
 }
 
 /// `None` when there is only the summary.
-pub fn bar(facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
-    let tabs = of(facts);
+pub fn bar(s: &App, facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
+    let tabs = of(s, facts);
     let labels: Vec<&str> = tabs.iter().map(Tab::label).collect();
     let selected = tabs.iter().position(|tab| tab == shown);
     let mut bar = SegmentedControl::new(&labels, selected).as_tabs().fit().label("Project").key("tabs");
@@ -68,14 +73,14 @@ pub fn bar(facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
         bar = bar.segment_key(i, format!("tab-{}", tab.id()));
     }
     let bar = bar.on_pick(|s: &mut App, i, _: &mut Tx| {
-        if let Some(tab) = s.project().and_then(|facts| of(facts).into_iter().nth(i)) {
+        if let Some(tab) = s.project().and_then(|facts| of(s, facts).into_iter().nth(i)) {
             s.tab = tab;
         }
     });
     (tabs.len() > 1).then(|| row().w_full().child(bar.build(k)))
 }
 
-/// Everything but the summary.
+/// Everything but the summary and the terminal.
 pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
     match tab {
         Tab::History => history(s, facts, k),
@@ -87,7 +92,7 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
             let doc = facts.docs.iter().find(|doc| doc.path == *path);
             col().children(doc.map(|doc| document(&doc.text, k).key("doc")))
         }
-        Tab::Summary => col(),
+        Tab::Summary | Tab::Terminal => col(),
     }
 }
 

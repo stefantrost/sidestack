@@ -7,6 +7,7 @@ cd "$(dirname "$0")/.."
 installed=/Applications/Sidestack.app
 running() { pgrep -qf "^$installed/Contents/MacOS/"; }
 
+scripts/zig.sh
 cargo build --release -p sidestack-app
 version=$(cargo pkgid -p sidestack-app | sed 's/.*[#@]//')
 

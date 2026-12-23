@@ -18,7 +18,7 @@ pub struct Config {
     pub groups: Vec<String>,
     pub llm: Llm,
     pub reminder: Reminder,
-    /// Where projects open: `tern` or `ghostty`. The first one installed when not set.
+    /// Where projects open: `tern`, `ghostty` or `sidestack`. The first one installed when not set.
     pub terminal: Option<Terminal>,
 }
 

@@ -95,8 +95,11 @@ impl World {
     /// Starts the app and clicks `keys` in turn, each once it is on screen.
     fn click(&self, keys: &[&str]) -> Running {
         let steps = keys.iter().enumerate();
-        let steps: Vec<Value> =
-            steps.map(|(i, key)| json!({"t": 1.0 + i as f64 * 0.5, "key": key, "wait_s": 20})).collect();
+        let steps = steps.map(|(i, key)| json!({"t": 1.0 + i as f64 * 0.5, "key": key, "wait_s": 20}));
+        self.play(steps.collect())
+    }
+
+    fn play(&self, steps: Vec<Value>) -> Running {
         let script = self.write("clicks.json", &Value::from(steps).to_string());
         let app = Command::new(env!("CARGO_BIN_EXE_sidestack-app"))
             .args(["--realtime", "--at", "60", "--size", "1040x860", "--snap"])
@@ -106,6 +109,8 @@ impl World {
             .env_clear()
             .env("HOME", self.path(""))
             .env("PATH", format!("{}:/usr/bin:/bin", self.path("stubs").display()))
+            // A tmux server of the test's own.
+            .env("TMUX_TMPDIR", self.path(""))
             .stdout(Stdio::null())
             .stderr(fs::File::create(self.path("errors")).unwrap())
             .spawn();
@@ -138,6 +143,27 @@ impl World {
             "tern focus 7".into(),
             format!("tern run 7 {command}"),
         ]
+    }
+}
+
+/// Runs tmux with the server of `world`.
+fn tmux(world: &World, args: &[&str]) -> String {
+    let tmux = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux", "/usr/bin/tmux"];
+    let tmux = tmux.into_iter().find(|path| Path::new(path).exists()).expect("this test needs tmux");
+    let out = Command::new(tmux)
+        .args(args)
+        .env("TMUX_TMPDIR", world.path(""))
+        .env("HOME", world.path(""))
+        .env_remove("TMUX")
+        .output();
+    String::from_utf8_lossy(&out.unwrap().stdout).into_owned()
+}
+
+struct Tmux<'a>(&'a World);
+
+impl Drop for Tmux<'_> {
+    fn drop(&mut self) {
+        tmux(self.0, &["kill-server"]);
     }
 }
 
@@ -228,4 +254,82 @@ fn a_summary_is_written_and_the_repository_page_opens() {
     let file = fs::read_dir(&briefings).unwrap().next().unwrap().unwrap().path();
     let file = if file.is_dir() { fs::read_dir(file).unwrap().next().unwrap().unwrap().path() } else { file };
     assert!(wait_for(&file).contains("Half done."));
+}
+
+#[test]
+fn an_agent_in_the_terminal_tab_outlives_the_app() {
+    let world = World::new();
+    let _server = Tmux(&world);
+    world.claude_session("aa-1", 1);
+    world.write(".config/sidestack/config.json", r#"{"terminal": "sidestack"}"#);
+    world.write(".zshrc", "PATH=$HOME/.local/bin:$PATH");
+    world.write(".bash_profile", "PATH=$HOME/.local/bin:$PATH");
+    // Goes on until it gets two lines, and notes them.
+    let claude = r#"seq 200; printf '\033[2J\033[Hword'; echo "claude $*" >> "$HOME/calls"
+                    for i in 1 2; do read line; echo "got $line" >> "$HOME/calls"; done; read line"#;
+    world.program(".local/bin/claude", claude);
+    let started = "claude --resume aa-1".to_owned();
+    world.expect(world.click(&["personal/app", "resume", "tab-terminal"]), std::slice::from_ref(&started));
+    assert_eq!(tmux(&world, &["list-sessions", "-F", "#{session_name}"]), "personal/app\n");
+
+    // The app was closed. Started again, it shows the same agent and passes on what is typed.
+    let app = world.play(vec![
+        json!({"t": 1.0, "key": "personal/app", "wait_s": 20}),
+        json!({"t": 1.5, "key": "tab-terminal", "wait_s": 20}),
+        json!({"t": 3.0, "type": "type", "text": "it's ünïcode"}),
+        json!({"t": 4.0, "type": "key", "name": "Enter"}),
+        // tmux has the mouse here, and copies what is selected.
+        json!({"t": 5.0, "type": "drag", "x": 281, "y": 259, "dx": 33, "dy": 0}),
+        json!({"t": 6.0, "type": "key", "name": "v", "cmd": true}),
+        json!({"t": 6.5, "type": "key", "name": "Enter"}),
+        json!({"t": 7.5, "type": "wheel", "x": 400, "y": 400, "dy": 100}),
+    ]);
+    let start = Instant::now();
+    let scrolled = ["display-message", "-p", "-t", "personal/app", "#{scroll_position}"];
+    while !tmux(&world, &scrolled).trim().parse().is_ok_and(|lines: u32| lines > 0) {
+        assert!(start.elapsed() < LIMIT, "the wheel didn't scroll back");
+        thread::sleep(Duration::from_millis(50));
+    }
+    world.expect(app, &[started, "got it's ünïcode".into(), "got word".into()]);
+}
+
+#[test]
+fn an_agent_already_in_tmux_shows_in_the_tab_and_takes_the_mouse_and_clipboard() {
+    let world = World::new();
+    let _server = Tmux(&world);
+    world.claude_session("aa-1", 1);
+    world.write(".config/sidestack/config.json", r#"{"terminal": "sidestack"}"#);
+    let claude = r#"printf '\033[2J\033[Hword https://a.dev/x'; read line; echo "got $line" >> "$HOME/calls"; read line"#;
+    let claude = world.program(".local/bin/claude", claude);
+    tmux(
+        &world,
+        &["new-session", "-d", "-s", "elsewhere", "-x", "80", "-y", "24", "-c"]
+            .into_iter()
+            .chain([world.app().to_str().unwrap(), "/bin/sh", claude.to_str().unwrap()])
+            .collect::<Vec<_>>(),
+    );
+    let pane = tmux(&world, &["list-panes", "-a", "-F", "#{pane_pid} #{pane_tty}"]);
+    let (pid, tty) = pane.trim().split_once(" /dev/").unwrap();
+    world.program("stubs/ps", &format!("echo '{pid} 1 {tty} {}'", claude.display()));
+
+    // The screen's first line is at y 259, a column is about 8 wide.
+    let app = world.play(vec![
+        json!({"t": 1.0, "key": "personal/app", "wait_s": 20}),
+        json!({"t": 1.5, "key": "resume", "wait_s": 20}),
+        json!({"t": 2.0, "type": "move", "key": "tab-terminal", "wait_s": 20}),
+        json!({"t": 4.0, "hold": "cmd"}),
+        json!({"t": 4.2, "type": "click", "x": 370, "y": 259}),
+        json!({"t": 4.5, "hold": ""}),
+        json!({"t": 5.0, "type": "drag", "x": 281, "y": 259, "dx": 25, "dy": 0}),
+        json!({"t": 5.7, "type": "key", "name": "c", "cmd": true}),
+        json!({"t": 6.0, "type": "key", "name": "v", "cmd": true}),
+        json!({"t": 6.5, "type": "ime", "commit": "é"}),
+        json!({"t": 7.0, "type": "key", "name": "Enter"}),
+    ]);
+    world.expect(app, &["open https://a.dev/x".into(), "got wordé".into()]);
+    assert_eq!(
+        tmux(&world, &["list-sessions", "-F", "#{session_name}"]),
+        "elsewhere\n",
+        "nothing was started"
+    );
 }
