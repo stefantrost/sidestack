@@ -6,7 +6,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 
 ## New
 
-- [ ] Find out why the app uses about 13% of one core while an agent works in its terminal
+- [x] Find out why the app uses about 13% of one core while an agent works in its terminal
       Measured on 2026-12-23 with `ps -o time=` over 100 seconds. It may be drawing the terminal or the moving mark in the
       list. The mark alone took 4% at 30 frames a second, and now runs at 12.
 - [ ] Open links in READMEs and summaries with a click
@@ -20,6 +20,12 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       `crates/core/src/terminals.rs` only knows Mac apps. Open a terminal there first, then try the app.
 - [ ] Run Sidestack inside Tern, as a plugin
 - [ ] Add a full-screen terminal interface on the same core
+- [ ] Draw only the terminal when nothing else in the window changed
+      Each print of an agent also builds the project list and the page again. A trial with Rune's `RetainedRegion`, which
+      also left out rows that hadn't changed, took 12% of a core instead of 15. See milestone 6 in `docs/roadmap.md`.
+- [ ] Draw the terminal less often while an agent prints and nobody types
+      omp prints 20 times a second. Half as many prints took 9% of a core instead of 15. What is typed must still show at
+      once.
 
 ## To try
 
