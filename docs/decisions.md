@@ -143,3 +143,7 @@ involved in moving one. Only the ticket's own lines change, and nothing when the
 Not one file per ticket, as in Backlog.md: that needs another tool in each project, and is only worth it with much text per
 ticket or several agents at once. Not the user's own ticket system: it needs a server. Agents add to `New`, not to `Next`,
 so that none of them puts work in front of another. The rule for that is in the user's global instructions for agents.
+
+## 31. Sidestack's own plan is in tickets (user, 2026-12-23)
+Changes decision 10: `TODO.md` holds what to do, and `docs/roadmap.md` keeps its name but only goal, state and what was found
+out. As a plan with everything ticked, it is still a source for summaries.

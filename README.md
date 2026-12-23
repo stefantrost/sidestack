@@ -82,6 +82,7 @@ Sidestack keeps summaries and short session excerpts in `~/Library/Application S
 
 ## More
 
-- [Roadmap](docs/roadmap.md): goal, current state and plan
+- [Tickets](TODO.md): what's next
+- [Roadmap](docs/roadmap.md): goal, current state and how each part was built
 - [Decisions](docs/decisions.md): what was decided and why
 - [AGENTS.md](AGENTS.md): how to work on the code

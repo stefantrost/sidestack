@@ -1,6 +1,7 @@
 # Roadmap
 
-A living plan. Whoever works on Sidestack updates it in the same commit as the code. History is in git.
+Goal, current state, and how each part was built. What to do next is in `TODO.md`. Whoever works on Sidestack updates both
+in the same commit as the code. History is in git.
 
 ## Goal
 
@@ -30,7 +31,6 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   sessions shown in the chosen terminal, and so do the menus "New session…" and "Other sessions…".
 - With Ghostty on another desktop, its window comes to Sidestack's desktop and the view stays there. The user
   tried it and is fine with the window moving.
-- The user plans to install Hermes on this Mac. Check its sessions, resuming and finding it against real data then.
 
 - Milestone 5 is installed. The user has not said yet how the tabs work for them.
 
@@ -48,9 +48,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Milestone 10 is built and installed: tickets in `TODO.md`, sorted in the Plan tab and done by agents from top to bottom.
   Tested end to end with a stand-in agent. The user hasn't tried it, and no real agent has done a ticket yet.
 
-**Next:** hear how the tickets work for the user, and whether real agents stick to the rule. Also how the terminal works
-with a real agent for a day and through an update, and how the other tabs of milestone 5 work. No milestone is planned
-after 10: ask the user what comes next, or look into the CPU use under "Known problems".
+**Next:** the first ticket under Next in `TODO.md`. When there is none, ask the user. What only the user can try is under
+"To try" there: ask how it went, and tick what works.
 
 ## Milestone 1: a real Mac app
 
@@ -114,7 +113,8 @@ project that keeps Claude Code running for weeks.
 - [x] Show in the list which projects have an agent working or waiting for the user
 - [x] opencode: find it, continue its sessions, show whether it is working (tried on real sessions; a running one
       only in tests)
-- [ ] Hermes: the same without a status (built from its documentation; it isn't installed here, so never tried)
+
+Hermes has the same without a status. It is built from its documentation and was never tried: there is a ticket for it.
 
 Planned behavior, told to the user:
 
@@ -162,7 +162,6 @@ user agreed to all five. A tab is only there when it has something to show, and 
       this replaces the "Other sessions…" menu
 - [x] Plan: open items first, then the whole file (changed in milestone 9). A folder of tickets shows only its open tickets
 - [x] README.md and AGENTS.md, and CLAUDE.md when it says more than where to find another file
-- [ ] The user tried the tabs in the installed app
 
 Done when: the user finds what they need about a project without leaving Sidestack.
 
@@ -187,7 +186,6 @@ After this, the user works with a project's agent inside Sidestack. Ghostty and 
 - [x] End-to-end test: click Continue, and the right command runs in a real tmux server of the test's own
 - [x] A split shows the terminal below or beside the page, with a divider to drag. Two buttons in the title bar
       and ⌘J open and close it. It is remembered, and programs open there once it was used
-- [ ] The user worked in it with a real agent for a day
 
 Planned behavior, told to the user:
 
@@ -259,7 +257,6 @@ After this, the user decides which folders Sidestack looks in, and sorts project
 - [x] The user finds their way with their own groups
 - [x] A new project: the user gives a name and a place, one of the folders or any other, and Sidestack creates the empty
       folder and shows it. One in another place is added to the settings
-- [ ] The user created a project with it
 
 Done when: the user has added a folder, works with groups of their own and starts projects from Sidestack.
 
@@ -280,8 +277,8 @@ After this, the Plan tab tells what is left without anything finished, and the u
 - [x] When the plan last changed, and how many commits came after
 - [x] Plans up to two folders deep are found
 - [x] Looking for agents costs about a third of what it did
-- [ ] It costs nothing while the window is minimized (built, but nobody has checked: agents can't minimize it here)
-- [ ] The user finds the tab useful
+
+It should cost nothing while the window is minimized. Nobody has checked: agents can't minimize it here.
 
 Planned behavior, told to the user:
 
@@ -312,8 +309,6 @@ After this, the user decides what is done next in a project by sorting tickets, 
 - [x] Start next ticket: opens an agent with the first ticket. Not while an agent works in the project
 - [x] Any plan opens in nvim, to reword or delete a ticket
 - [x] A rule for agents in the user's global instructions
-- [ ] The user sorted tickets in a real project
-- [ ] A real agent did a ticket and ticked it
 
 Planned behavior, told to the user:
 
@@ -334,20 +329,8 @@ Found out:
 - Sorting is an optional part of `rune-kit` too: `sortable`. A field that is emptied with `TextEdit::clear` keeps the
   focus, one that gets a new `TextEdit` loses it.
 
-## Later, not planned in detail
-
-- [ ] Sidestack inside Tern, as a plugin
-- [ ] Tickets of the user's own ticket system as a plan source: one project moved there, and its `tickets/` folder
-      is frozen
-- [ ] GitHub repositories that aren't cloned, only ones the user picks
-- [ ] A full-screen terminal interface on the same core
-- [ ] Linux: open a terminal (`crates/core/src/terminals.rs` only knows Mac apps), then try the app
-- [ ] Links in READMEs and briefings that open when clicked
-
 ## Known problems
 
-- While an agent works in Sidestack's terminal, the app itself uses about 13% of one core (2026-12-23). Not looked into yet:
-  it may be drawing the terminal or the moving mark in the list.
 - Twice, the first shell of a new tmux server said `can't open pseudo terminal: device not configured`, from a zsh
   plugin of the user's prompt. It didn't come back in over 50 more shells, with and without Sidestack. The Mac had
   far fewer terminals open than it allows. If the user sees it, look at what else opened terminals at that moment.

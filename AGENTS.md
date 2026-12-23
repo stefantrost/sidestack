@@ -8,12 +8,12 @@ This file is loaded into every session. Keep it under 60 lines and put detail in
 
 ## Working on it
 
-1. Read `docs/roadmap.md`. Work on the first milestone with open boxes, unless the user asks for something else.
+1. Read `docs/roadmap.md` for goal and state, then do the first ticket under Next in `TODO.md`, or what the user asks.
 2. Before changing how something fundamental works, read `docs/decisions.md`.
-3. Build one milestone at a time. Change behavior and its test together.
+3. Do one ticket at a time. Change behavior and its test together.
 4. Run the checks below. Also try the change for real: use the command, or render the window (see below).
-5. In the same commit, update `docs/roadmap.md`: tick only what you saw working, rewrite "Where it
-   stands", and note anything the next session would otherwise have to find out again.
+5. In the same commit, tick the ticket if you saw it working, and put new ones under New. In `docs/roadmap.md`, update
+   "Where it stands" and note anything the next session would otherwise have to find out again.
 6. Record a decision in `docs/decisions.md` when you choose between real alternatives.
 7. After a change to the app, run `scripts/bundle.sh --install`. It closes, updates and reopens the app on the
    user's screen; the user wants that after every new version, without being asked.
