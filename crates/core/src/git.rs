@@ -78,6 +78,15 @@ pub fn read(dir: &Path) -> Result<Option<Git>> {
     Ok(Some(git))
 }
 
+/// When `path` was last committed, and how many commits came after that. `None` when it never was.
+pub fn last_change(dir: &Path, path: &str) -> Result<Option<(Timestamp, u32)>> {
+    let log = run(dir, &["log", "-n", "1", "--format=%H %ct", "--", &format!(":(literal){path}")])?;
+    let Some((hash, time)) = log.trim().split_once(' ') else { return Ok(None) };
+    let after = run(dir, &["rev-list", "--count", "--no-merges", &format!("{hash}..HEAD")])?;
+    let after = after.trim().parse().context("unexpected `git rev-list` output")?;
+    Ok(Some((parse_time(time)?, after)))
+}
+
 /// The web page of a repository, without any login its address contains.
 fn page(url: &str) -> Option<String> {
     let (host, path) = match url.split_once("://") {

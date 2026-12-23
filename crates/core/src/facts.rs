@@ -1,6 +1,7 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
+use std::time::SystemTime;
 
 use anyhow::{Result, anyhow};
 use jiff::Timestamp;
@@ -43,6 +44,9 @@ pub struct Facts {
     pub sessions: Vec<Session>,
     /// What could not be read. The other facts still hold.
     pub problems: Vec<String>,
+    /// What [`docs::look`] saw before the docs and plans were read.
+    #[serde(skip)]
+    seen: Vec<(PathBuf, SystemTime)>,
 }
 
 impl Facts {
@@ -50,6 +54,11 @@ impl Facts {
     pub fn has_traces(&self) -> bool {
         let git = self.git.as_ref().is_some_and(|g| !g.commits.is_empty() || !g.changed.is_empty());
         git || !self.sessions.is_empty() || !self.plans.is_empty() || !self.docs.is_empty()
+    }
+
+    /// Whether a doc or plan was changed, added or removed since. Cheap enough to ask often.
+    pub fn is_outdated(&self) -> bool {
+        docs::look(&self.project.path) != self.seen
     }
 
     /// Whether the project was worked on lately and that work exists only on this computer.
@@ -115,6 +124,7 @@ fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> Facts {
         plans: Vec::new(),
         sessions,
         problems: Vec::new(),
+        seen: docs::look(&dir),
     };
     if !dir.exists() {
         return facts;
@@ -122,6 +132,18 @@ fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> Facts {
     facts.git = or_note(git::read(&dir), &mut facts.problems);
     facts.docs = or_note(docs::main_docs(&dir), &mut facts.problems);
     facts.plans = or_note(docs::plans(&dir), &mut facts.problems);
+    if let Some(git) = facts.git.as_ref().filter(|git| git.last_commit.is_some()) {
+        for plan in &mut facts.plans {
+            let path = Path::new(&plan.path);
+            // Git names only the folder when nothing in it is committed.
+            if git.changed.iter().any(|changed| changed.starts_with(path) || path.starts_with(changed)) {
+                continue;
+            }
+            if let Some((time, after)) = or_note(git::last_change(&dir, &plan.path), &mut facts.problems) {
+                (plan.changed, plan.commits_since) = (Some(time), Some(after));
+            }
+        }
+    }
 
     let file = match &facts.git {
         Some(git) => {

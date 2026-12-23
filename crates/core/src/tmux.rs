@@ -25,10 +25,14 @@ fn exactly(session: &str) -> String {
     format!("={session}")
 }
 
-/// Names of all sessions. Empty when tmux isn't running or installed.
-pub fn sessions() -> Vec<String> {
-    let list = tmux(&["list-sessions", "-F", "#{session_name}"]).unwrap_or_default();
-    list.lines().map(str::to_owned).collect()
+/// The session and the program in front of each pane. That changes when a program starts or ends, but
+/// not with what an agent runs. Empty when tmux isn't running or installed.
+pub fn programs() -> Vec<(String, String)> {
+    // The pane tells a program from the same one elsewhere. Names of sessions have no colon.
+    let format = "#{session_name}:#{pane_id} #{pane_current_command}";
+    let list = tmux(&["list-panes", "-a", "-F", format]).unwrap_or_default();
+    let pane = |line: &str| line.split_once(':').map(|(session, program)| (session.into(), program.into()));
+    list.lines().filter_map(pane).collect()
 }
 
 /// Opens a window in the project's session, which starts when needed, and types `command` there, so
@@ -43,7 +47,7 @@ pub fn open(project: &str, dir: &Path, command: Option<&str>) -> Result<String> 
     let session = session(project);
     let dir = dir.to_str().context("the folder's name isn't text")?;
     let pane = ["-c", dir, "-P", "-F", "#{pane_id}"];
-    let pane = if sessions().contains(&session) {
+    let pane = if programs().iter().any(|(open, _)| *open == session) {
         // The colon makes it the session, not a window of that name.
         tmux(&[&["new-window", "-t", &format!("{}:", exactly(&session))][..], &pane].concat())?
     } else {

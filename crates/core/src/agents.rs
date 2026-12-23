@@ -62,17 +62,40 @@ pub fn find(home: &Path, places: &Places) -> Result<Vec<Agent>> {
     let blocks = terminals::tern_agents();
     let found = processes.agents(&blocks.iter().map(|b| b.pid).collect::<Vec<_>>());
     let folders = terminals::folders(&found.iter().map(|(pid, ..)| *pid).collect::<Vec<_>>());
-    let state = |tool, pid, tty: &str, cwd: &Path| match tool {
-        Tool::Claude => claude(home, pid, cwd),
-        Tool::Omp => omp(home, tty, cwd),
-        Tool::Opencode => Database::open(tool, home).ok().flatten()?.state(cwd).ok().flatten(),
-        Tool::Pi | Tool::Hermes => None,
-    };
+    let state = |tool, pid, tty: &str, cwd: &Path| doing(home, tool, pid, tty, cwd);
     Ok(combine(places, blocks, found, &folders, state))
+}
+
+/// What `agents` are doing by now. Starts no program, unlike [`find`], but can't tell who came or
+/// went. Those in Tern stay as they were, because only Tern knows.
+pub fn look(home: &Path, mut agents: Vec<Agent>) -> Vec<Agent> {
+    for agent in &mut agents {
+        if let (Place::Process { pid, tty }, Some(tool)) = (&agent.place, agent.tool) {
+            let doing = doing(home, tool, *pid, tty, &agent.cwd);
+            (agent.state, agent.since) = doing.unwrap_or((State::Unknown, None));
+        }
+    }
+    sort(&mut agents);
+    agents
+}
+
+/// Those that need the user first.
+fn sort(agents: &mut [Agent]) {
+    agents.sort_by(|a, b| a.state.cmp(&b.state).then(b.since.cmp(&a.since)));
 }
 
 /// What an agent is doing, and since when.
 type Doing = (State, Option<Timestamp>);
+
+/// What an agent outside of Tern's own chat is doing, from the notes it keeps.
+fn doing(home: &Path, tool: Tool, pid: u32, tty: &str, cwd: &Path) -> Option<Doing> {
+    match tool {
+        Tool::Claude => claude(home, pid, cwd),
+        Tool::Omp => omp(home, tty, cwd),
+        Tool::Opencode => Database::open(tool, home).ok().flatten()?.state(cwd).ok().flatten(),
+        Tool::Pi | Tool::Hermes => None,
+    }
+}
 
 /// Claude Code notes what it does, but not how its last turn ended.
 fn claude(home: &Path, pid: u32, cwd: &Path) -> Option<Doing> {
@@ -203,7 +226,7 @@ fn combine(
         Some(Agent { project, tool: Some(tool), state, since, cwd, place: Place::Process { pid, tty } })
     });
     let mut agents: Vec<Agent> = in_tern.chain(elsewhere).collect();
-    agents.sort_by(|a, b| a.state.cmp(&b.state).then(b.since.cmp(&a.since)));
+    sort(&mut agents);
     agents
 }
 

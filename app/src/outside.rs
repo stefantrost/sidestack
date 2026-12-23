@@ -22,8 +22,8 @@ pub struct Outside {
     /// Opens a tab for a project in a folder and runs a command there.
     pub open: fn(Terminal, &str, &Path, Option<&str>) -> Result<ToShow>,
     pub agents: fn(&Sidestack) -> Result<Vec<Agent>>,
-    /// Names of all tmux sessions.
-    pub sessions: fn() -> Vec<String>,
+    /// What runs in tmux: session and program of each pane.
+    pub programs: fn() -> Vec<(String, String)>,
     /// Shows a running agent; the terminal is for one that no terminal shows. Returns the same as `open`.
     pub go_to: fn(&Agent, Terminal) -> Result<ToShow>,
     pub browse: fn(&str) -> Result<()>,
@@ -38,7 +38,7 @@ impl Outside {
             tools: terminals::agents_installed,
             open: terminals::open,
             agents: Sidestack::agents,
-            sessions: tmux::sessions,
+            programs: tmux::programs,
             go_to: terminals::go_to,
             browse,
             notify: rune_notify::available().then_some(notify),

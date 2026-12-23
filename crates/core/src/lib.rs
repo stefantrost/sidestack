@@ -132,6 +132,11 @@ impl Sidestack {
         agents::find(&self.home, &self.places()?.resolved())
     }
 
+    /// What `agents` are doing by now; see [`agents::look`].
+    pub fn look_at(&self, agents: Vec<Agent>) -> Vec<Agent> {
+        agents::look(&self.home, agents)
+    }
+
     /// The stored briefing when nothing changed since, otherwise a new one from the LLM.
     /// `None` when the project has nothing to summarize.
     pub fn briefing(&self, facts: &Facts, refresh: bool) -> Result<Option<Briefing>> {

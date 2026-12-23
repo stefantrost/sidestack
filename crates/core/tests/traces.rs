@@ -14,7 +14,7 @@ use sidestack_core::config::{Day, Provider, Reminder};
 use sidestack_core::describe::{Event, timeline};
 use sidestack_core::git::{Commit, Git};
 use sidestack_core::reminder::{self, Log};
-use sidestack_core::{Config, Facts, Project, Sidestack, Status, docs, facts, git, project};
+use sidestack_core::{Config, Facts, Project, Sidestack, Status, describe, docs, facts, git, project};
 use tempfile::TempDir;
 
 struct World {
@@ -347,11 +347,89 @@ fn plans_list_open_work_and_say_when_they_are_frozen() {
     let shape: Vec<_> = plans.iter().map(|p| (p.path.as_str(), p.open, p.frozen)).collect();
     assert_eq!(shape, [("docs/Roadmap.md", 1, false), ("tickets/", 2, true)]);
     assert!(plans[0].text.ends_with("line 2002: - [ ] late task"));
-    assert_eq!(plans[0].items, ["late task goes on"]);
+    assert_eq!(plans[0].left[0].items, ["late task goes on"]);
     assert!(plans[0].file.as_ref().unwrap().ends_with(late) && plans[1].file.is_none());
-    assert!(plans[1].items[0].contains("High one") && plans[1].items.len() == 2);
+    let tickets = &plans[1].left[0];
+    assert!(tickets.items[0].contains("High one") && tickets.items.len() == 2 && tickets.done == 1);
     let (high, low) = (plans[1].text.find("High one").unwrap(), plans[1].text.find("Low one").unwrap());
     assert!(high < low && !plans[1].text.contains("Finished"));
+}
+
+#[test]
+fn a_plans_open_items_are_under_their_headings_without_what_is_finished() {
+    let world = World::new();
+    let plan = "# App\n\n- [ ] first\n\n## One\n- [x] a\n\n## **Two**: `b`\n- [X] c\n* [ ] d\n- [x](link)\n\
+                ### Deep\n- [ ] e\n```sh\n# not a heading\n- [ ] not a task\n```\n- [ ] f\n## Three\ntext\n";
+    world.write("Projects/personal/app/a/b/plan.md", plan);
+    world.write("Projects/personal/app/a/b/c/todo.md", "- [ ] too deep");
+    let plans = docs::plans(&world.dir.path().join("Projects/personal/app")).unwrap();
+    assert_eq!((plans.len(), plans[0].path.as_str()), (1, "a/b/plan.md"));
+    assert_eq!((plans[0].open, plans[0].done), (4, 2));
+    let left: Vec<_> = plans[0].left.iter().map(|p| (p.heading.as_deref(), p.done, &p.items[..])).collect();
+    let items = |items: &[&str]| items.iter().map(|i| i.to_string()).collect::<Vec<_>>();
+    let expected = [
+        (Some("App"), 0, &items(&["first"])[..]),
+        (Some("Two: b"), 1, &items(&["d"])[..]),
+        (Some("Two: b › Deep"), 0, &items(&["e", "f"])[..]),
+    ];
+    assert_eq!(left, expected);
+}
+
+#[test]
+fn a_plan_tells_when_it_last_changed_and_what_was_committed_since() {
+    let world = World::new();
+    let plan = world.write("Projects/personal/app/docs/plan.md", "- [ ] a");
+    let app = world.dir.path().join("Projects/personal/app");
+    let age = || {
+        let plan = &world.facts("personal/app").plans[0];
+        (describe::age(plan, Timestamp::now()).unwrap(), plan.commits_since)
+    };
+    let touch = |days: u64| {
+        let then = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
+        fs::File::options().write(true).open(&plan).unwrap().set_modified(then).unwrap();
+    };
+    touch(3);
+    assert_eq!(age(), ("Last changed 3 days ago.".into(), None), "without git");
+    run_git(&app, &["init", "-q"]);
+    assert_eq!(age(), ("Last changed 3 days ago.".into(), None), "before the first commit");
+    let commit = || {
+        run_git(&app, &["add", "."]);
+        run_git(&app, &["commit", "-q", "--allow-empty", "-m", "x"]);
+    };
+    commit();
+    assert_eq!(age(), ("Last changed just now.".into(), Some(0)), "the commit counts, not the file's time");
+    commit();
+    commit();
+    assert_eq!(age(), ("Last changed just now, 2 commits since.".into(), Some(2)));
+    fs::write(&plan, "- [ ] b").unwrap();
+    touch(2);
+    assert_eq!(age(), ("Last changed 2 days ago.".into(), None), "changed since its commit");
+}
+
+#[test]
+fn a_changed_added_or_removed_plan_is_noticed() {
+    let world = World::new();
+    let ticket = |name: &str| {
+        let ticket = "---\ntitle: A\nstatus: todo\n---\n";
+        world.write(&format!("Projects/personal/app/tickets/{name}.md"), ticket)
+    };
+    let first = ticket("1");
+    let facts = || world.facts("personal/app");
+    let seen = facts();
+    assert!(!seen.is_outdated());
+    world.write("Projects/personal/app/src/main.rs", "");
+    assert!(!seen.is_outdated(), "it is no document");
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+    fs::File::options().write(true).open(&first).unwrap().set_modified(later).unwrap();
+    assert!(seen.is_outdated(), "a ticket changed in its place");
+    for path in ["docs/todo.md", "README.md"] {
+        let seen = facts();
+        let file = world.write(&format!("Projects/personal/app/{path}"), "- [ ] a");
+        assert!(seen.is_outdated(), "{path} is new");
+        let seen = facts();
+        fs::remove_file(file).unwrap();
+        assert!(seen.is_outdated(), "{path} is gone");
+    }
 }
 
 #[test]

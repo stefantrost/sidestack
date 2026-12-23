@@ -33,8 +33,11 @@ use crate::{placement, settings, tray};
 
 /// How often to check whether the weekly reminder is due.
 const TICK: Duration = Duration::from_secs(60);
-/// How often to look for running agents while the window is open.
-const WATCH: Duration = Duration::from_secs(4);
+/// How often to look for agents that came or went while the window is shown. That lists every process
+/// of the computer.
+const SEARCH: Duration = Duration::from_secs(15);
+/// How many times to look, in that time, at what changes more often and costs next to nothing.
+const LOOKS: u32 = 4;
 
 pub enum News {
     Scanned(Result<Scan>),
@@ -42,8 +45,13 @@ pub enum News {
         key: String,
         result: Result<Option<Briefing>>,
     },
-    /// Running agents, and the names of all tmux sessions.
-    Agents(Result<Vec<Agent>>, Vec<String>),
+    Looked {
+        agents: Result<Vec<Agent>>,
+        /// See [`App::programs`].
+        programs: Vec<(String, String)>,
+        /// The project shown, when its docs or plans changed since it was read.
+        outdated: Option<Arc<Facts>>,
+    },
     /// A tmux session to show for a project.
     Session {
         project: String,
@@ -73,8 +81,8 @@ pub struct App {
     pub stored: HashMap<String, Stored>,
     /// Agents running in the projects, those that need the user first.
     pub agents: Vec<Agent>,
-    /// Names of the tmux sessions there are.
-    sessions: Vec<String>,
+    /// What runs in tmux: session and program of each pane.
+    programs: Vec<(String, String)>,
     /// The tmux session shown for the selected project, once something was opened in it.
     session: Option<String>,
     /// It on the screen. `None` until the terminal is shown.
@@ -91,6 +99,8 @@ pub struct App {
     pub selected: Option<String>,
     /// The tab chosen for that project; see [`crate::tabs::shown`].
     pub tab: Tab,
+    /// Paths of that project's plans to show in full.
+    pub whole_plans: HashSet<String>,
     /// Keys of projects whose summary is being written.
     pub writing: HashSet<String>,
     /// Why the last summary of a project failed, by key.
@@ -141,7 +151,9 @@ pub struct App {
     sidestack: Option<Arc<Sidestack>>,
     outside: Outside,
     scanning: bool,
-    finding_agents: bool,
+    looking: bool,
+    /// Whether the next look is for agents that came or went, too.
+    search: bool,
     /// Whether something changed during the current scan.
     scan_again: bool,
     outbox: Sender<News>,
@@ -185,7 +197,7 @@ impl App {
             projects: None,
             stored: HashMap::new(),
             agents: Vec::new(),
-            sessions: Vec::new(),
+            programs: Vec::new(),
             session: None,
             screen: None,
             terminal_size: None,
@@ -195,6 +207,7 @@ impl App {
             dark: Cell::new(true),
             selected: None,
             tab: Tab::default(),
+            whole_plans: HashSet::new(),
             writing: HashSet::new(),
             failed: HashMap::new(),
             error,
@@ -224,7 +237,8 @@ impl App {
             sidestack,
             outside,
             scanning: false,
-            finding_agents: false,
+            looking: false,
+            search: false,
             scan_again: false,
             outbox,
             inbox,
@@ -470,34 +484,56 @@ impl App {
 
     pub fn attach(&mut self, tray: Tray, handle: AppHandle<App>) {
         self.tray = Some((tray, Vec::new()));
-        self.watch_agents(handle.clone());
+        self.watch(handle.clone());
         self.handle = Some(handle);
         self.update_tray();
     }
 
-    /// Looks for running agents while the window is open.
-    fn watch_agents(&mut self, handle: AppHandle<App>) {
+    /// Keeps an eye on agents and the project shown while the window can be seen. Coming back to it
+    /// reads everything anew.
+    fn watch(&mut self, handle: AppHandle<App>) {
         let watch = move || {
-            loop {
-                thread::sleep(WATCH);
-                if handle.is_visible() {
-                    handle.update_if(|s, _| {
-                        s.find_agents();
+            for look in (1..=LOOKS).cycle() {
+                thread::sleep(SEARCH / LOOKS);
+                if handle.is_visible() && handle.is_minimized() != Some(true) {
+                    handle.update_if(move |s, _| {
+                        s.search |= look == LOOKS;
+                        s.look();
                         false
                     });
                 }
             }
         };
-        if let Err(e) = thread::Builder::new().name("agent watch".into()).spawn(watch) {
-            self.error = Some(format!("Can't keep an eye on running agents: {e}"));
+        if let Err(e) = thread::Builder::new().name("watch".into()).spawn(watch) {
+            self.error = Some(format!("Can't keep an eye on your projects: {e}"));
         }
     }
 
+    /// Looks for agents that came or went, after the look under way.
     fn find_agents(&mut self) {
-        let Some(sidestack) = self.sidestack.clone().filter(|_| !self.finding_agents) else { return };
-        let Outside { agents, sessions, .. } = self.outside;
-        self.finding_agents =
-            self.background("look for agents", move || Some(News::Agents(agents(&sidestack), sessions())));
+        self.search = true;
+        self.look();
+    }
+
+    /// Looks at what the known agents do and whether the project shown changed.
+    pub fn look(&mut self) {
+        let Some(sidestack) = self.sidestack.clone().filter(|_| !self.looking) else { return };
+        let Outside { agents, programs, .. } = self.outside;
+        let (known, before) = (self.agents.clone(), self.programs.clone());
+        let shown = self.project().cloned();
+        let search = std::mem::take(&mut self.search);
+        self.looking = self.background("look for changes", move || {
+            let programs = programs();
+            // What started or ended in tmux may be an agent.
+            let search = search || programs != before;
+            let agents = if search { agents(&sidestack) } else { Ok(sidestack.look_at(known)) };
+            Some(News::Looked { agents, programs, outdated: shown.filter(|facts| facts.is_outdated()) })
+        });
+    }
+
+    #[cfg(test)]
+    pub fn is_looking(&self) -> bool {
+        self.looking
     }
 
     /// The running agent to go to from the project shown.
@@ -600,7 +636,8 @@ impl App {
 
     /// The tmux session to show for the selected project: what was opened last, or its own.
     pub fn session(&self) -> Option<String> {
-        let own = || self.selected.as_deref().map(tmux::session).filter(|own| self.sessions.contains(own));
+        let runs = |session: &String| self.programs.iter().any(|(open, _)| open == session);
+        let own = || self.selected.as_deref().map(tmux::session).filter(runs);
         self.session.clone().or_else(own)
     }
 
@@ -677,7 +714,7 @@ impl App {
             // Its tab goes with it, unless the session goes on: then it is there to show again.
             self.split.open = false;
             let ended = self.screen.take().map(|screen| screen.session);
-            self.sessions.retain(|session| Some(session) != ended.as_ref());
+            self.programs.retain(|(session, _)| Some(session) != ended.as_ref());
             self.session = None;
             self.find_agents();
         }
@@ -790,9 +827,17 @@ impl App {
     pub fn select(&mut self, key: String) {
         self.selected = Some(key);
         self.tab = Tab::default();
+        self.whole_plans.clear();
         self.error = None;
         self.leave_terminal();
         self.fill_split();
+        self.look();
+    }
+
+    pub fn toggle_whole_plan(&mut self, path: &str) {
+        if !self.whole_plans.remove(path) {
+            self.whole_plans.insert(path.to_owned());
+        }
     }
 
     /// Shows the project's session in a split that is open already: its size won't change.
@@ -878,7 +923,9 @@ impl App {
             // Most of these change nothing worth drawing.
             changed |= match &news {
                 News::Tick => false,
-                News::Agents(Ok(agents), sessions) => *agents != self.agents || *sessions != self.sessions,
+                News::Looked { agents: Ok(agents), programs, .. } => {
+                    *agents != self.agents || *programs != self.programs
+                }
                 _ => true,
             };
             match news {
@@ -898,13 +945,20 @@ impl App {
                         self.prepare_terminal();
                     }
                 }
-                News::Agents(result, sessions) => {
-                    self.finding_agents = false;
-                    self.sessions = sessions;
+                News::Looked { agents, programs, outdated } => {
+                    self.looking = false;
+                    self.programs = programs;
                     self.fill_split();
-                    match result {
+                    match agents {
                         Ok(agents) => self.agents = agents,
                         Err(e) => self.error = Some(format!("Can't look for running agents: {e:#}")),
+                    }
+                    // It may have been read again meanwhile.
+                    let still = |old: &Arc<Facts>| self.project().is_some_and(|now| Arc::ptr_eq(now, old));
+                    if outdated.as_ref().is_some_and(still) && !self.scanning {
+                        self.scan();
+                    } else if self.search {
+                        self.look();
                     }
                 }
                 News::Failed(why) => self.error = Some(why),

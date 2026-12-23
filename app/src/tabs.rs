@@ -1,9 +1,9 @@
 //! The tabs of a project's page. A tab is only there when it has something to show.
 
-use rune::{El, Tx, col, el, row, text};
+use rune::{El, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, MissingImage, SegmentedControl};
-use sidestack_core::describe::{Event, timeline};
-use sidestack_core::docs::Plan;
+use sidestack_core::describe::{Event, age, timeline};
+use sidestack_core::docs::{Part, Plan};
 use sidestack_core::git::COMMITS;
 use sidestack_core::sessions::Session;
 use sidestack_core::{Facts, text as plain};
@@ -85,7 +85,7 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
     match tab {
         Tab::History => history(s, facts, k),
         Tab::Plan => {
-            let plans = facts.plans.iter().map(|p| plan(p, k).key(p.path.clone()));
+            let plans = facts.plans.iter().map(|p| plan(p, s, k).key(p.path.clone()));
             col().gap(36.0).children(plans)
         }
         Tab::Doc(path) => {
@@ -97,29 +97,56 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
 }
 
 fn document(markdown: &str, k: &Kit) -> El {
+    // Data for other programs above the text would be drawn as one big heading.
+    let front = markdown.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---\n"));
+    let front = front.filter(|(data, _)| data.lines().next().is_some_and(|line| line.contains(':')));
+    let markdown = front.map_or(markdown, |(_, text)| text);
     Markdown::new(markdown).selectable(true).missing_image(MissingImage::AltText).build(k)
 }
 
-fn plan(plan: &Plan, k: &Kit) -> El {
+/// What is left of a plan. The whole file only when asked for, or when it has no checkboxes to tell.
+fn plan(plan: &Plan, s: &App, k: &Kit) -> El {
     let mut about = plan.path.clone();
     if plan.open > 0 {
         about += &format!(", {} open", plan.open);
     }
+    about += ".";
+    if let Some(age) = age(plan, s.now) {
+        about += &format!(" {age}");
+    }
     if plan.frozen {
-        about += ". No longer maintained, so it may be out of date.";
+        about += " No longer maintained, so it may be out of date.";
     }
-    let mut body = col().w_full().gap(14.0).child(small(&about, k));
-    if !plan.items.is_empty() {
-        let items: Vec<String> = plan.items.iter().map(|item| format!("- {item}")).collect();
-        body = body.child(section("Open", vec![document(&items.join("\n"), k)], k).key("open"));
+    let mut body = col().w_full().gap(22.0).child(small(&about, k));
+    let tells = plan.open + plan.done > 0;
+    if tells && plan.open == 0 {
+        body = body.child(paragraph("Nothing is left to do.", k.c.text_muted, k));
     }
-    if let Some(file) = &plan.file {
-        if !plan.items.is_empty() {
-            body = body.child(el().w_full().h(1.0).fill(k.c.border_muted));
-        }
-        body = body.child(document(file, k).key("file"));
+    body = body.children(plan.left.iter().enumerate().map(|(i, p)| part(p, k).key(format!("part-{i}"))));
+    let Some(file) = &plan.file else { return body };
+    let whole = s.whole_plans.contains(&plan.path);
+    if tells {
+        let path = plan.path.clone();
+        let toggle = Button::new(if whole { "Hide the whole file" } else { "Show the whole file" })
+            .variant(ButtonVariant::Outline)
+            .control_size(ControlSize::Small)
+            .on_press(move |s: &mut App| s.toggle_whole_plan(&path))
+            .build(k);
+        body = body.child(row().child(toggle.key(format!("whole-{}", plan.path))));
     }
-    body
+    if tells && whole {
+        body = body.child(el().w_full().h(1.0).fill(k.c.border_muted));
+    }
+    body.children((whole || !tells).then(|| document(file, k).key("file")))
+}
+
+fn part(part: &Part, k: &Kit) -> El {
+    let items: Vec<String> = part.items.iter().map(|item| format!("- {item}")).collect();
+    let items = document(&items.join("\n"), k);
+    let Some(heading) = &part.heading else { return items };
+    let progress = format!("{} of {} done", part.done, part.done + part.items.len());
+    let progress = (part.done > 0).then(|| small(&progress, k));
+    section(heading, progress.into_iter().chain([items]).collect(), k)
 }
 
 fn history(s: &App, facts: &Facts, k: &Kit) -> El {
@@ -177,6 +204,6 @@ fn session(session: &Session, running: bool, k: &Kit) -> El {
 
 /// A dot, `content` and room for more at the end.
 fn line(content: El, dot: rune::Color, k: &Kit) -> El {
-    let dot = text("●").font(k.ty.small).color(dot);
+    let dot = rune::text("●").font(k.ty.small).color(dot);
     row().w_full().items_center().gap(10.0).child(dot).child(content.grow(1.0).min_w(0.0))
 }

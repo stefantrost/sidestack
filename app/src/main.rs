@@ -108,6 +108,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
     use std::{fs, thread};
 
@@ -145,7 +146,7 @@ mod tests {
             OPENED.lock().unwrap().push((terminal, agent.cwd.clone(), Some("go to".into())));
             Ok(None)
         },
-        sessions: Vec::new,
+        programs: Vec::new,
         browse: |_| Ok(()),
         notify: None,
     };
@@ -550,11 +551,8 @@ mod tests {
 
         window.click("playground/alpha");
         assert!(window.rt.find("write-summary").is_some(), "each project opens on its summary");
-        fs::write(alpha.join("TODO.md"), "# Later\n\n- [x] old\n- [ ] ship it\n").unwrap();
-        window.rt.state.scan();
-        window.until("the change", |s| s.project().is_some_and(|f| f.plans[0].items == ["ship it"]));
         window.click("tab-plan");
-        assert!(window.shows("1 open") && window.shows("ship it") && window.shows("Later"));
+        assert!(window.shows("TODO.md, 1 open. Last changed just now.") && window.shows("ship it"));
 
         fs::remove_file(alpha.join("TODO.md")).unwrap();
         fs::write(alpha.join("a.txt"), "").unwrap();
@@ -562,6 +560,70 @@ mod tests {
         window.until("the missing plan", |s| s.project().is_some_and(|f| f.plans.is_empty()));
         assert!(window.rt.find("tab-plan").is_none() && window.rt.find("tab-summary").is_none());
         assert!(window.rt.find("open-terminal").is_some());
+    }
+
+    #[test]
+    fn a_plan_shows_what_is_left_and_follows_the_file() {
+        let mut window = Window::open(REPLY, RECORD);
+        let alpha = window.home.path().join("Projects/playground/alpha");
+        window.click("playground/alpha");
+        window.click("tab-plan");
+        // Without a scan, as when an agent changes the file while the user watches.
+        let change = |window: &mut Window, file: &str, text: &str, done: &dyn Fn(&App) -> bool| {
+            fs::write(alpha.join(file), text).unwrap();
+            window.until("the last look to end", |s| !s.is_looking());
+            window.rt.state.look();
+            window.until(file, |s| done(s));
+        };
+        let plan = "# Plan\n\n## Build\n\n- [x] frame\n\n## Launch\n\n- [x] name\n- [ ] ship it\n";
+        change(&mut window, "TODO.md", plan, &|s| s.project().is_some_and(|f| f.plans[0].done == 2));
+        assert!(window.shows("Launch") && window.shows("1 of 2 done") && window.shows("ship it"));
+        assert!(!window.shows("Build") && !window.shows("frame"), "it is finished");
+        window.click("whole-TODO.md");
+        assert!(window.shows("Build") && window.shows("frame"));
+        window.click("personal/zeta");
+        window.click("playground/alpha");
+        window.click("tab-plan");
+        assert!(!window.shows("frame"), "each project starts with what is left");
+
+        let done = plan.replace("[ ]", "[x]");
+        change(&mut window, "TODO.md", &done, &|s| s.project().is_some_and(|f| f.plans[0].open == 0));
+        assert!(window.shows("Nothing is left to do.") && !window.shows("Launch"));
+        // One without checkboxes can't tell what is left.
+        let next = "---\ntype: Idea\n---\nThink of a name";
+        change(&mut window, "NEXT.md", next, &|s| s.project().is_some_and(|f| f.plans.len() == 2));
+        assert!(window.shows("Think of a name") && window.rt.find("whole-NEXT.md").is_none());
+        assert!(!window.shows("type: Idea"), "it is data for other programs");
+    }
+
+    #[test]
+    fn agents_are_searched_for_only_when_asked_or_when_a_program_starts_in_tmux() {
+        static SEARCHES: AtomicUsize = AtomicUsize::new(0);
+        static PROGRAM: AtomicUsize = AtomicUsize::new(0);
+        let outside = Outside {
+            agents: |_| {
+                SEARCHES.fetch_add(1, Ordering::SeqCst);
+                Ok(Vec::new())
+            },
+            programs: || vec![("main".into(), format!("%1 {}", PROGRAM.load(Ordering::SeqCst)))],
+            ..RECORD
+        };
+        let mut window = Window::open(REPLY, outside);
+        let searches = |window: &mut Window| {
+            window.until("the last look to end", |s| !s.is_looking());
+            window.rt.state.look();
+            window.until("the look to end", |s| !s.is_looking());
+            SEARCHES.load(Ordering::SeqCst)
+        };
+        let before = searches(&mut window);
+        assert_eq!(searches(&mut window), before, "nothing started or ended");
+        PROGRAM.store(1, Ordering::SeqCst);
+        assert_eq!(searches(&mut window), before + 1);
+        assert_eq!(searches(&mut window), before + 1);
+        // Asked for during a look, as when the window comes to the front.
+        window.rt.state.look();
+        window.rt.state.scan();
+        window.until("the search", |s| !s.is_looking() && SEARCHES.load(Ordering::SeqCst) == before + 2);
     }
 
     #[test]

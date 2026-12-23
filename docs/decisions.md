@@ -129,3 +129,8 @@ dragging, and nobody would edit them by hand.
 ## 28. Sidestack may create a project's folder (user, 2026-12-23)
 The one exception to decision 2. It creates an empty folder when the user asks for a new project, and never touches
 anything that is there already. What goes into it, git included, is up to the user or their agent.
+
+## 29. The plan is what the project's files say (user, 2026-12-23)
+The Plan tab reads checkboxes and tickets, and shows how old they are. An LLM could also find finished items nobody ticked
+and plans in projects without a file, but it can be wrong, sends data and uses the user's limit. Keeping the file right
+is up to the agents, told by the project's `AGENTS.md`.

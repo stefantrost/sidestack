@@ -43,21 +43,10 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   is fine with that.
 - The repository is on GitHub and public: keep private details of the user and their projects out of it.
 
-**Next:** the Plan tab. The user wants it without finished milestones and always current. Researched on 2026-12-23, nothing
-is decided or built. Agree with the user on what to build first. Found out:
+- Milestone 9 is built and installed: the Plan tab shows only what is left and follows the file. The user hasn't tried it.
 
-- The tab shows the open items, then the whole file with everything finished. `docs.rs` drops which heading an item is
-  under, so the tab can't say which milestone it belongs to.
-- Projects are read again when the window comes to the front, with ⌘R and after a few actions in the app, not while an
-  agent works in Sidestack's own terminal. So the tab goes stale exactly then. `watch_agents` in `state.rs` already looks
-  every 4 seconds and could notice.
-- Few projects have a plan with checkboxes. Others use headings like "Done", or plain lists that say nothing about
-  progress. Plans two folders deep aren't found.
-- omp keeps its todo list in the transcript (`toolResult` of `todo`, `details.phases`), opencode in its table `todo`.
-  Claude Code has no list by default on models after Opus 4.7, Sonnet 4.6 and Haiku 4.5.
-
-Still to hear from the user: how the terminal works with a real agent for a day and through an update, and how the tabs of
-milestone 5 work.
+**Next:** hear how the Plan tab works for the user. Also how the terminal works with a real agent for a day and through
+an update, and how the other tabs of milestone 5 work. No milestone is planned after 9: ask the user what comes next.
 
 ## Milestone 1: a real Mac app
 
@@ -167,7 +156,7 @@ user agreed to all five. A tab is only there when it has something to show, and 
 - [x] Summary, without the README below it
 - [x] History: uncommitted files, then sessions and the latest 50 commits by age. A click continues a session;
       this replaces the "Other sessions…" menu
-- [x] Plan: open items first, then the whole file. A folder of tickets shows only its open tickets
+- [x] Plan: open items first, then the whole file (changed in milestone 9). A folder of tickets shows only its open tickets
 - [x] README.md and AGENTS.md, and CLAUDE.md when it says more than where to find another file
 - [ ] The user tried the tabs in the installed app
 
@@ -278,6 +267,37 @@ Found out: closing a menu or a text field leaves the focus on some button, which
 for the main window for a moment. Some of Rune is optional and missing without an error at build time, like the folder
 picker: `features` in Rune's `Cargo.toml` lists it. Tests answer such windows themselves, so open each new one for real.
 
+## Milestone 9: a plan that is always current
+
+After this, the Plan tab tells what is left without anything finished, and the user can trust that it is up to date.
+
+- [x] Open items under their headings, with how much of each part is done. The whole file is one click away
+- [x] A change to a plan, README.md or AGENTS.md shows within seconds, also while an agent works in Sidestack's terminal
+- [x] When the plan last changed, and how many commits came after
+- [x] Plans up to two folders deep are found
+- [x] Looking for agents costs about a third of what it did
+- [ ] It costs nothing while the window is minimized (built, but nobody has checked: agents can't minimize it here)
+- [ ] The user finds the tab useful
+
+Planned behavior, told to the user:
+
+- The plan comes from files in the project. Without one there is no tab, and what nobody ticked stays open.
+- A plan without checkboxes is shown in full, because nothing tells what is done.
+- An agent started outside of Sidestack and tmux can take 15 seconds to appear, and so can what an agent in Tern does.
+
+Done when: the user knows from the tab alone what is left in a project.
+
+Pointers: `outline` in `crates/core/src/docs.rs` reads headings and checkboxes, `look` there notices changes, `look` and
+`watch` in `app/src/state.rs` decide when.
+
+Found out (2026-12-23):
+
+- Listing all processes and their folders takes about 0.2 s of CPU time, everything else in a look together 8 ms. So
+  only that is done less often. The program in front in each tmux pane (6 ms) tells when an agent may have come or gone.
+- Agents keep todo lists of their own, which could show what they do right now: omp in the transcript (`toolResult` of
+  `todo`, `details.phases`), opencode in its table `todo`. Claude Code has none by default on models after Opus 4.7,
+  Sonnet 4.6 and Haiku 4.5.
+
 ## Later, not planned in detail
 
 - [ ] Sidestack inside Tern, as a plugin
@@ -290,6 +310,8 @@ picker: `features` in Rune's `Cargo.toml` lists it. Tests answer such windows th
 
 ## Known problems
 
+- While an agent works in Sidestack's terminal, the app itself uses about 13% of one core (2026-12-23). Not looked into yet:
+  it may be drawing the terminal or the moving mark in the list.
 - Twice, the first shell of a new tmux server said `can't open pseudo terminal: device not configured`, from a zsh
   plugin of the user's prompt. It didn't come back in over 50 more shells, with and without Sidestack. The Mac had
   far fewer terminals open than it allows. If the user sees it, look at what else opened terminals at that moment.

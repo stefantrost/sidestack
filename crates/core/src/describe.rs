@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
 use crate::agents::{Agent, State};
+use crate::docs::Plan;
 use crate::facts::{Facts, Status};
 use crate::git::{Commit, Git};
 use crate::sessions::{Session, Tool};
@@ -146,6 +147,16 @@ fn repository(git: &Git) -> String {
         parts.push(format!("{} behind {}", git.behind, git.upstream.as_deref().unwrap_or("upstream")));
     }
     parts.join(", ") + "."
+}
+
+/// When a plan last changed, which tells whether it still holds.
+pub fn age(plan: &Plan, now: Timestamp) -> Option<String> {
+    let changed = format!("Last changed {}", ago(Some(plan.changed?), now));
+    Some(match plan.commits_since {
+        None | Some(0) => changed + ".",
+        Some(1) => changed + ", 1 commit since.",
+        Some(n) => format!("{changed}, {n} commits since."),
+    })
 }
 
 /// Titled lists of commits, sessions and plans, for when there is no summary.
