@@ -38,11 +38,26 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   drawn with nvim and a shell on a real project. The user chose it as their terminal and likes the split and ⌘J.
 - Milestone 7 is done: marks in the project list for what agents are doing. The user says they look good.
 - Milestone 8 is built and installed: folders in the settings, and a second view of the list with the user's own groups,
-  which the user says works great. New since then: creating a project, which the user hasn't tried yet.
+  which the user says works great. New since then: creating a project. The user tried it and found that the system's
+  folder picker didn't open. That is fixed, but the user hasn't confirmed it. A new project gets no `git init`: the user
+  is fine with that.
 - The repository is on GitHub and public: keep private details of the user and their projects out of it.
 
-**Next:** hear how creating a project works for the user. Also how the terminal works with a real agent for a day and
-through an update, and how the tabs of milestone 5 work. No milestone is planned after 8: ask the user what comes next.
+**Next:** the Plan tab. The user wants it without finished milestones and always current. Researched on 2026-12-23, nothing
+is decided or built. Agree with the user on what to build first. Found out:
+
+- The tab shows the open items, then the whole file with everything finished. `docs.rs` drops which heading an item is
+  under, so the tab can't say which milestone it belongs to.
+- Projects are read again when the window comes to the front, with ⌘R and after a few actions in the app, not while an
+  agent works in Sidestack's own terminal. So the tab goes stale exactly then. `watch_agents` in `state.rs` already looks
+  every 4 seconds and could notice.
+- Few projects have a plan with checkboxes. Others use headings like "Done", or plain lists that say nothing about
+  progress. Plans two folders deep aren't found.
+- omp keeps its todo list in the transcript (`toolResult` of `todo`, `details.phases`), opencode in its table `todo`.
+  Claude Code has no list by default on models after Opus 4.7, Sonnet 4.6 and Haiku 4.5.
+
+Still to hear from the user: how the terminal works with a real agent for a day and through an update, and how the tabs of
+milestone 5 work.
 
 ## Milestone 1: a real Mac app
 
