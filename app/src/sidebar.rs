@@ -1,0 +1,278 @@
+//! The project list: by activity, or in the user's own groups.
+
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use rune::{El, Icon, Key, KeyEvent, PayloadHover, Tx, icon, row};
+use rune_kit::shell::{RowStatus, Sidebar, SidebarRow, SidebarSection};
+use rune_kit::{
+    ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem, SegmentedControl, Spinner, TextInput,
+    glyphs,
+};
+use sidestack_core::Facts;
+use sidestack_core::agents::{Agent, State};
+use sidestack_core::arrangement::{Arrangement, Section};
+use sidestack_core::describe::{ago, risks, running};
+
+use crate::state::{App, Naming};
+use crate::view::small;
+
+/// Seconds for which it is news that an agent has finished. Some stay open for weeks after.
+const NEWS: i64 = 86_400;
+/// In the style of the kit's circled check and cross.
+static QUESTION: Icon = Icon {
+    name: "question",
+    view: 16.0,
+    body: r#"<circle cx="8" cy="8" r="6.5" stroke="currentColor"/><path d="M6.25 6.5C6.25 5.5 7 4.75 8 4.75S9.75 5.5 9.75 6.4C9.75 7.6 8 7.75 8 9M8 10.75V11.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
+static MORE: Icon = Icon {
+    name: "more",
+    view: 16.0,
+    body: r#"<circle cx="3.5" cy="8" r="1.1" fill="currentColor"/><circle cx="8" cy="8" r="1.1" fill="currentColor"/><circle cx="12.5" cy="8" r="1.1" fill="currentColor"/>"#,
+};
+
+/// A project on its way to a group, by key.
+struct Dragged(String);
+
+pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
+    let mut sidebar = Sidebar::new().label("Projects");
+    let projects = s.projects.as_deref().unwrap_or_default();
+    let arrangement = s.arrangement.as_ref().filter(|_| !projects.is_empty());
+    if let Some(arrangement) = arrangement {
+        sidebar = sidebar.header(switch(arrangement, k));
+        project_menu(s, arrangement, k, layer);
+    }
+    let Some(arrangement) = arrangement.filter(|a| a.by_group) else {
+        for group in projects.chunk_by(|a, b| a.status == b.status) {
+            let mut title = group[0].status.label().to_owned();
+            title[..1].make_ascii_uppercase();
+            let rows = group.iter().map(|facts| project(s, facts, k));
+            sidebar = sidebar.section(SidebarSection::new(title).rows(rows));
+        }
+        return sidebar.build(k);
+    };
+    let mut new =
+        matches!(s.naming, Some(Naming::New { .. })).then(|| name_field(s, k).key("new-group-name"));
+    for (section, projects) in arrangement.sections(projects) {
+        if matches!(section, Section::Folder(_)) {
+            // Where the new group will be.
+            sidebar = new.take().into_iter().fold(sidebar, Sidebar::child);
+        }
+        sidebar = sidebar.child(part(s, arrangement, section, &projects, k, layer));
+    }
+    new.into_iter().fold(sidebar, Sidebar::child).build(k)
+}
+
+/// Chooses between the two ways to show the list.
+fn switch(arrangement: &Arrangement, k: &Kit) -> El {
+    let by_group = arrangement.by_group;
+    let control = SegmentedControl::new(&["Activity", "Groups"], Some(usize::from(by_group)))
+        .label("Show projects by")
+        .key("arrange")
+        .segment_key(0, "by-activity")
+        .segment_key(1, "by-group")
+        .on_pick(|s: &mut App, picked, _: &mut Tx| s.arrange(|a| a.by_group = picked == 1))
+        .build(k);
+    let new = by_group.then(|| {
+        icon_button(&glyphs::PLUS, "New group", |s| s.start_naming(Naming::New { project: None }), k)
+            .key("new-group")
+    });
+    row().w_full().items_center().gap(6.0).child(control.grow(1.0).min_w(0.0)).children(new)
+}
+
+fn icon_button(icon: &'static Icon, label: &str, press: impl Fn(&mut App) + 'static, k: &Kit) -> El {
+    IconButton::new(icon)
+        .variant(IconButtonVariant::GhostMuted)
+        .control_size(ControlSize::Small)
+        .label(label)
+        .help(label)
+        .on_press(press)
+        .build(k)
+}
+
+/// A group or a folder with its projects. Projects can be dropped on it.
+fn part(
+    s: &App,
+    arrangement: &Arrangement,
+    section: Section,
+    projects: &[&Arc<Facts>],
+    k: &Kit,
+    layer: &mut Vec<El>,
+) -> El {
+    let title = section.title().to_owned();
+    let closed = arrangement.is_closed(&section);
+    let rows = projects.iter().map(|facts| project(s, facts, k).drag_payload(Dragged(facts.project.key())));
+    let mut part = SidebarSection::new(title.clone()).collapsed(closed).rows(rows).on_toggle({
+        let section = section.clone();
+        move |s: &mut App, _: &mut Tx| s.arrange(|a| a.toggle(&section))
+    });
+    if closed {
+        part = part.count(projects.len());
+    }
+    let mut key = format!("folder-{title}");
+    if let Section::Group(name) = &section {
+        key = format!("group-{title}");
+        if projects.is_empty() && !closed {
+            part = part.row(small("Drag projects here, or right-click one.", k).px(8.0).py(4.0));
+        }
+        part = part.action(group_menu(s, arrangement, name, k, layer));
+    }
+    let mut part = part.key(key).build(k).radius(k.radius.md);
+    if s.drop.as_ref() == Some(&section) {
+        part = part.fill(k.c.hover);
+    }
+    if s.naming.as_ref().is_some_and(|n| matches!(n, Naming::Rename(name) if *name == title)) {
+        part = row().w_full().child(name_field(s, k)).key("rename-group");
+    }
+    let over = section.clone();
+    part.on_payload_hover(move |s: &mut App, hover: &PayloadHover, _| {
+        if hover.over() {
+            s.drop = Some(over.clone());
+        } else if s.drop.as_ref() == Some(&over) {
+            // The next one may have been entered already.
+            s.drop = None;
+        }
+    })
+    .on_payload_drop_as(move |s: &mut App, Dragged(project): &Dragged, _, _| {
+        let group = match &section {
+            Section::Group(name) => Some(name.as_str()),
+            Section::Folder(_) => None,
+        };
+        s.arrange(|a| a.put(project, group));
+    })
+}
+
+fn name_field(s: &App, k: &Kit) -> El {
+    TextInput::new(&s.name)
+        .label("Group name")
+        .placeholder("Group name")
+        .width(None)
+        .on_edit(|s: &mut App| &mut s.name)
+        .on_submit(|s: &mut App, _: &mut Tx| s.finish_naming())
+        .on_blur(|s: &mut App, _: &mut Tx| s.finish_naming())
+        .on_key_preview(|s: &mut App, event: &KeyEvent, _| {
+            let cancel = event.key == Key::Escape;
+            if cancel {
+                s.naming = None;
+            }
+            cancel
+        })
+        .build(k)
+}
+
+/// The button with what can be done to a group.
+fn group_menu(s: &App, arrangement: &Arrangement, name: &str, k: &Kit, layer: &mut Vec<El>) -> El {
+    let open = s.group_menu.as_deref() == Some(name);
+    let act = |act: fn(&mut App, &str)| {
+        let name = name.to_owned();
+        move |s: &mut App| {
+            s.group_menu = None;
+            act(s, &name);
+        }
+    };
+    let trigger = {
+        let name = name.to_owned();
+        let press = move |s: &mut App| s.group_menu = (!open).then(|| name.clone());
+        icon_button(&MORE, "Change group", press, k)
+    };
+    let first = arrangement.groups().next() == Some(name);
+    let last = arrangement.groups().last() == Some(name);
+    let rename = act(|s, name| s.start_naming(Naming::Rename(name.to_owned())));
+    let up = act(|s, name| s.arrange(|a| a.shift(name, true)));
+    let down = act(|s, name| s.arrange(|a| a.shift(name, false)));
+    let remove = act(|s, name| s.arrange(|a| a.remove(name)));
+    Menu::new(format!("group-menu-{name}"))
+        .trigger(trigger)
+        .open(open)
+        .on_close(|s: &mut App| s.group_menu = None)
+        .item(MenuItem::new("Rename").key("rename").on_select(rename))
+        .item(MenuItem::new("Move up").key("move-up").disabled(first).on_select(up))
+        .item(MenuItem::new("Move down").key("move-down").disabled(last).on_select(down))
+        .separator()
+        .item(MenuItem::new("Remove group").key("remove-group").on_select(remove))
+        .build(k, layer)
+}
+
+/// Opened with the right mouse button on a project.
+fn project_menu(s: &App, arrangement: &Arrangement, k: &Kit, layer: &mut Vec<El>) {
+    let Some((project, at)) = &s.project_menu else { return };
+    let current = arrangement.group_of(project);
+    let put = |group: Option<&str>| {
+        let (project, group) = (project.clone(), group.map(str::to_owned));
+        move |s: &mut App| {
+            s.project_menu = None;
+            s.arrange(|a| a.put(&project, group.as_deref()));
+        }
+    };
+    let mut menu = Menu::new("project-menu")
+        .at(at.x, at.y)
+        .open(true)
+        .on_close(|s: &mut App| s.project_menu = None)
+        .group_label("Group");
+    for group in arrangement.groups() {
+        let item = MenuItem::new(group).key(format!("to-group-{group}")).radio(current == Some(group));
+        menu = menu.item(item.on_select(put(Some(group))));
+    }
+    if arrangement.groups().len() > 0 {
+        let none = MenuItem::new("None").key("to-no-group").radio(current.is_none());
+        menu = menu.item(none.on_select(put(None))).separator();
+    }
+    let project = project.clone();
+    menu.item(MenuItem::new("New group…").key("to-new-group").on_select(move |s: &mut App| {
+        s.project_menu = None;
+        s.start_naming(Naming::New { project: Some(project.clone()) });
+    }))
+    .build_overlay(k, layer);
+}
+
+fn project(s: &App, facts: &Facts, k: &Kit) -> El {
+    let key = facts.project.key();
+    let agents: Vec<_> = s.agents.iter().filter(|a| a.project == key).collect();
+    let mut about = vec![facts.project.group.clone()];
+    about.extend(risks(facts));
+    let mut item = SidebarRow::new(facts.project.name.clone());
+    // Agents come sorted: the one that needs the user most is marked at the edge.
+    let mut states: Vec<State> = agents.iter().filter(|a| !is_old_news(a, s.now)).map(|a| a.state).collect();
+    states.dedup();
+    let mut marks = states.into_iter().filter_map(|state| mark(state, k));
+    if let Some(first) = marks.next() {
+        item = item.status(RowStatus::Other(first));
+    }
+    let others: Vec<El> = marks.collect();
+    if !others.is_empty() {
+        item = item.trailing(row().gap(6.0).children(others.into_iter().rev()));
+    }
+    let agents: Vec<String> = agents.iter().map(|agent| running(agent, s.now)).collect();
+    let agents = agents.join("\n");
+    let last = ago(facts.last_activity, s.now);
+    let last = last.trim_end_matches(" ago");
+    let (select, menu) = (key.clone(), key.clone());
+    item.subtitle(about.join(" · "))
+        .detail(last)
+        .selected(s.selected.as_ref() == Some(&key))
+        .on_select(move |s: &mut App, _: &mut Tx| s.select(select.clone()))
+        .build(k)
+        .on_secondary_press(move |s: &mut App, at, _| s.project_menu = Some((menu.clone(), at)))
+        // Read out instead of the mark, which has no words.
+        .description(format!("{last}\n{agents}").trim_end())
+        .help(agents)
+        .key(key)
+}
+
+fn is_old_news(agent: &Agent, now: Timestamp) -> bool {
+    agent.state == State::Done && agent.since.is_some_and(|t| now.as_second() - t.as_second() > NEWS)
+}
+
+/// Shows what an agent is doing or how it ended. `None` when there is nothing to report.
+fn mark(state: State, k: &Kit) -> Option<El> {
+    let size = k.text_size(14.0);
+    let (shape, color) = match state {
+        // Agents work for hours. The usual 30 frames a second take 4 % of a processor core.
+        State::Working => return Some(Spinner::new().size(size).color(k.c.icon_muted).fps(12.0).build(k)),
+        State::Waiting => (&QUESTION, k.c.warning.icon),
+        State::Failed => (&glyphs::CIRCLE_X, k.c.danger.icon),
+        State::Done => (&glyphs::CIRCLE_CHECK, k.c.success.icon),
+        State::Idle | State::Unknown => return None,
+    };
+    Some(icon(shape, size).color(color))
+}

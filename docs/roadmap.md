@@ -37,10 +37,12 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Milestone 6 is built and installed: a Terminal tab, with programs in tmux. Tested end to end with stand-ins and
   drawn with nvim and a shell on a real project. The user chose it as their terminal and likes the split and ⌘J.
 - Milestone 7 is done: marks in the project list for what agents are doing. The user says they look good.
+- Milestone 8 is built and installed: folders in the settings, and a second view of the list with the user's own groups.
+  Tested in the window and end to end, and drawn with the user's real projects. The user hasn't tried it yet.
 - The repository is on GitHub and public: keep private details of the user and their projects out of it.
 
-**Next:** hear how the terminal works with a real agent for a day and through an update, and how the tabs of
-milestone 5 work. No milestone is planned after 7: ask the user what comes next.
+**Next:** hear how groups and folders work for the user. Also how the terminal works with a real agent for a day and
+through an update, and how the tabs of milestone 5 work. No milestone is planned after 8: ask the user what comes next.
 
 ## Milestone 1: a real Mac app
 
@@ -223,8 +225,8 @@ Planned behavior, told to the user:
 
 Done when: the user knows from the list alone which agent to go to.
 
-Pointers: `crates/core/src/turns.rs` reads how the last turn ended, `agents.rs` asks for it, `mark` in `app/src/view.rs`
-draws it.
+Pointers: `crates/core/src/turns.rs` reads how the last turn ended, `agents.rs` asks for it, `mark` in
+`app/src/sidebar.rs` draws it.
 
 Found out (2026-12-23):
 
@@ -237,6 +239,26 @@ Found out (2026-12-23):
 - To see an agent in every state without using the user's limit, give it a stand-in LLM: `ANTHROPIC_BASE_URL` for
   Claude Code, a provider in the config for opencode, each with a home folder of its own.
 
+## Milestone 8: organize projects
+
+After this, the user decides which folders Sidestack looks in, and sorts projects into groups of their own.
+
+- [x] The settings list the folders, add others with the system's folder picker and remove them. A folder can hold
+      projects or be one
+- [x] Above the list, a switch between Activity, the list as it was, and Groups. The choice is remembered
+- [x] Groups: add, rename, move up and down, close, remove. Projects get in by dragging or with a right click
+- [x] Projects without a group are listed by folder, below the groups
+- [ ] The user finds their way with their own groups
+
+Done when: the user has added a folder and works with groups of their own.
+
+Pointers: `Places` in `crates/core/src/project.rs` knows where projects are, `arrangement.rs` keeps the groups,
+`app/src/sidebar.rs` draws both views.
+
+Found out: closing a menu or a text field leaves the focus on some button, which then reacts to a space. So `poll` in
+`app/src/state.rs` gives the keys back to the terminal. To draw the settings, let `main.rs` use `settings::view`
+for the main window for a moment.
+
 ## Later, not planned in detail
 
 - [ ] Sidestack inside Tern, as a plugin
@@ -246,7 +268,6 @@ Found out (2026-12-23):
 - [ ] A full-screen terminal interface on the same core
 - [ ] Linux: open a terminal (`crates/core/src/terminals.rs` only knows Mac apps), then try the app
 - [ ] Links in READMEs and briefings that open when clicked
-- [ ] Choosing the project folders in the settings; for now only in the config file
 
 ## Known problems
 
@@ -259,6 +280,7 @@ Found out (2026-12-23):
   with a lasting identity. Only a certificate would change that; the user has none.
 - Starting at login also opens the window. Rune can't tell a login start from a normal one.
 - Closing the app while a summary is being written loses that summary.
-- A session from a deleted folder whose name looks like a group, such as `techscene-x`, is opened before
-  it is recognized and dropped.
+- Agents name a project's transcript folder after its path, with `/` and `-` looking the same. With `my-app` in the
+  settings, sessions of `my/app` are opened before they are recognized and dropped. With `my` in the settings and `my-app`
+  beside it, those of `my/app` are missing.
 - Build files take several GB. `cargo clean` frees them; the next build takes a few minutes.

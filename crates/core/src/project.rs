@@ -1,11 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
+
+use crate::config::Config;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Project {
+    /// The folder it is in, by name.
     pub group: String,
     pub name: String,
     pub path: PathBuf,
@@ -17,26 +20,121 @@ impl Project {
     }
 }
 
-/// Every visible folder directly under each group, sorted by name within its group.
-pub fn discover(root: &Path, groups: &[String]) -> Result<Vec<Project>> {
-    let mut projects = Vec::new();
-    for group in groups {
-        let dir = root.join(group);
-        let start = projects.len();
-        let entries = match fs::read_dir(&dir) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            entries => entries.with_context(|| format!("can't read {}", dir.display()))?,
-        };
-        for entry in entries {
-            let path = entry?.path();
-            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            if !name.starts_with('.') && path.is_dir() {
-                projects.push(Project { group: group.clone(), name, path });
+/// Where the user has projects. Nothing outside is read.
+#[derive(Debug)]
+pub struct Places(Vec<Place>);
+
+#[derive(Debug)]
+struct Place {
+    path: PathBuf,
+    /// The group of its projects.
+    group: String,
+    /// Whether it is a project itself, instead of holding them.
+    alone: bool,
+}
+
+impl Places {
+    /// Fails when a place is inside another one: its projects would be there twice.
+    pub fn new(config: &Config, home: &Path) -> Result<Places> {
+        let folders = config.folders.iter().map(|text| (text, false));
+        let projects = config.projects.iter().map(|text| (text, true));
+        let mut listed: Vec<(&str, Place)> = Vec::new();
+        // The folder behind each group. Two of the same name get longer names, to tell them apart.
+        let mut groups: Vec<(PathBuf, String)> = Vec::new();
+        for (text, alone) in folders.chain(projects) {
+            let path = expand(text, home);
+            ensure!(
+                path.is_absolute() && path.file_name().is_some(),
+                "{text:?} can't be used: name a folder"
+            );
+            for (other, place) in &listed {
+                if path == place.path {
+                    bail!("{text} is already there");
+                } else if path.starts_with(&place.path) {
+                    bail!("{text} is inside {other}, which is already there");
+                } else if place.path.starts_with(&path) {
+                    bail!("{other}, which is already there, is inside {text}. Remove it first");
+                }
+            }
+            let dir = if alone { path.parent().unwrap_or(&path) } else { &path };
+            let known = groups.iter().find(|(known, _)| known == dir).map(|(_, group)| group.clone());
+            let group = known.unwrap_or_else(|| {
+                let mut parts = dir.iter().rev().map(|part| part.to_string_lossy());
+                let mut group = parts.next().unwrap_or_default().into_owned();
+                while groups.iter().any(|(_, taken)| *taken == group)
+                    && let Some(part) = parts.next()
+                {
+                    group = format!("{part}/{group}");
+                }
+                groups.push((dir.to_owned(), group.clone()));
+                group
+            });
+            listed.push((text, Place { path, group, alone }));
+        }
+        Ok(Places(listed.into_iter().map(|(_, place)| place).collect()))
+    }
+
+    /// With links resolved, as processes report their folder.
+    pub fn resolved(mut self) -> Places {
+        for place in &mut self.0 {
+            if let Ok(path) = place.path.canonicalize() {
+                place.path = path;
             }
         }
-        projects[start..].sort_by_cached_key(|p| p.name.to_lowercase());
+        self
     }
-    Ok(projects)
+
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.0.iter().map(|place| place.path.as_path())
+    }
+
+    /// Every project there is, sorted by name within its folder. Hidden folders are none.
+    pub fn projects(&self) -> Result<Vec<Project>> {
+        let mut projects = Vec::new();
+        for place in &self.0 {
+            if place.alone {
+                projects.extend(self.project(&place.path).filter(|p| p.path.is_dir()));
+                continue;
+            }
+            let start = projects.len();
+            let entries = match fs::read_dir(&place.path) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                entries => entries.with_context(|| format!("can't read {}", place.path.display()))?,
+            };
+            for entry in entries {
+                let project = self.project(&entry?.path());
+                projects.extend(project.filter(|p| !p.name.starts_with('.') && p.path.is_dir()));
+            }
+            projects[start..].sort_by_cached_key(|p| p.name.to_lowercase());
+        }
+        Ok(projects)
+    }
+
+    /// The project `path` belongs to, whether or not it still exists.
+    pub fn project(&self, path: &Path) -> Option<Project> {
+        self.0.iter().find_map(|place| {
+            let below = path.strip_prefix(&place.path).ok()?;
+            let path = if place.alone { place.path.clone() } else { place.path.join(below.iter().next()?) };
+            let name = path.file_name()?.to_string_lossy().into_owned();
+            Some(Project { group: place.group.clone(), name, path })
+        })
+    }
+}
+
+/// `text` as a path; a leading `~/` is the home folder.
+pub fn expand(text: &str, home: &Path) -> PathBuf {
+    match text.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => PathBuf::from(text),
+    }
+}
+
+/// The opposite of [`expand`].
+pub fn shorten(path: &Path, home: &Path) -> String {
+    match path.strip_prefix(home) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
 }
 
 /// Finds a project by `name` or `group/name`, ignoring case.

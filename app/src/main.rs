@@ -1,6 +1,7 @@
 mod outside;
 mod placement;
 mod settings;
+mod sidebar;
 mod split;
 mod state;
 mod tabs;
@@ -109,7 +110,7 @@ mod tests {
     use std::time::{Duration, Instant};
     use std::{fs, thread};
 
-    use rune::{Env, Runtime, TrayItem};
+    use rune::{Env, Key, Mods, Runtime, TrayItem};
     use serde_json::{Value, json};
     use sidestack_core::agents::{Agent, Place, State};
     use sidestack_core::config::{Day, Provider};
@@ -232,6 +233,42 @@ mod tests {
                 thread::sleep(Duration::from_millis(5));
             }
             self.opened().pop().unwrap()
+        }
+
+        /// Lets menus and fields appear or fade.
+        fn settle(&mut self) {
+            for _ in 0..60 {
+                self.rt.frame(1.0 / 60.0);
+            }
+        }
+
+        fn choose(&mut self, menu: &str, item: &str) {
+            self.click(&format!("{menu}-trigger"));
+            self.settle();
+            self.click(item);
+            self.settle();
+        }
+
+        fn press(&mut self, key: Key) {
+            self.rt.key(KeyEvent { key, mods: Mods::default() });
+            self.settle();
+        }
+
+        fn write(&mut self, text: &str) {
+            self.press(Key::Text(text.into()));
+        }
+
+        fn drag(&mut self, from: &str, to: &str) {
+            let (x, y) = self.rt.find(from).unwrap();
+            self.rt.pointer_down(x, y);
+            let (to_x, to_y) = self.rt.find(to).unwrap();
+            for step in 1..=10 {
+                let share = step as f32 / 10.0;
+                self.rt.pointer_move(x + (to_x - x) * share, y + (to_y - y) * share);
+                self.rt.frame(1.0 / 60.0);
+            }
+            self.rt.pointer_up(to_x, to_y);
+            self.settle();
         }
 
         fn shows(&self, text: &str) -> bool {
@@ -409,6 +446,69 @@ mod tests {
     }
 
     #[test]
+    fn projects_are_put_into_groups_by_menu_and_by_dragging() {
+        let mut window = Window::open(REPLY, RECORD);
+        let file = window.home.path().join("data/arrangement.json");
+        let groups = |w: &Window| {
+            let arrangement = w.rt.state.arrangement.as_ref().unwrap();
+            let of = |project| arrangement.group_of(project).map(str::to_owned);
+            (of("personal/zeta"), of("playground/alpha"))
+        };
+        let some = |name: &str| Some(name.to_owned());
+        assert!(window.rt.find("folder-personal").is_none(), "the list starts by activity");
+
+        // From the menu of a project, into a group that doesn't exist yet.
+        let (x, y) = window.rt.find("personal/zeta").unwrap();
+        window.rt.secondary_down(x, y);
+        window.rt.secondary_up(x, y);
+        window.settle();
+        window.click("to-new-group");
+        window.settle();
+        window.write("Work");
+        window.press(Key::Enter);
+        assert_eq!(groups(&window), (some("Work"), None));
+        assert!(window.rt.find("folder-playground").is_some() && window.rt.find("folder-personal").is_none());
+        assert_eq!(window.rt.state.selected.as_deref(), Some("playground/alpha"), "typing selects nothing");
+
+        window.drag("playground/alpha", "group-Work");
+        assert_eq!(groups(&window), (some("Work"), some("Work")));
+        assert_eq!(window.rt.state.drop, None);
+        assert!(window.rt.find("folder-playground").is_none(), "a folder without projects isn't shown");
+
+        window.choose("group-menu-Work", "rename");
+        window.write("Home");
+        window.press(Key::Escape);
+        assert!(window.rt.find("group-Work").is_some(), "Escape keeps the name");
+        window.choose("group-menu-Work", "rename");
+        window.write("Home");
+        window.press(Key::Enter);
+        assert_eq!(groups(&window), (some("Home"), some("Home")));
+
+        window.click("new-group");
+        window.settle();
+        window.write("Later");
+        // Clicking elsewhere is enough.
+        window.click("tab-summary");
+        window.choose("group-menu-Later", "move-up");
+        let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        assert_eq!((&saved["groups"][0]["name"], &saved["by_group"]), (&json!("Later"), &json!(true)));
+
+        window.choose("group-menu-Home", "remove-group");
+        assert_eq!(groups(&window), (None, None));
+        window.click("by-activity");
+        window.settle();
+        assert!(window.rt.find("group-Later").is_none() && window.rt.find("personal/zeta").is_some());
+
+        fs::write(&file, "{").unwrap();
+        let sidestack =
+            Sidestack::new(Config::default(), window.home.path().into(), window.home.path().join("data"));
+        let mut state = App::new(Ok(sidestack), RECORD);
+        assert!(state.error.take().unwrap().contains("Can't read your groups"));
+        state.arrange(|a| a.by_group = true);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{", "what the user made isn't overwritten");
+    }
+
+    #[test]
     fn tabs_show_what_a_project_has() {
         let mut window = Window::open(REPLY, RECORD);
         let alpha = window.home.path().join("Projects/playground/alpha");
@@ -485,6 +585,42 @@ mod tests {
         let llm = &window.rt.state.config().unwrap().llm;
         assert_eq!((llm.provider, llm.allow_remote), (Provider::ClaudeCode, true));
         assert!(llm.command.ends_with("/claude"), "unrelated settings are kept");
+    }
+
+    #[test]
+    fn folders_with_projects_are_added_and_removed() {
+        let mut window = settings_window();
+        let home = window.home.path().to_owned();
+        fs::create_dir_all(home.join("code/one")).unwrap();
+        fs::create_dir_all(home.join("tool")).unwrap();
+        let keys = |s: &App| -> Vec<String> {
+            let mut keys: Vec<_> = s.projects.iter().flatten().map(|f| f.project.key()).collect();
+            keys.sort();
+            keys
+        };
+        let add = |window: &mut Window, button: &str, path: &str| {
+            window.click(button);
+            window.rt.resolve_file_dialog_files(Some(vec![home.join(path)])).unwrap();
+            window.settle();
+        };
+        add(&mut window, "add-folder", "code");
+        assert_eq!(saved(&window)["folders"].as_array().unwrap().last(), Some(&json!("~/code")));
+        add(&mut window, "add-project", "tool");
+        assert_eq!(saved(&window)["projects"], json!(["~/tool"]));
+        window.until("the new projects", |s| keys(s).len() == 4);
+        let tool = format!("{}/tool", window.home.path().file_name().unwrap().to_str().unwrap());
+        assert!(
+            keys(&window.rt.state).contains(&"code/one".to_owned()) && keys(&window.rt.state).contains(&tool)
+        );
+
+        add(&mut window, "add-project", "code/one");
+        assert!(window.shows("~/code/one is inside ~/code"));
+        assert_eq!(saved(&window)["projects"], json!(["~/tool"]));
+
+        window.click("remove-~/code");
+        window.until("the folder to go", |s| keys(s).len() == 3);
+        assert!(window.home.path().join("code/one").exists());
+        assert!(window.rt.find("settings-problem").is_none());
     }
 
     #[test]

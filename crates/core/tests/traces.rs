@@ -9,6 +9,7 @@ use std::thread;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde_json::{Value, json};
+use sidestack_core::arrangement::{Arrangement, Section};
 use sidestack_core::config::{Day, Provider, Reminder};
 use sidestack_core::describe::{Event, timeline};
 use sidestack_core::git::{Commit, Git};
@@ -86,6 +87,113 @@ fn only_visible_folders_in_the_groups_are_projects() {
     }
     let keys: Vec<String> = world.sidestack.projects().unwrap().iter().map(Project::key).collect();
     assert_eq!(keys, ["personal/Alpha", "personal/zeta"]);
+}
+
+#[test]
+fn projects_can_be_anywhere_the_user_says() {
+    let mut world = World::new();
+    for file in ["code/apps/one/a", "code/tool/a", "old/apps/two/a", "code/my/app/a", "code/my-app/a"] {
+        world.write(file, "a");
+    }
+    world.sidestack.config.folders = vec!["~/code/apps".into(), "~/old/apps".into(), "~/nowhere".into()];
+    world.sidestack.config.projects =
+        vec!["~/code/tool".into(), "~/code/my-app".into(), "~/code/gone".into()];
+    let home = world.dir.path().to_owned();
+    let session = |world: &World, path: &str| {
+        let folder: String =
+            home.join(path).to_str().unwrap().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let line = |role: &str| {
+            json!({"type": role, "timestamp": "2026-01-02T10:00:00Z", "cwd": home.join(path),
+                   "message": {"role": role, "content": format!("About {path}")}})
+        };
+        let text = format!("{}\n{}\n", line("user"), line("assistant"));
+        world.write(&format!(".claude/projects/{folder}/{}.jsonl", path.replace('/', "_")), &text);
+    };
+    for path in ["code/tool", "code/my-app", "code/my/app", "code/gone/src", "code/other"] {
+        session(&world, path);
+    }
+    let shown = |world: &World| -> Vec<(String, Vec<String>)> {
+        let mut all: Vec<_> = world
+            .scan()
+            .into_iter()
+            .map(|f| (f.project.key(), f.sessions.into_iter().map(|s| s.closing).collect()))
+            .collect();
+        all.sort();
+        all
+    };
+    let about = |path: &str| vec![format!("About {path}")];
+    assert_eq!(
+        shown(&world),
+        [
+            ("apps/one".into(), vec![]),
+            ("code/gone".into(), about("code/gone/src")),
+            ("code/my-app".into(), about("code/my-app")),
+            ("code/tool".into(), about("code/tool")),
+            ("old/apps/two".into(), vec![]),
+        ],
+    );
+    // `my/app` looks like `my-app`, so its session was opened and dropped before. Now it is wanted.
+    world.sidestack.config.folders = vec!["~/code/my".into()];
+    world.sidestack.config.projects = vec!["~/code/my-app".into()];
+    let both = [("code/my-app".into(), about("code/my-app")), ("my/app".into(), about("code/my/app"))];
+    assert_eq!(shown(&world), both);
+
+    for (folders, projects, why) in [
+        (vec!["~/code", "~/code/"], vec![], "already there"),
+        (vec!["~/code"], vec!["~/code/tool"], "~/code/tool is inside ~/code"),
+        (vec!["~/code/apps", "~/code"], vec![], "Remove it first"),
+        (vec!["code"], vec![], "name a folder"),
+        (vec!["/"], vec![], "name a folder"),
+    ] {
+        world.sidestack.config.folders = folders.into_iter().map(String::from).collect();
+        world.sidestack.config.projects = projects.into_iter().map(String::from).collect();
+        let error = world.sidestack.projects().unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+    }
+}
+
+#[test]
+fn the_users_groups_come_first_and_the_rest_is_listed_by_folder() {
+    let world = World::new();
+    for project in ["personal/a", "personal/b", "playground/c", "playground/d"] {
+        world.write(&format!("Projects/{project}/file"), "");
+    }
+    let all = world.scan();
+    let sections = |arrangement: &Arrangement| -> Vec<String> {
+        let sections = arrangement.sections(&all).into_iter().map(|(section, projects)| {
+            let mut names: Vec<&str> = projects.iter().map(|f| f.project.name.as_str()).collect();
+            names.sort();
+            format!("{}: {}", section.title(), names.join(" "))
+        });
+        sections.collect()
+    };
+    let mut arrangement = Arrangement::load(world.sidestack.data()).unwrap();
+    assert_eq!(sections(&arrangement), ["personal: a b", "playground: c d"]);
+    arrangement.put("personal/a", Some("Work"));
+    arrangement.put("playground/c", Some("Work"));
+    arrangement.put("personal/gone", Some("Work"));
+    arrangement.add("Later");
+    assert_eq!(sections(&arrangement), ["Work: a c", "Later: ", "personal: b", "playground: d"]);
+
+    arrangement.put("personal/a", Some("Later"));
+    arrangement.put("playground/c", None);
+    arrangement.shift("Later", true);
+    arrangement.shift("Later", true);
+    arrangement.rename("Later", "Soon").unwrap();
+    assert!(arrangement.rename("Soon", "Work").is_err());
+    let (group, folder) = (Section::Group("Soon".into()), Section::Folder("personal".into()));
+    arrangement.toggle(&group);
+    arrangement.toggle(&folder);
+    arrangement.save(world.sidestack.data()).unwrap();
+    let mut arrangement = Arrangement::load(world.sidestack.data()).unwrap();
+    assert_eq!(sections(&arrangement), ["Soon: a", "Work: ", "personal: b", "playground: c d"]);
+    assert!(arrangement.is_closed(&group) && arrangement.is_closed(&folder));
+    assert_eq!(
+        (arrangement.group_of("personal/a"), arrangement.group_of("personal/b")),
+        (Some("Soon"), None)
+    );
+    arrangement.remove("Soon");
+    assert_eq!(sections(&arrangement), ["Work: ", "personal: a b", "playground: c d"]);
 }
 
 #[test]
@@ -639,7 +747,7 @@ fn changing_a_setting_keeps_the_rest_of_the_file() {
     let world = World::new();
     let file = world.write(
         "dotfiles/config.json",
-        r#"{"groups": ["mine"], "llm": {"model": "m", "allow_remote": true}}"#,
+        r#"{"folders": ["~/mine"], "llm": {"model": "m", "allow_remote": true}}"#,
     );
     let link = world.dir.path().join(".config/sidestack/config.json");
     fs::create_dir_all(link.parent().unwrap()).unwrap();
@@ -649,17 +757,21 @@ fn changing_a_setting_keeps_the_rest_of_the_file() {
     let changes = json!({"reminder": {"day": "monday", "time": "09:30"}, "llm": {"model": null}});
     let config = world.sidestack.change_config(changes).unwrap().config;
     assert_eq!((config.reminder.day, config.reminder.time_label().as_str()), (Day::Monday, "09:30"));
-    assert_eq!((&config.groups[..], config.llm.allow_remote), (&["mine".to_owned()][..], true));
+    assert_eq!((&config.folders[..], config.llm.allow_remote), (&["~/mine".to_owned()][..], true));
     assert_eq!(config.llm.model, Config::default().llm.model);
     let written: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(
         written,
-        json!({"groups": ["mine"], "llm": {"allow_remote": true}, "reminder": {"day": "monday", "time": "09:30"}})
+        json!({"folders": ["~/mine"], "llm": {"allow_remote": true}, "reminder": {"day": "monday", "time": "09:30"}})
     );
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
 
     let before = fs::read_to_string(&file).unwrap();
-    for bad in [json!({"reminder": {"time": "25:00"}}), json!({"reminder": {"day": "someday"}})] {
+    for bad in [
+        json!({"reminder": {"time": "25:00"}}),
+        json!({"reminder": {"day": "someday"}}),
+        json!({"projects": ["~/mine/app"]}),
+    ] {
         assert!(world.sidestack.change_config(bad).is_err());
     }
     assert_eq!(fs::read_to_string(&file).unwrap(), before);

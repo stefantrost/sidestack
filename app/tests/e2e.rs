@@ -337,6 +337,33 @@ fn an_agent_already_in_tmux_shows_in_the_tab_and_takes_the_mouse_and_clipboard()
 }
 
 #[test]
+fn a_groups_name_does_not_end_up_in_the_terminal() {
+    let world = World::new();
+    let _server = Tmux(&world);
+    world.write(".zshrc", "");
+    world.write(".bash_profile", "");
+    let window = world.play(vec![
+        json!({"t": 1.0, "key": "personal/app", "wait_s": 20}),
+        json!({"t": 1.5, "type": "key", "name": "j", "cmd": true}),
+        json!({"t": 2.0, "type": "move", "key": "terminal-below", "wait_s": 20}),
+        json!({"t": 4.0, "type": "type", "text": "echo "}),
+        json!({"t": 5.0, "type": "secondary-click", "key": "personal/app"}),
+        json!({"t": 5.5, "key": "to-new-group", "wait_s": 20}),
+        json!({"t": 6.0, "type": "move", "key": "new-group-name", "wait_s": 20}),
+        json!({"t": 6.5, "type": "type", "text": "Work"}),
+        json!({"t": 7.5, "type": "key", "name": "Enter"}),
+        json!({"t": 8.0, "type": "move", "key": "group-Work", "wait_s": 20}),
+        // Without another click, the terminal has the keys again.
+        json!({"t": 8.5, "type": "type", "text": "on >> ~/calls"}),
+        json!({"t": 9.5, "type": "key", "name": "Enter"}),
+    ]);
+    world.expect(window, &["on".into()]);
+    let file = world.path("Library/Application Support/sidestack/arrangement.json");
+    let saved: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!(saved["groups"], json!([{"name": "Work", "closed": false, "projects": ["personal/app"]}]));
+}
+
+#[test]
 fn the_split_shows_each_projects_shell_next_to_its_page() {
     let world = World::new();
     let _server = Tmux(&world);

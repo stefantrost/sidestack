@@ -24,8 +24,8 @@ In the app, ⌘, opens the settings. They are kept in `~/.config/sidestack/confi
 edit by hand; the app reads it when it starts. These are the defaults:
 
     {
-      "root": "~/Projects",
-      "groups": ["personal", "playground", "techscene"],
+      "folders": ["~/Projects/personal", "~/Projects/playground", "~/Projects/techscene"],
+      "projects": [],
       "llm": {
         "provider": "openai",
         "base_url": "http://localhost:1234/v1",
@@ -45,7 +45,13 @@ show them elsewhere with `tmux attach`. Links open with ⌘ and a click.
 
 ⌘J, or one of the two buttons at the top right, shows the terminal below or beside the page.
 
-Every folder directly inside a group is a project. To have Claude write the summaries with your Claude
+Every folder directly inside one of `folders` is a project, and so is each of `projects` itself. Sidestack reads
+nothing outside them. You can add and remove both in the settings.
+
+The list shows projects by activity, or in your own groups: choose **Groups** above it, then drag projects into a
+group or right-click them. Projects without a group are listed by the folder they are in.
+
+To have Claude write the summaries with your Claude
 Code login (never with an API key), set `"provider": "claude-code"`, `"model": "claude-sonnet-5-6"` and `"allow_remote": true`.
 Summaries then send session excerpts, commit messages, names of uncommitted files, plans and docs to
 Anthropic. What looks like a password or key is removed first, but that can miss some.

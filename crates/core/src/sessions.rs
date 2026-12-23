@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
 use crate::databases::Database;
+use crate::project::Places;
 use crate::{store, text};
 
 const PROMPTS: usize = 6;
@@ -89,6 +90,9 @@ impl Session {
 #[derive(Default, Serialize, Deserialize)]
 struct Archive {
     version: u32,
+    /// The folders that were searched.
+    #[serde(default)]
+    folders: Vec<PathBuf>,
     transcripts: BTreeMap<PathBuf, Entry>,
 }
 
@@ -96,21 +100,27 @@ struct Archive {
 struct Entry {
     modified: u64,
     size: u64,
-    /// `None` when the transcript holds nothing of interest.
+    /// `None` when the transcript holds nothing of interest, or is from another folder.
     session: Option<Session>,
 }
 
-/// Sessions run inside one of the groups, newest first, forks of one session merged.
-pub fn load(home: &Path, root: &Path, groups: &[String], data: &Path) -> Result<Vec<Session>> {
+/// Sessions run inside one of the places, newest first, forks of one session merged.
+pub fn load(home: &Path, places: &Places, data: &Path) -> Result<Vec<Session>> {
     let file = data.join("sessions.json");
     let mut archive: Archive = store::read(&file)?.unwrap_or_default();
     let outdated = archive.version != VERSION;
     let mut changed = outdated;
-    let scope: Vec<PathBuf> = groups.iter().map(|g| root.join(g)).collect();
-    let others: Vec<PathBuf> = match fs::read_dir(root) {
-        Ok(entries) => entries.flatten().map(|e| e.path()).filter(|p| !scope.contains(p)).collect(),
-        Err(_) => Vec::new(),
-    };
+    let scope: Vec<PathBuf> = places.paths().map(Path::to_owned).collect();
+    if archive.folders != scope {
+        // What was from another folder may now be of interest.
+        archive.transcripts.retain(|_, entry| entry.session.is_some());
+        archive.folders = scope.clone();
+        changed = true;
+    }
+    let parents: BTreeSet<&Path> = scope.iter().filter_map(|dir| dir.parent()).collect();
+    let beside = parents.into_iter().filter_map(|dir| fs::read_dir(dir).ok());
+    let others: Vec<PathBuf> =
+        beside.flat_map(|dir| dir.flatten().map(|e| e.path())).filter(|p| !scope.contains(p)).collect();
     for (tool, dir) in [
         (Tool::Claude, home.join(".claude/projects")),
         (Tool::Omp, home.join(".omp/agent/sessions")),
@@ -225,7 +235,7 @@ fn merge_forks(sessions: Vec<Session>) -> Vec<Session> {
 /// Transcripts in folders named after a working directory in scope, so that other projects'
 /// transcripts are never opened. Agents name the folder after the path with separators replaced,
 /// which makes `techscene-x` look like `techscene/x`: `others`, folders known to be out of scope,
-/// are left out. A look-alike that no longer exists is opened, then dropped by [`digest`].
+/// are left out. Any other look-alike is opened, then dropped by [`digest`].
 fn transcripts(dir: &Path, home: &Path, scope: &[PathBuf], others: &[PathBuf]) -> Result<Vec<PathBuf>> {
     let encode = |path: &Path| -> String {
         let path = path.to_string_lossy();
@@ -246,8 +256,11 @@ fn transcripts(dir: &Path, home: &Path, scope: &[PathBuf], others: &[PathBuf]) -
         let folder = folder?;
         let name = folder.file_name().to_string_lossy().into_owned();
         let name = format!("{}-", name.trim_matches('-'));
-        let within = |prefixes: &[String]| prefixes.iter().any(|p| name.starts_with(p.as_str()));
-        if !within(&scope) || within(&others) || !folder.path().is_dir() {
+        // The longest one fits best: with `my-app` in scope, its transcripts aren't those of `my`.
+        let fit = |prefixes: &[String]| {
+            prefixes.iter().filter(|p| name.starts_with(p.as_str())).map(String::len).max()
+        };
+        if fit(&scope) <= fit(&others) || !folder.path().is_dir() {
             continue;
         }
         for file in fs::read_dir(folder.path())? {

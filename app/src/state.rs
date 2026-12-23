@@ -11,13 +11,18 @@ use std::time::Duration;
 use anyhow::Result;
 use jiff::{Timestamp, ZonedDateTime};
 use rune::login_item::{self, LoginItemError, LoginItemStatus};
-use rune::{AppHandle, KeyEvent, Tray, TrayItem, Tx, Waker, WindowHandle, WindowPlacement};
+use rune::{
+    AppHandle, KeyEvent, PointerPress, TextEdit, Tray, TrayItem, Tx, Waker, WindowHandle, WindowPlacement,
+};
 use rune_kit::shell::PaneState;
 use rune_notify::Permission;
 use serde_json::{Value, json};
+use sidestack_core::arrangement::Section;
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::sessions::{Session, Tool};
-use sidestack_core::{Agent, Briefing, Config, Facts, Sidestack, Status, Stored, Terminal, tmux};
+use sidestack_core::{
+    Agent, Arrangement, Briefing, Config, Facts, Sidestack, Status, Stored, Terminal, tmux,
+};
 
 use crate::outside::Outside;
 use crate::split::{self, Side, Split};
@@ -77,6 +82,8 @@ pub struct App {
     pub split: Split,
     /// Whether the terminal should get the keys with the next frame.
     focus_terminal: bool,
+    /// Whether a menu or a field had them in the last one.
+    keys_were_taken: bool,
     /// Whether the system is dark, as the window last saw it.
     pub dark: Cell<bool>,
     /// Key of the project shown.
@@ -102,6 +109,18 @@ pub struct App {
     pub notifications: Option<Permission>,
     /// The menu that is open, by key.
     pub open_select: Option<&'static str>,
+    /// How the project list is arranged. `None` when that can't be read, so that it isn't lost by
+    /// saving another one.
+    pub arrangement: Option<Arrangement>,
+    /// The project whose menu is open, by key, and where.
+    pub project_menu: Option<(String, PointerPress)>,
+    /// The group whose menu is open.
+    pub group_menu: Option<String>,
+    /// What the name being typed is for.
+    pub naming: Option<Naming>,
+    pub name: TextEdit,
+    /// The part of the list a project is dragged over.
+    pub drop: Option<Section>,
     /// The terminals installed.
     pub terminals: Vec<Terminal>,
     /// The coding agents installed, looked up with every scan.
@@ -124,6 +143,15 @@ pub struct App {
     waker: Option<Waker>,
 }
 
+/// Which group a name is typed for.
+pub enum Naming {
+    /// One to add, with this project in it.
+    New {
+        project: Option<String>,
+    },
+    Rename(String),
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Remind {
     Due,
@@ -141,6 +169,10 @@ impl App {
             error = Some(format!("Can't tell which reminders were sent: {e:#}"));
             Log::default()
         });
+        let arrangement =
+            sidestack.as_ref().map_or_else(|| Ok(Arrangement::default()), |s| Arrangement::load(s.data()));
+        let arrangement =
+            arrangement.map_err(|e| error = Some(format!("Can't read your groups: {e:#}"))).ok();
         let (outbox, inbox) = mpsc::channel();
         App {
             sidebar: PaneState::new(270.0).range(200.0, 420.0),
@@ -153,6 +185,7 @@ impl App {
             terminal_size: None,
             split: sidestack.as_ref().map(|s| split::load(s.data())).unwrap_or_default(),
             focus_terminal: false,
+            keys_were_taken: false,
             dark: Cell::new(true),
             selected: None,
             tab: Tab::default(),
@@ -166,6 +199,12 @@ impl App {
             handle: None,
             notifications: None,
             open_select: None,
+            arrangement,
+            project_menu: None,
+            group_menu: None,
+            naming: None,
+            name: TextEdit::default(),
+            drop: None,
             terminals: (outside.terminals)(),
             tools: Vec::new(),
             settings_problem: None,
@@ -200,8 +239,79 @@ impl App {
         self.sidestack.as_ref().map(|s| &s.config)
     }
 
-    pub fn config_path(&self) -> String {
-        self.sidestack.as_ref().map(|s| s.config_file().display().to_string()).unwrap_or_default()
+    /// The folder that `text` stands for in the config.
+    pub fn expand(&self, text: &str) -> PathBuf {
+        self.sidestack.as_ref().map(|s| s.expand(text)).unwrap_or_default()
+    }
+
+    /// Adds `paths` to those where projects are looked for: as projects themselves, or as folders
+    /// that hold them.
+    pub fn add_folders(&mut self, paths: &[PathBuf], projects: bool) {
+        let Some(sidestack) = &self.sidestack else { return };
+        let (name, known) = match projects {
+            true => ("projects", &sidestack.config.projects),
+            false => ("folders", &sidestack.config.folders),
+        };
+        let new = paths.iter().map(|path| sidestack.shorten(path));
+        let all: Vec<String> = known.iter().cloned().chain(new).collect();
+        self.change_settings(json!({name: all}));
+    }
+
+    /// Stops looking for projects there. Nothing in the folder changes.
+    pub fn remove_folder(&mut self, folder: &str) {
+        let Some(config) = self.config() else { return };
+        let without = |all: &[String]| all.iter().filter(|f| *f != folder).cloned().collect::<Vec<_>>();
+        let changes = json!({"folders": without(&config.folders), "projects": without(&config.projects)});
+        self.change_settings(changes);
+    }
+
+    /// Changes how the project list is arranged, and remembers it.
+    pub fn arrange(&mut self, change: impl FnOnce(&mut Arrangement)) {
+        self.try_arrange(|arrangement| {
+            change(arrangement);
+            Ok(())
+        });
+    }
+
+    fn try_arrange(&mut self, change: impl FnOnce(&mut Arrangement) -> Result<()>) {
+        let (Some(arrangement), Some(sidestack)) = (&mut self.arrangement, &self.sidestack) else { return };
+        let mut changed = arrangement.clone();
+        match change(&mut changed).and_then(|()| changed.save(sidestack.data())) {
+            Ok(()) => *arrangement = changed,
+            Err(e) => self.error = Some(format!("Can't arrange your projects: {e:#}")),
+        }
+    }
+
+    /// Shows a field for the name of a group.
+    pub fn start_naming(&mut self, naming: Naming) {
+        let name = match &naming {
+            Naming::New { .. } => {
+                // That's where the field is.
+                self.arrange(|a| a.by_group = true);
+                String::new()
+            }
+            Naming::Rename(name) => name.clone(),
+        };
+        self.name = TextEdit::new(name);
+        (self.name.anchor, self.name.focus, self.name.focused) = (0, self.name.text.len(), true);
+        self.naming = Some(naming);
+    }
+
+    /// Applies the name typed. Without one, nothing changes.
+    pub fn finish_naming(&mut self) {
+        let Some(naming) = self.naming.take() else { return };
+        let name = self.name.text.trim().to_owned();
+        if name.is_empty() {
+            return;
+        }
+        self.try_arrange(|arrangement| {
+            match naming {
+                Naming::New { project: Some(project) } => arrangement.put(&project, Some(&name)),
+                Naming::New { project: None } => drop(arrangement.add(&name)),
+                Naming::Rename(old) => arrangement.rename(&old, &name)?,
+            }
+            Ok(())
+        });
     }
 
     pub fn can_notify(&self) -> bool {
@@ -536,9 +646,15 @@ impl App {
         over || changed && self.terminal_is_shown()
     }
 
+    /// Whether a menu or a field gets what is typed.
+    fn keys_are_taken(&self) -> bool {
+        let menu = self.open_select.is_some() || self.project_menu.is_some() || self.group_menu.is_some();
+        menu || self.naming.is_some()
+    }
+
     /// Gives a key to the terminal while it is shown. Those with ⌘ stay with the app.
     pub fn terminal_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        if !self.terminal_is_shown() || self.open_select.is_some() {
+        if !self.terminal_is_shown() || self.keys_are_taken() {
             return false;
         }
         let Some(screen) = &mut self.screen else { return false };
@@ -567,7 +683,7 @@ impl App {
 
     /// Text of an input method, such as an accented letter.
     pub fn terminal_text(&mut self, text: &str) -> bool {
-        let shown = self.terminal_is_shown();
+        let shown = self.terminal_is_shown() && !self.keys_are_taken();
         let Some(screen) = self.screen.as_mut().filter(|_| shown) else { return false };
         screen.text(text);
         true
@@ -701,6 +817,11 @@ impl App {
         let changed = self.receive();
         if let Some(text) = self.screen.as_mut().and_then(Screen::copied) {
             tx.copy(text);
+        }
+        let taken = self.keys_are_taken();
+        if std::mem::replace(&mut self.keys_were_taken, taken) && !taken && self.terminal_is_shown() {
+            // Closing a menu or field leaves the focus on some button, which would react to a space.
+            self.focus_terminal = true;
         }
         if std::mem::take(&mut self.focus_terminal) {
             tx.focus(terminal::KEY, false);

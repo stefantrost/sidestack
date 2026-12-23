@@ -1,20 +1,16 @@
-use jiff::Timestamp;
-use rune::{Color, Cx, El, Icon, ScrollSpec, Tx, col, el, icon, row, text};
-use rune_kit::shell::{
-    INSPECTOR, RowStatus, Sidebar, SidebarRow, SidebarSection, SidebarToggle, SplitPane, SplitView, Toolbar,
-};
+use rune::{Color, Cx, El, Icon, ScrollSpec, Tx, col, el, row, text};
+use rune_kit::shell::{INSPECTOR, SidebarToggle, SplitPane, SplitView, Toolbar};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, Menu, MenuItem, Select,
-    SelectAppearance, SelectOption, Spinner, glyphs,
+    SelectAppearance, SelectOption, Spinner,
 };
-use sidestack_core::agents::{Agent, State};
-use sidestack_core::describe::{agent_name, ago, dated, history, risks, running, state};
+use sidestack_core::describe::{agent_name, ago, dated, history, running, state};
 use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
 
 use crate::split::Side;
 use crate::state::App;
 use crate::tabs::{self, Tab};
-use crate::terminal;
+use crate::{sidebar, terminal};
 
 pub const TERMINAL: &str = "terminal";
 const NEW: &str = "new-session";
@@ -24,14 +20,6 @@ static BELOW: Icon = Icon {
     view: 16.0,
     body: r#"<rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" stroke-width="1" fill="none"/><path d="M2.5 9H13.5" stroke="currentColor" stroke-width="1"/>"#,
 };
-/// In the style of the kit's circled check and cross.
-static QUESTION: Icon = Icon {
-    name: "question",
-    view: 16.0,
-    body: r#"<circle cx="8" cy="8" r="6.5" stroke="currentColor"/><path d="M6.25 6.5C6.25 5.5 7 4.75 8 4.75S9.75 5.5 9.75 6.4C9.75 7.6 8 7.75 8 9M8 10.75V11.25" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
-/// Seconds for which it is news that an agent has finished. Some stay open for weeks after.
-const NEWS: i64 = 86_400;
 /// Lines longer than this are hard to read.
 const WIDTH: f32 = 760.0;
 
@@ -48,8 +36,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         }
     }
     let mut layer = Vec::new();
-    let split = SplitView::new(page(s, &k, &mut layer))
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar(s, &k))
+    let page = page(s, &k, &mut layer);
+    let split = SplitView::new(page)
+        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar::view(s, &k, &mut layer))
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .sidebar_toggle(SidebarToggle::new())
@@ -83,69 +72,6 @@ fn split_buttons(s: &App, k: &Kit) -> El {
             .key(key)
     });
     row().gap(2.0).children(buttons).key("split-buttons")
-}
-
-fn sidebar(s: &App, k: &Kit) -> El {
-    let mut sidebar = Sidebar::new().label("Projects");
-    for group in s.projects.iter().flatten().collect::<Vec<_>>().chunk_by(|a, b| a.status == b.status) {
-        let rows = group.iter().map(|facts| {
-            let key = facts.project.key();
-            let agents: Vec<_> = s.agents.iter().filter(|a| a.project == key).collect();
-            let mut about = vec![facts.project.group.clone()];
-            about.extend(risks(facts));
-            let mut item = SidebarRow::new(facts.project.name.clone());
-            // Agents come sorted: the one that needs the user most is marked at the edge.
-            let mut states: Vec<State> =
-                agents.iter().filter(|a| !is_old_news(a, s.now)).map(|a| a.state).collect();
-            states.dedup();
-            let mut marks = states.into_iter().filter_map(|state| mark(state, k));
-            if let Some(first) = marks.next() {
-                item = item.status(RowStatus::Other(first));
-            }
-            let others: Vec<El> = marks.collect();
-            if !others.is_empty() {
-                item = item.trailing(row().gap(6.0).children(others.into_iter().rev()));
-            }
-            let agents: Vec<String> = agents.iter().map(|agent| running(agent, s.now)).collect();
-            let agents = agents.join("\n");
-            let last = ago(facts.last_activity, s.now);
-            let last = last.trim_end_matches(" ago");
-            item.subtitle(about.join(" · "))
-                .detail(last)
-                .selected(s.selected.as_ref() == Some(&key))
-                .on_select({
-                    let key = key.clone();
-                    move |s: &mut App, _| s.select(key.clone())
-                })
-                .build(k)
-                // Read out instead of the mark, which has no words.
-                .description(format!("{last}\n{agents}").trim_end())
-                .help(agents)
-                .key(key)
-        });
-        let mut title = group[0].status.label().to_owned();
-        title[..1].make_ascii_uppercase();
-        sidebar = sidebar.section(SidebarSection::new(title).rows(rows));
-    }
-    sidebar.build(k)
-}
-
-fn is_old_news(agent: &Agent, now: Timestamp) -> bool {
-    agent.state == State::Done && agent.since.is_some_and(|t| now.as_second() - t.as_second() > NEWS)
-}
-
-/// Shows what an agent is doing or how it ended. `None` when there is nothing to report.
-fn mark(state: State, k: &Kit) -> Option<El> {
-    let size = k.text_size(14.0);
-    let (shape, color) = match state {
-        // Agents work for hours. The usual 30 frames a second take 4 % of a processor core.
-        State::Working => return Some(Spinner::new().size(size).color(k.c.icon_muted).fps(12.0).build(k)),
-        State::Waiting => (&QUESTION, k.c.warning.icon),
-        State::Failed => (&glyphs::CIRCLE_X, k.c.danger.icon),
-        State::Done => (&glyphs::CIRCLE_CHECK, k.c.success.icon),
-        State::Idle | State::Unknown => return None,
-    };
-    Some(icon(shape, size).color(color))
 }
 
 fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {

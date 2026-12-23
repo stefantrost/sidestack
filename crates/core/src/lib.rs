@@ -3,6 +3,7 @@
 //! own data folder.
 
 pub mod agents;
+pub mod arrangement;
 pub mod config;
 mod databases;
 pub mod describe;
@@ -27,9 +28,10 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 pub use agents::Agent;
+pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
-pub use project::Project;
+pub use project::{Places, Project};
 pub use summary::{Briefing, Stored};
 pub use terminals::Terminal;
 
@@ -57,7 +59,7 @@ impl Sidestack {
 
     /// Changes the user's config file; see [`Config::change`].
     pub fn change_config(&self, changes: Value) -> Result<Sidestack> {
-        let mut config = Config::change(&self.config_file, changes)?;
+        let mut config = Config::change(&self.config_file, changes, &self.home)?;
         config.llm.login_shell = self.config.llm.login_shell;
         Ok(Sidestack { config, ..self.clone() })
     }
@@ -71,22 +73,35 @@ impl Sidestack {
         &self.data
     }
 
+    fn places(&self) -> Result<Places> {
+        Places::new(&self.config, &self.home)
+    }
+
+    /// The folder that `text` stands for in the config.
+    pub fn expand(&self, text: &str) -> PathBuf {
+        project::expand(text, &self.home)
+    }
+
+    /// `path` as it is written in the config.
+    pub fn shorten(&self, path: &Path) -> String {
+        project::shorten(path, &self.home)
+    }
+
     pub fn projects(&self) -> Result<Vec<Project>> {
-        project::discover(&self.config.root(&self.home), &self.config.groups)
+        self.places()?.projects()
     }
 
     /// Facts for every project, most recently active first, including projects whose folder is
     /// gone but whose sessions are still known.
     pub fn scan(&self) -> Result<Vec<Facts>> {
-        let root = self.config.root(&self.home);
-        let projects = self.projects()?;
-        let sessions = sessions::load(&self.home, &root, &self.config.groups, &self.data)?;
-        facts::collect(projects, sessions, &root, Timestamp::now())
+        let places = self.places()?;
+        let sessions = sessions::load(&self.home, &places, &self.data)?;
+        facts::collect(places.projects()?, sessions, &places, Timestamp::now())
     }
 
     /// Coding agents running in the projects, those that need the user first.
     pub fn agents(&self) -> Result<Vec<Agent>> {
-        agents::find(&self.home, &agents::Scope::new(&self.config.root(&self.home), &self.config.groups))
+        agents::find(&self.home, &self.places()?.resolved())
     }
 
     /// The stored briefing when nothing changed since, otherwise a new one from the LLM.

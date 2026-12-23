@@ -1,10 +1,13 @@
 //! The settings window. Every change is saved at once.
 
+use std::path::Path;
+
 use rune::login_item::LoginItemStatus;
-use rune::{Cx, El, SharedWindowSpec, Tx, col, row, text};
+use rune::{Cx, El, FileDialogOptions, ScrollSpec, SharedWindowSpec, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Select, SelectAppearance, SelectOption, Switch};
 use rune_notify::Permission;
 use serde_json::{Value, json};
+use sidestack_core::Status;
 use sidestack_core::config::{Config, Day, Provider};
 
 use crate::state::App;
@@ -18,13 +21,13 @@ const LOCAL: &str = "local";
 const CLAUDE_MODEL: &str = "claude-sonnet-5-6";
 
 pub fn window() -> SharedWindowSpec<App> {
-    SharedWindowSpec::new("settings", "Sidestack Settings", (520.0, 560.0), view).min_size((460.0, 420.0))
+    SharedWindowSpec::new("settings", "Sidestack Settings", (520.0, 640.0), view).min_size((460.0, 420.0))
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = Kit::neutral(cx.system_dark());
     let mut layer = Vec::new();
-    let mut body = col().w_full().h_full().padding(24.0).gap(26.0).fill(k.c.bg_base);
+    let mut body = col().w_full().padding(24.0).gap(26.0);
     if let Some(problem) = &s.settings_problem {
         body = body.child(note(problem, &k).color(k.c.danger.fg).key("settings-problem"));
     }
@@ -36,7 +39,9 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             .child(folders(s, config, &k)),
         None => body.child(note("The settings can't be read.", &k)),
     };
-    rune_kit::root(body, layer)
+    let viewport =
+        col().key("settings").w_full().h_full().scroll(ScrollSpec { stick_bottom: false }).child(body);
+    rune_kit::root(col().w_full().h_full().fill(k.c.bg_base).child(k.scroll_bar(viewport)), layer)
 }
 
 fn reminder(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -143,10 +148,53 @@ fn writer_changes(claude: bool) -> Value {
 }
 
 fn folders(s: &App, config: &Config, k: &Kit) -> El {
-    let places: Vec<String> = config.groups.iter().map(|g| format!("{}/{g}", config.root)).collect();
-    let about =
-        format!("Every folder in {} is a project. Change this in {}.", places.join(", "), s.config_path());
-    section("Projects", k).child(note(&about, k).selectable(true))
+    let about = "Sidestack only reads what is in these folders, and agent sessions from there. Removing one \
+                 changes nothing in it.";
+    let mut section = section("Projects", k).child(note(about, k));
+    for folder in &config.folders {
+        let count = projects_in(s, &s.expand(folder));
+        let count = if count == 1 { "1 project".into() } else { format!("{count} projects") };
+        section = section.child(place(s, folder, &format!("Each folder in it is a project: {count}"), k));
+    }
+    for project in &config.projects {
+        section = section.child(place(s, project, "One project", k));
+    }
+    let add = |label: &str, key: &'static str, message: &'static str, projects: bool| {
+        let press = move |_: &mut App, tx: &mut Tx| {
+            let options = FileDialogOptions::new().message(message).confirm_label("Add");
+            tx.open_folders(options, move |s: &mut App, picked, _| match picked {
+                Ok(Some(paths)) => s.add_folders(&paths, projects),
+                Ok(None) => {}
+                Err(e) => s.settings_problem = Some(format!("Can't choose a folder: {}", e.0)),
+            });
+        };
+        Button::new(label).variant(ButtonVariant::Outline).on_press(press).build(k).key(key)
+    };
+    let folder =
+        add("Add folder with projects…", "add-folder", "Each folder in it will be a project.", false);
+    let project = add("Add one project…", "add-project", "The folder itself will be a project.", true);
+    section.child(row().gap(8.0).child(folder).child(project))
+}
+
+fn projects_in(s: &App, folder: &Path) -> usize {
+    let all = s.projects.iter().flatten();
+    all.filter(|f| f.status != Status::Gone && f.project.path.parent() == Some(folder)).count()
+}
+
+/// A folder from the config, with the way to remove it.
+fn place(s: &App, folder: &str, about: &str, k: &Kit) -> El {
+    let about = if s.expand(folder).is_dir() { about } else { "This folder doesn't exist." };
+    let name = text(folder.to_owned()).font(k.ty.ui).color(k.c.text_base).wrap();
+    let name = col().gap(2.0).grow(1.0).min_w(0.0).child(name).child(note(about, k));
+    let remove = {
+        let gone = folder.to_owned();
+        Button::new("Remove")
+            .variant(ButtonVariant::GhostMuted)
+            .on_press(move |s: &mut App| s.remove_folder(&gone))
+            .build(k)
+            .key(format!("remove-{folder}"))
+    };
+    row().w_full().items_center().gap(16.0).child(name).child(remove)
 }
 
 fn day_id(day: Day) -> String {

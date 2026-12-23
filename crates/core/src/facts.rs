@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::docs::{self, Doc, Plan, is_noise};
 use crate::git::{self, Git};
-use crate::project::Project;
+use crate::project::{Places, Project};
 use crate::sessions::Session;
 
 const ACTIVE_DAYS: i64 = 14;
@@ -66,7 +66,7 @@ impl Facts {
 pub fn collect(
     projects: Vec<Project>,
     mut sessions: Vec<Session>,
-    root: &Path,
+    places: &Places,
     now: Timestamp,
 ) -> Result<Vec<Facts>> {
     let mut work: Vec<(Project, Vec<Session>)> = projects
@@ -78,7 +78,7 @@ pub fn collect(
         .collect();
     let existing = work.len();
     for session in sessions {
-        let Some(project) = vanished(&session.cwd, root) else { continue };
+        let Some(project) = places.project(&session.cwd).filter(|p| !p.path.exists()) else { continue };
         match work[existing..].iter_mut().find(|(p, _)| *p == project) {
             Some((_, own)) => own.push(session),
             None => work.push((project, vec![session])),
@@ -101,18 +101,6 @@ pub fn collect(
             .then_with(|| a.project.key().cmp(&b.project.key()))
     });
     Ok(facts)
-}
-
-/// The project a session ran in when that project's folder is missing.
-fn vanished(cwd: &Path, root: &Path) -> Option<Project> {
-    let mut parts = cwd.strip_prefix(root).ok()?.components();
-    let (group, name) = (parts.next()?.as_os_str(), parts.next()?.as_os_str());
-    let path = root.join(group).join(name);
-    (!path.exists()).then(|| Project {
-        group: group.to_string_lossy().into_owned(),
-        name: name.to_string_lossy().into_owned(),
-        path,
-    })
 }
 
 fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> Facts {

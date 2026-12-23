@@ -59,24 +59,25 @@ impl Database {
         self.file.join(id)
     }
 
-    /// Sessions the user had in folders below `dir`, without those of subagents.
+    /// Sessions the user had in `dir` and below, without those of subagents.
     pub fn sessions(&self, dir: &Path) -> Result<Vec<Listed>> {
         let query = match self.tool {
             Tool::Opencode => {
                 "SELECT id, directory, title, time_updated FROM session_v2
-                 WHERE substr(directory, 1, length(?1)) = ?1 AND parent_id IS NULL"
+                 WHERE (directory = ?1 OR substr(directory, 1, length(?1) + 1) = ?1 || '/')
+                 AND parent_id IS NULL"
             }
             // Compressing a session starts a new one that goes on from it: only the last one counts.
             // Messages from chat apps have no project.
             _ => {
                 "SELECT id, cwd, title, (SELECT count(*) FROM messages m WHERE m.session_id = s.id)
                  FROM sessions s
-                 WHERE substr(cwd, 1, length(?1)) = ?1 AND source IN ('cli', 'tui', 'desktop', 'acp')
+                 WHERE (cwd = ?1 OR substr(cwd, 1, length(?1) + 1) = ?1 || '/')
+                 AND source IN ('cli', 'tui', 'desktop', 'acp')
                  AND NOT EXISTS (SELECT 1 FROM sessions c
                                  WHERE c.parent_session_id = s.id AND c.source = s.source)"
             }
         };
-        let within = format!("{}/", dir.display());
         let listed = |row: &Row| {
             Ok(Listed {
                 id: row.get(0)?,
@@ -86,7 +87,8 @@ impl Database {
             })
         };
         let mut statement = self.connection.prepare(query)?;
-        let sessions = statement.query_map([within], listed)?.collect::<Result<_, _>>()?;
+        let dir = dir.display().to_string();
+        let sessions = statement.query_map([dir], listed)?.collect::<Result<_, _>>()?;
         Ok(sessions)
     }
 

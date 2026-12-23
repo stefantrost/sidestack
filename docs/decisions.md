@@ -114,3 +114,14 @@ agents read anyway. Handing over a summary would be a second source for the same
 The alternative, hooks in each agent that report to Sidestack, would be exact but change the user's settings for each of
 them. The end of a transcript says the same: an error, a stop by the user, or the last words. Agents mostly ask in plain
 text, so a last message that ends with a question mark counts as a question.
+
+## 26. The user chooses the folders in the settings (user, 2026-12-23)
+Replaces decision 3: any folder can be added, and those three are only the defaults. What isn't added stays
+unread, employer projects too. A folder either holds projects or is one, and the user says which when adding it. Going by
+a `.git` inside would be wrong for the many projects without one. No folder may be inside another one, because its
+projects would be there twice.
+
+## 27. Groups are the user's own, and optional (user asked for them, agent chose how, 2026-12-23)
+The list by activity stays the default. In the other view, projects without a group are listed by folder, so that new
+ones show up without any upkeep (decision 1). Groups are kept in the data folder, not in the config: they are changed by
+dragging, and nobody would edit them by hand.

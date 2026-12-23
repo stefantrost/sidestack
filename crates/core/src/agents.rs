@@ -1,7 +1,7 @@
 //! Coding agents running right now, in whatever terminal.
 //!
 //! The user's other projects have agents too. Only an agent's folder is looked at before it is
-//! known to be in one of the groups; everything else about it is read after that.
+//! known to be in a project Sidestack may read; everything else about it is read after that.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -12,6 +12,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::databases::Database;
+use crate::project::Places;
 use crate::sessions::Tool;
 use crate::store;
 use crate::terminals::{self, Processes};
@@ -55,28 +56,8 @@ pub enum Place {
     },
 }
 
-/// The groups' folders, to tell which project a folder belongs to.
-pub struct Scope {
-    root: PathBuf,
-    groups: Vec<String>,
-}
-
-impl Scope {
-    pub fn new(root: &Path, groups: &[String]) -> Scope {
-        // Processes report their folder with links resolved.
-        let root = root.canonicalize().unwrap_or_else(|_| root.to_owned());
-        Scope { root, groups: groups.to_vec() }
-    }
-
-    fn project(&self, cwd: &Path) -> Option<String> {
-        let mut parts = cwd.strip_prefix(&self.root).ok()?.components();
-        let (group, name) = (parts.next()?.as_os_str().to_str()?, parts.next()?.as_os_str().to_str()?);
-        self.groups.iter().any(|g| g == group).then(|| format!("{group}/{name}"))
-    }
-}
-
-/// Agents in the groups, those that need the user first.
-pub fn find(home: &Path, scope: &Scope) -> Result<Vec<Agent>> {
+/// Agents in the user's projects, those that need the user first.
+pub fn find(home: &Path, places: &Places) -> Result<Vec<Agent>> {
     let processes = Processes::read()?;
     let blocks = terminals::tern_agents();
     let found = processes.agents(&blocks.iter().map(|b| b.pid).collect::<Vec<_>>());
@@ -87,7 +68,7 @@ pub fn find(home: &Path, scope: &Scope) -> Result<Vec<Agent>> {
         Tool::Opencode => Database::open(tool, home).ok().flatten()?.state(cwd).ok().flatten(),
         Tool::Pi | Tool::Hermes => None,
     };
-    Ok(combine(scope, blocks, found, &folders, state))
+    Ok(combine(places, blocks, found, &folders, state))
 }
 
 /// What an agent is doing, and since when.
@@ -109,7 +90,7 @@ fn claude(home: &Path, pid: u32, cwd: &Path) -> Option<Doing> {
 fn omp(home: &Path, tty: &str, cwd: &Path) -> Option<Doing> {
     let note = fs::read_to_string(home.join(".omp/agent/terminal-sessions").join(tty)).ok()?;
     let mut lines = note.lines();
-    // The terminal's last omp may have run elsewhere, even outside the groups.
+    // The terminal's last omp may have run elsewhere, even outside the user's projects.
     let transcript = lines.next().filter(|dir| Path::new(dir) == cwd).and_then(|_| lines.next())?;
     // It is written with the first message.
     Some(turns::last(Path::new(transcript)).ok().flatten().unwrap_or((State::Idle, None)))
@@ -201,23 +182,23 @@ impl ClaudeSession {
     }
 }
 
-/// `state` is asked only about agents in the groups.
+/// `state` is asked only about agents in `places`.
 fn combine(
-    scope: &Scope,
+    places: &Places,
     blocks: Vec<Block>,
     processes: Vec<(u32, String, Tool)>,
     folders: &BTreeMap<u32, PathBuf>,
     state: impl Fn(Tool, u32, &str, &Path) -> Option<Doing>,
 ) -> Vec<Agent> {
     let in_tern = blocks.into_iter().filter_map(|block| {
-        let project = scope.project(&block.cwd)?;
+        let project = places.project(&block.cwd)?.key();
         let (state, since) = block.doing()?;
         let tool = block.tool();
         Some(Agent { project, tool, state, since, cwd: block.cwd, place: Place::Tern(block.pane) })
     });
     let elsewhere = processes.into_iter().filter_map(|(pid, tty, tool)| {
         let cwd = folders.get(&pid)?.clone();
-        let project = scope.project(&cwd)?;
+        let project = places.project(&cwd)?.key();
         let (state, since) = state(tool, pid, &tty, &cwd).unwrap_or((State::Unknown, None));
         Some(Agent { project, tool: Some(tool), state, since, cwd, place: Place::Process { pid, tty } })
     });
@@ -229,14 +210,16 @@ fn combine(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Config;
     use serde_json::{Value, json};
 
-    fn scope() -> Scope {
-        Scope { root: "/home/me/Projects".into(), groups: vec!["personal".into()] }
+    fn places() -> Places {
+        let config = Config { folders: vec!["~/Projects/personal".into()], ..Config::default() };
+        Places::new(&config, Path::new("/home/me")).unwrap()
     }
 
     #[test]
-    fn agents_in_the_groups_are_listed_with_those_that_need_the_user_first() {
+    fn agents_in_the_projects_are_listed_with_those_that_need_the_user_first() {
         let blocks = json!([
             {"pane": 1, "pid": 10, "cwd": "/home/me/Projects/personal/a", "state": "idle",
              "omp_session_file": "/x.jsonl", "last_message": "Done."},
@@ -257,7 +240,7 @@ mod tests {
             let note = json!({"status": "busy", "statusUpdatedAt": 1_797_953_727_023_i64});
             serde_json::from_value(note).ok().map(|note: ClaudeSession| note.state())
         };
-        let agents = combine(&scope(), serde_json::from_value(blocks).unwrap(), processes, &folders, state);
+        let agents = combine(&places(), serde_json::from_value(blocks).unwrap(), processes, &folders, state);
         let seen: Vec<_> = agents.iter().map(|a| (a.project.as_str(), a.tool, a.state)).collect();
         assert_eq!(
             seen,
@@ -279,7 +262,7 @@ mod tests {
         }
         let folders = BTreeMap::from([(1, "/home/me/Projects/personal/a".into())]);
         let agent = vec![(1, "ttys001".into(), Tool::Claude)];
-        let agents = combine(&scope(), Vec::new(), agent, &folders, |_, _, _, _| None);
+        let agents = combine(&places(), Vec::new(), agent, &folders, |_, _, _, _| None);
         assert_eq!(agents[0].state, State::Unknown);
     }
 

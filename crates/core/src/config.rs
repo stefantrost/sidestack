@@ -6,16 +6,17 @@ use jiff::civil::{Time, Weekday, time};
 use serde::{Deserialize, Deserializer, de};
 use serde_json::Value;
 
+use crate::project::Places;
 use crate::store;
 use crate::terminals::Terminal;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
-    /// Folder holding the group folders; a leading `~/` is the home folder.
-    pub root: String,
-    /// Folders under `root` whose direct children are projects.
-    pub groups: Vec<String>,
+    /// Folders in which every folder is a project. A leading `~/` is the home folder.
+    pub folders: Vec<String>,
+    /// Folders that are a project themselves.
+    pub projects: Vec<String>,
     pub llm: Llm,
     pub reminder: Reminder,
     /// Where projects open: `tern`, `ghostty` or `sidestack`. The first one installed when not set.
@@ -128,8 +129,8 @@ pub struct Llm {
 impl Default for Config {
     fn default() -> Config {
         Config {
-            root: "~/Projects".into(),
-            groups: ["personal", "playground", "techscene"].map(String::from).into(),
+            folders: ["personal", "playground", "techscene"].map(|name| format!("~/Projects/{name}")).into(),
+            projects: Vec::new(),
             llm: Llm::default(),
             reminder: Reminder::default(),
             terminal: None,
@@ -163,21 +164,15 @@ impl Config {
 
     /// Changes `file` and returns the result. Everything else in the file stays; `null` removes a
     /// setting, which brings back its default. Nothing is written when the result is not valid.
-    pub fn change(file: &Path, changes: Value) -> Result<Config> {
+    pub fn change(file: &Path, changes: Value, home: &Path) -> Result<Config> {
         // The file may be a link into a folder of dotfiles: change the file behind it.
         let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_owned());
         let mut json = store::read(&file)?.unwrap_or_else(|| Value::Object(Default::default()));
         merge(&mut json, changes);
         let config = serde_json::from_value(json.clone()).context("these settings are not valid")?;
+        Places::new(&config, home)?;
         store::write_pretty(&file, &json)?;
         Ok(config)
-    }
-
-    pub fn root(&self, home: &Path) -> PathBuf {
-        match self.root.strip_prefix("~/") {
-            Some(rest) => home.join(rest),
-            None => PathBuf::from(&self.root),
-        }
     }
 }
 
