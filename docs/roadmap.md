@@ -43,10 +43,14 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   is fine with that.
 - The repository is on GitHub and public: keep private details of the user and their projects out of it.
 
-- Milestone 9 is built and installed: the Plan tab shows only what is left and follows the file. The user hasn't tried it.
+- Milestone 9 is built and installed: the Plan tab shows only what is left and follows the file. The user hasn't said yet
+  how it works for them.
+- Milestone 10 is built and installed: tickets in `TODO.md`, sorted in the Plan tab and done by agents from top to bottom.
+  Tested end to end with a stand-in agent. The user hasn't tried it, and no real agent has done a ticket yet.
 
-**Next:** hear how the Plan tab works for the user. Also how the terminal works with a real agent for a day and through
-an update, and how the other tabs of milestone 5 work. No milestone is planned after 9: ask the user what comes next.
+**Next:** hear how the tickets work for the user, and whether real agents stick to the rule. Also how the terminal works
+with a real agent for a day and through an update, and how the other tabs of milestone 5 work. No milestone is planned
+after 10: ask the user what comes next, or look into the CPU use under "Known problems".
 
 ## Milestone 1: a real Mac app
 
@@ -297,6 +301,38 @@ Found out (2026-12-23):
 - Agents keep todo lists of their own, which could show what they do right now: omp in the transcript (`toolResult` of
   `todo`, `details.phases`), opencode in its table `todo`. Claude Code has none by default on models after Opus 4.7,
   Sonnet 4.6 and Haiku 4.5.
+
+## Milestone 10: tickets
+
+After this, the user decides what is done next in a project by sorting tickets, and agents do them from top to bottom.
+
+- [x] `TODO.md` in the project's top folder holds the tickets: `Next` in the order of work, `New` for what agents find
+- [x] In the Plan tab: drag tickets within and between both lists, add one, tick one and take that back
+- [x] The first ticket creates the file. In an existing one only the ticket's own lines change
+- [x] Start next ticket: opens an agent with the first ticket. Not while an agent works in the project
+- [x] Any plan opens in nvim, to reword or delete a ticket
+- [x] A rule for agents in the user's global instructions
+- [ ] The user sorted tickets in a real project
+- [ ] A real agent did a ticket and ticked it
+
+Planned behavior, told to the user:
+
+- Changing the order involves no agent. The next time one picks a ticket, it reads the file.
+- A ticket that was changed or removed meanwhile isn't written: the tab shows the file as it is now.
+- Sidestack doesn't commit. The change goes in with the next commit.
+
+Done when: the user keeps tickets in a project for a week, without sorting them anywhere else.
+
+Pointers: `crates/core/src/todo.rs` reads and changes the file, `app/src/tickets.rs` draws both lists.
+
+Found out:
+
+- The rule is in `~/.claude/CLAUDE.md`, which opencode reads too when it has none of its own, and in
+  `~/.omp/agent/AGENTS.md`, because omp reads no other tool's file. pi and Hermes don't have it.
+- `claude`, `omp` and `pi` take the first message as an argument, opencode with `--prompt`. Claude Code and opencode send it
+  at once, seen with a stand-in LLM. For omp and pi, their help says so. Hermes isn't known to take one, so it isn't used.
+- Sorting is an optional part of `rune-kit` too: `sortable`. A field that is emptied with `TextEdit::clear` keeps the
+  focus, one that gets a new `TextEdit` loses it.
 
 ## Later, not planned in detail
 

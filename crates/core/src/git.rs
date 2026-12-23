@@ -10,7 +10,7 @@ use crate::text;
 /// How many of the latest commits are read.
 pub const COMMITS: usize = 50;
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Git {
     /// `None` when HEAD is detached.
     pub branch: Option<String>,
@@ -32,7 +32,7 @@ pub struct Git {
     pub commits: Vec<Commit>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Commit {
     pub hash: String,
     pub time: Timestamp,

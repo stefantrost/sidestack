@@ -1,6 +1,6 @@
 //! Reads side projects and the traces they leave behind (git, docs, coding-agent sessions) and
-//! turns them into briefings. Never writes to a project: everything Sidestack stores goes to its
-//! own data folder. It only creates the empty folder of a new one.
+//! turns them into briefings. Everything Sidestack stores goes to its own data folder. In a project
+//! it only changes `TODO.md`, when the user does so in the window, and it creates the folder of a new one.
 
 pub mod agents;
 pub mod arrangement;
@@ -19,6 +19,7 @@ pub mod summary;
 pub mod terminals;
 pub mod text;
 pub mod tmux;
+pub mod todo;
 mod turns;
 
 use std::fs;

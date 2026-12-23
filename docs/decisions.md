@@ -134,3 +134,12 @@ anything that is there already. What goes into it, git included, is up to the us
 The Plan tab reads checkboxes and tickets, and shows how old they are. An LLM could also find finished items nobody ticked
 and plans in projects without a file, but it can be wrong, sends data and uses the user's limit. Keeping the file right
 is up to the agents, told by the project's `AGENTS.md`.
+
+## 30. Tickets are lines in `TODO.md`, and Sidestack changes that file (user, 2026-12-23)
+The second exception to decision 2, with decision 28. The user wanted tickets that agents record and do from top to
+bottom, in an order the user sets. The place in the file is the order, so agents need nothing but the file, and no LLM is
+involved in moving one. Only the ticket's own lines change, and nothing when the ticket isn't as the user saw it anymore.
+
+Not one file per ticket, as in Backlog.md: that needs another tool in each project, and is only worth it with much text per
+ticket or several agents at once. Not the user's own ticket system: it needs a server. Agents add to `New`, not to `Next`,
+so that none of them puts work in front of another. The rule for that is in the user's global instructions for agents.

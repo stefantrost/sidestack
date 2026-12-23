@@ -2,7 +2,7 @@ use rune::{Color, Cx, El, Icon, ScrollSpec, Tx, col, el, row, text};
 use rune_kit::shell::{INSPECTOR, SidebarToggle, SplitPane, SplitView, Toolbar};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, Menu, MenuItem, Select,
-    SelectAppearance, SelectOption, Spinner,
+    SelectAppearance, SelectOption, Spinner, watch_scroll_viewport,
 };
 use sidestack_core::describe::{agent_name, ago, dated, history, running, state};
 use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
@@ -10,7 +10,7 @@ use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
 use crate::split::Side;
 use crate::state::App;
 use crate::tabs::{self, Tab};
-use crate::{new_project, sidebar, terminal};
+use crate::{new_project, sidebar, terminal, tickets};
 
 pub const TERMINAL: &str = "terminal";
 const NEW: &str = "new-session";
@@ -88,7 +88,6 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         return top;
     };
-    let key = facts.project.key();
     let tab = tabs::shown(s, facts);
 
     let mut about = col().w_full().gap(6.0);
@@ -114,7 +113,7 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if s.split_is_open() {
         // There may be little room for the page, so all of it scrolls.
         let page = col().w_full().child(top).child(content.w_full().max_w(WIDTH).padding(24.0));
-        let page = k.scroll_bar(viewport(format!("page/{key}")).child(page));
+        let page = k.scroll_bar(viewport(page_key(s, facts, &tab)).child(page));
         let (least, terminal) = match s.split.side {
             Side::Below => ((160.0, 120.0), "terminal-below"),
             Side::Beside => ((300.0, 320.0), "terminal-beside"),
@@ -127,15 +126,22 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
             .on_double_press(|s: &mut App| s.split.halve())
             .build(k);
     }
-    // Keyed by project and tab, so each one starts at the top.
-    let content =
-        viewport(format!("page/{key}/{}", tab.id())).child(content.w_full().max_w(WIDTH).padding(24.0));
+    let content = viewport(page_key(s, facts, &tab)).child(content.w_full().max_w(WIDTH).padding(24.0));
     let content = col().w_full().grow(1.0).min_h(0.0).child(k.scroll_bar(content));
     col().w_full().h_full().child(top).child(content)
 }
 
+/// Key of what scrolls: with the split everything, otherwise the tab. By project and tab, so that each
+/// one starts at the top.
+pub fn page_key(s: &App, facts: &Facts, tab: &Tab) -> String {
+    let project = facts.project.key();
+    if s.split_is_open() { format!("page/{project}") } else { format!("page/{project}/{}", tab.id()) }
+}
+
+/// Scrolls also when a ticket is dragged to its edge.
 fn viewport(key: String) -> El {
-    col().key(key).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false })
+    let page = col().key(key).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false });
+    watch_scroll_viewport(page, tickets::LISTS)
 }
 
 fn summary(s: &App, facts: &Facts, k: &Kit) -> El {

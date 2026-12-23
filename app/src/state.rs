@@ -14,12 +14,15 @@ use rune::login_item::{self, LoginItemError, LoginItemStatus};
 use rune::{
     AppHandle, KeyEvent, PointerPress, TextEdit, Tray, TrayItem, Tx, Waker, WindowHandle, WindowPlacement,
 };
+use rune_kit::SortableState;
 use rune_kit::shell::PaneState;
 use rune_notify::Permission;
 use serde_json::{Value, json};
 use sidestack_core::arrangement::Section;
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::sessions::{Session, Tool};
+use sidestack_core::terminals::quote;
+use sidestack_core::todo::{self, Change, Ticket};
 use sidestack_core::{
     Agent, Arrangement, Briefing, Config, Facts, Sidestack, Status, Stored, Terminal, tmux,
 };
@@ -101,6 +104,14 @@ pub struct App {
     pub tab: Tab,
     /// Paths of that project's plans to show in full.
     pub whole_plans: HashSet<String>,
+    /// The ticket being dragged.
+    pub sorting: SortableState,
+    /// The ticket being written.
+    pub ticket: TextEdit,
+    /// Whether the keys go there.
+    pub typing_ticket: bool,
+    /// Tickets the user ticked since the plan is shown. They stay, so that a slip can be taken back.
+    ticked: Vec<Ticket>,
     /// Keys of projects whose summary is being written.
     pub writing: HashSet<String>,
     /// Why the last summary of a project failed, by key.
@@ -208,6 +219,10 @@ impl App {
             selected: None,
             tab: Tab::default(),
             whole_plans: HashSet::new(),
+            sorting: SortableState::new(),
+            ticket: TextEdit::default(),
+            typing_ticket: false,
+            ticked: Vec::new(),
             writing: HashSet::new(),
             failed: HashMap::new(),
             error,
@@ -601,22 +616,111 @@ impl App {
     }
 
     pub fn start_agent(&mut self, tool: Tool) {
-        self.open(self.terminal(), Some(tool.command()));
+        self.open(self.terminal(), Some(tool.command().into()));
     }
 
     pub fn edit(&mut self) {
-        self.open(self.terminal(), Some("nvim ."));
+        self.open(self.terminal(), Some("nvim .".into()));
+    }
+
+    /// Edits a file of the project, by its path in there.
+    pub fn edit_file(&mut self, path: &str) {
+        self.open(self.terminal(), Some(format!("nvim {}", quote(path))));
+    }
+
+    fn tickets(&self) -> impl Iterator<Item = &Ticket> {
+        self.project().into_iter().flat_map(|facts| &facts.plans).flat_map(|plan| &plan.tickets).flatten()
+    }
+
+    /// The tickets on screen, each with an id that stays while it is moved.
+    pub fn shown_tickets(&self) -> Vec<(String, &Ticket)> {
+        let mut shown: Vec<(String, &Ticket)> = Vec::new();
+        for ticket in self.tickets().filter(|t| !t.done || self.ticked.contains(t)) {
+            let same = shown.iter().filter(|(_, t)| t.title == ticket.title).count();
+            let id = if same == 0 { ticket.title.clone() } else { format!("{} #{}", ticket.title, same + 1) };
+            shown.push((id, ticket));
+        }
+        shown
+    }
+
+    /// Moves a ticket to a place among those on screen in a list, or to its end.
+    pub fn move_ticket(&mut self, id: &str, to: todo::Section, index: usize) {
+        let shown = self.shown_tickets();
+        let Some((_, ticket)) = shown.iter().find(|(i, _)| i == id) else { return };
+        let before = shown.iter().filter(|(i, t)| i != id && t.section == to).nth(index);
+        let (ticket, before) = ((*ticket).clone(), before.map(|(_, ticket)| (*ticket).clone()));
+        self.change_tickets(&Change::Move { ticket, to, before });
+    }
+
+    pub fn tick_ticket(&mut self, ticket: Ticket) {
+        let known: Vec<Ticket> = self.tickets().filter(|t| t.done).cloned().collect();
+        let (title, done) = (ticket.title.clone(), !ticket.done);
+        self.change_tickets(&Change::Tick { ticket, done });
+        let new = self.tickets().filter(|t| t.done && t.title == title && !known.contains(t)).cloned();
+        let new: Vec<Ticket> = new.collect();
+        self.ticked.extend(new);
+    }
+
+    pub fn add_ticket(&mut self) {
+        let title = self.ticket.text.trim().to_owned();
+        if !title.is_empty() && self.change_tickets(&Change::Add { title }) {
+            // Keeps the focus, for the next one.
+            self.ticket.clear();
+        }
+    }
+
+    /// Changes the project's `TODO.md` and shows it as it is then. True when that worked.
+    fn change_tickets(&mut self, change: &Change) -> bool {
+        let Some(facts) = self.project() else { return false };
+        let changed = todo::change(&facts.project.path, change);
+        self.error = match &changed {
+            Ok(true) => None,
+            Ok(false) => Some("TODO.md was changed meanwhile, so nothing was written. Try again.".into()),
+            Err(e) => Some(format!("Can't change TODO.md: {e:#}")),
+        };
+        self.read_plans();
+        // A scan under way may have read it before.
+        self.scan_again |= self.scanning;
+        changed.is_ok_and(|changed| changed)
+    }
+
+    fn read_plans(&mut self) {
+        let key = self.selected.clone();
+        let mut projects = self.projects.iter_mut().flatten();
+        let Some(facts) = projects.find(|f| Some(f.project.key()) == key) else { return };
+        if let Err(e) = Arc::make_mut(facts).read_plans() {
+            self.error = Some(format!("Can't read the plan: {e:#}"));
+        }
+    }
+
+    /// The ticket to do next, and the agent for it: the one used last in the project, if it can be
+    /// told what to do.
+    pub fn next_ticket(&self) -> Option<(&Ticket, Tool)> {
+        let ticket = self.tickets().find(|t| t.section == todo::Section::Next && !t.done)?;
+        let last = self.project()?.sessions.first().map(|session| session.tool);
+        let last = last.filter(|tool| self.tools.contains(tool));
+        let mut tools = last.into_iter().chain(self.tools.iter().copied());
+        let tool = tools.find(|tool| tool.command_with("").is_some())?;
+        self.terminal().map(|_| (ticket, tool))
+    }
+
+    pub fn start_ticket(&mut self) {
+        // The agent may have been faster than the last look.
+        self.read_plans();
+        let Some((ticket, tool)) = self.next_ticket() else { return };
+        let command = tool.command_with(&todo::message(ticket));
+        self.open(self.terminal(), command);
     }
 
     pub fn open_terminal(&mut self) {
         self.open(self.terminal(), None);
     }
 
-    fn open(&mut self, terminal: Option<Terminal>, command: Option<&'static str>) {
+    fn open(&mut self, terminal: Option<Terminal>, command: Option<String>) {
         let (Some(terminal), Some(facts)) = (terminal, self.project().cloned()) else { return };
         let open = self.outside.open;
         self.show_in_terminal("Can't open a terminal", move |key| {
-            open(terminal, key, &facts.project.path, command)
+            open(terminal, key, &facts.project.path, command.as_deref())
         });
     }
 
@@ -675,7 +779,15 @@ impl App {
             (self.split.open, self.split.preferred) = (false, false);
             self.focus_terminal = true;
         }
+        self.leave_tickets();
         self.tab = tab;
+    }
+
+    /// Forgets what was going on in the Plan tab. A field that is gone can't tell that it lost the keys.
+    fn leave_tickets(&mut self) {
+        self.sorting = SortableState::new();
+        self.typing_ticket = false;
+        self.ticked.clear();
     }
 
     /// Shows the project's session in an area of this size.
@@ -725,7 +837,7 @@ impl App {
     /// Whether a menu or a field gets what is typed.
     fn keys_are_taken(&self) -> bool {
         let menu = self.open_select.is_some() || self.project_menu.is_some() || self.group_menu.is_some();
-        menu || self.naming.is_some() || self.new_project.is_some()
+        menu || self.naming.is_some() || self.new_project.is_some() || self.typing_ticket
     }
 
     /// Gives a key to the terminal while it is shown. Those with ⌘ stay with the app.
@@ -828,6 +940,8 @@ impl App {
         self.selected = Some(key);
         self.tab = Tab::default();
         self.whole_plans.clear();
+        self.leave_tickets();
+        self.ticket = TextEdit::default();
         self.error = None;
         self.leave_terminal();
         self.fill_split();
@@ -997,14 +1111,17 @@ impl App {
                 }
                 News::Scanned(result) => {
                     self.scanning = false;
+                    let again = std::mem::take(&mut self.scan_again);
                     match result {
+                        // It may show things as they were before the change.
+                        Ok(_) if again => {}
                         Ok(scan) => {
                             self.show(scan);
                             self.send_reminder();
                         }
                         Err(e) => self.error = Some(format!("Can't read your projects: {e:#}")),
                     }
-                    if std::mem::take(&mut self.scan_again) {
+                    if again {
                         self.scan();
                     }
                 }

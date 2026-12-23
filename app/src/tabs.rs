@@ -6,9 +6,10 @@ use sidestack_core::describe::{Event, age, timeline};
 use sidestack_core::docs::{Part, Plan};
 use sidestack_core::git::COMMITS;
 use sidestack_core::sessions::Session;
-use sidestack_core::{Facts, text as plain};
+use sidestack_core::{Facts, Status, text as plain};
 
 use crate::state::App;
+use crate::tickets;
 use crate::view::{paragraph, section, small};
 
 /// Uncommitted files listed before the rest is only counted.
@@ -53,7 +54,8 @@ fn of(s: &App, facts: &Facts) -> Vec<Tab> {
     let mut tabs = vec![Tab::Summary];
     tabs.extend((s.session().is_some() && !s.split_is_open()).then_some(Tab::Terminal));
     tabs.extend((git || !facts.sessions.is_empty()).then_some(Tab::History));
-    tabs.extend((!facts.plans.is_empty()).then_some(Tab::Plan));
+    // Also without a plan: that is where the first ticket is added.
+    tabs.extend((facts.status != Status::Gone).then_some(Tab::Plan));
     tabs.extend(facts.docs.iter().map(|doc| Tab::Doc(doc.path.clone())));
     tabs
 }
@@ -86,7 +88,9 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
         Tab::History => history(s, facts, k),
         Tab::Plan => {
             let plans = facts.plans.iter().map(|p| plan(p, s, k).key(p.path.clone()));
-            col().gap(36.0).children(plans)
+            let frozen = facts.plans.iter().any(|p| p.frozen && !p.path.contains('/'));
+            let tickets = (!frozen).then(|| tickets::view(s, facts, k).key("ticket-view"));
+            col().gap(36.0).children(tickets).children(plans)
         }
         Tab::Doc(path) => {
             let doc = facts.docs.iter().find(|doc| doc.path == *path);
@@ -118,22 +122,25 @@ fn plan(plan: &Plan, s: &App, k: &Kit) -> El {
         about += " No longer maintained, so it may be out of date.";
     }
     let mut body = col().w_full().gap(22.0).child(small(&about, k));
-    let tells = plan.open + plan.done > 0;
-    if tells && plan.open == 0 {
+    let tells = plan.tickets.is_some() || plan.open + plan.done > 0;
+    if plan.tickets.is_none() && tells && plan.open == 0 {
         body = body.child(paragraph("Nothing is left to do.", k.c.text_muted, k));
     }
     body = body.children(plan.left.iter().enumerate().map(|(i, p)| part(p, k).key(format!("part-{i}"))));
     let Some(file) = &plan.file else { return body };
     let whole = s.whole_plans.contains(&plan.path);
-    if tells {
+    let button = |label: &str, press: fn(&mut App, &str)| {
         let path = plan.path.clone();
-        let toggle = Button::new(if whole { "Hide the whole file" } else { "Show the whole file" })
-            .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Small)
-            .on_press(move |s: &mut App| s.toggle_whole_plan(&path))
-            .build(k);
-        body = body.child(row().child(toggle.key(format!("whole-{}", plan.path))));
+        let button = Button::new(label).variant(ButtonVariant::Outline).control_size(ControlSize::Small);
+        button.on_press(move |s: &mut App| press(s, &path)).build(k)
+    };
+    let mut buttons = row().gap(8.0);
+    if tells {
+        let label = if whole { "Hide the whole file" } else { "Show the whole file" };
+        buttons = buttons.child(button(label, App::toggle_whole_plan).key(format!("whole-{}", plan.path)));
     }
+    let edit = button("Edit in nvim", App::edit_file).key(format!("edit-{}", plan.path));
+    body = body.child(buttons.child(edit));
     if tells && whole {
         body = body.child(el().w_full().h(1.0).fill(k.c.border_muted));
     }

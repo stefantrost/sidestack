@@ -7,6 +7,7 @@ mod split;
 mod state;
 mod tabs;
 mod terminal;
+mod tickets;
 mod tray;
 mod view;
 
@@ -261,9 +262,13 @@ mod tests {
         }
 
         fn drag(&mut self, from: &str, to: &str) {
+            let to = self.rt.find(to).unwrap();
+            self.drag_to(from, to);
+        }
+
+        fn drag_to(&mut self, from: &str, (to_x, to_y): (f32, f32)) {
             let (x, y) = self.rt.find(from).unwrap();
             self.rt.pointer_down(x, y);
-            let (to_x, to_y) = self.rt.find(to).unwrap();
             for step in 1..=10 {
                 let share = step as f32 / 10.0;
                 self.rt.pointer_move(x + (to_x - x) * share, y + (to_y - y) * share);
@@ -545,7 +550,8 @@ mod tests {
         let mut window = Window::open(REPLY, RECORD);
         let alpha = window.home.path().join("Projects/playground/alpha");
         window.click("personal/zeta");
-        assert!(window.rt.find("tab-README.md").is_some() && window.rt.find("tab-plan").is_none());
+        assert!(window.rt.find("tab-README.md").is_some() && window.rt.find("tab-history").is_none());
+        window.settle();
         window.click("tab-README.md");
         assert!(window.rt.find("doc").is_some() && window.rt.find("write-summary").is_none());
 
@@ -558,7 +564,7 @@ mod tests {
         fs::write(alpha.join("a.txt"), "").unwrap();
         window.rt.state.scan();
         window.until("the missing plan", |s| s.project().is_some_and(|f| f.plans.is_empty()));
-        assert!(window.rt.find("tab-plan").is_none() && window.rt.find("tab-summary").is_none());
+        assert!(window.rt.find("new-ticket").is_some(), "there is a place for the first ticket");
         assert!(window.rt.find("open-terminal").is_some());
     }
 
@@ -594,6 +600,86 @@ mod tests {
         change(&mut window, "NEXT.md", next, &|s| s.project().is_some_and(|f| f.plans.len() == 2));
         assert!(window.shows("Think of a name") && window.rt.find("whole-NEXT.md").is_none());
         assert!(!window.shows("type: Idea"), "it is data for other programs");
+    }
+
+    #[test]
+    fn tickets_are_added_sorted_and_ticked_in_the_file() {
+        let mut window = Window::open(REPLY, RECORD);
+        let file = window.home.path().join("Projects/personal/zeta/TODO.md");
+        let text = || fs::read_to_string(&file).unwrap();
+        window.click("personal/zeta");
+        window.click("tab-plan");
+        assert!(!file.exists() && window.rt.find("start-ticket").is_none());
+        window.click("new-ticket");
+        for title in ["one", "two", "three"] {
+            window.write(title);
+            window.press(Key::Enter);
+        }
+        let start = "# To do\n\n## Next\n\n";
+        assert_eq!(text(), format!("{start}- [ ] one\n- [ ] two\n- [ ] three\n\n## New\n"));
+        assert!(window.rt.state.ticket.text.is_empty() && window.shows("TODO.md, 3 open."));
+
+        let (x, y) = window.rt.find("tickets-item-one").unwrap();
+        window.drag_to("tickets-item-three", (x, y - 8.0));
+        assert_eq!(text(), format!("{start}- [ ] three\n- [ ] one\n- [ ] two\n\n## New\n"));
+        window.drag("tickets-item-one", "tickets-header-New");
+        assert_eq!(text(), format!("{start}- [ ] three\n- [ ] two\n\n## New\n\n- [ ] one\n"));
+        window.click("accept-one");
+        assert_eq!(text(), format!("{start}- [ ] three\n- [ ] two\n- [ ] one\n\n## New\n"));
+
+        window.click("tick-three");
+        assert!(text().contains("- [x] three\n- [ ] two") && window.shows("1 of 3 done"));
+        window.click("tick-three");
+        assert!(text().contains("- [ ] three"), "a slip can be taken back");
+        window.click("tick-three");
+        window.click("tab-summary");
+        window.click("tab-plan");
+        assert!(window.rt.find("tick-three").is_none() && window.rt.find("tick-two").is_some());
+
+        // An agent was faster, and nobody has looked since.
+        fs::write(&file, text().replace("two", "two, but better")).unwrap();
+        let before = text();
+        window.click("tick-two");
+        assert_eq!(text(), before);
+        assert!(window.rt.find("error").is_some() && window.shows("two, but better"));
+        window.click("tick-two, but better");
+        assert!(text().contains("- [x] two, but better") && window.rt.find("error").is_none());
+    }
+
+    #[test]
+    fn the_next_ticket_is_handed_to_an_agent_unless_one_is_working() {
+        let mut window =
+            Window::open(REPLY, Outside { tools: || vec![Tool::Hermes, Tool::Claude], ..RECORD });
+        let alpha = window.home.path().join("Projects/playground/alpha");
+        window.click("playground/alpha");
+        window.click("tab-plan");
+        assert!(window.shows("ship it") && window.rt.find("start-ticket").is_none(), "it isn't in a list");
+        let list = "## Next\n\n- [x] old\n- [ ] it's `first`\n  in full\n- [ ] second\n";
+        fs::write(alpha.join("TODO.md"), list).unwrap();
+        window.until("the last look to end", |s| !s.is_looking());
+        window.rt.state.look();
+        window.until("the tickets", |s| s.next_ticket().is_some());
+        let (_, folder, command) = window.click_and_open("start-ticket");
+        assert_eq!(folder, "Projects/playground/alpha");
+        let command = command.unwrap();
+        assert!(
+            command.starts_with("claude 'Do this ticket from TODO.md: \"it'\\''s `first`\"."),
+            "{command}"
+        );
+        let opened = window.click_and_open("edit-TODO.md");
+        assert_eq!(opened.2.as_deref(), Some("nvim 'TODO.md'"));
+
+        fs::create_dir_all(window.home.path().join("data")).unwrap();
+        fs::write(window.home.path().join("data/agent"), "").unwrap();
+        window.rt.state.scan();
+        window.until("the agent", |s| !s.agents.is_empty());
+        window.rt.update(|s, _| s.agents[0].state = State::Working);
+        window.rt.frame(1.0 / 60.0);
+        assert!(window.shows("Claude Code is still working in this project."));
+        let before = window.opened().len();
+        window.click("start-ticket");
+        window.settle();
+        assert_eq!(window.opened().len(), before);
     }
 
     #[test]

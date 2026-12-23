@@ -3,7 +3,8 @@
 Shows where your side projects stand, so you can pick one up again within a minute. For each project:
 current state, what happened last and what's next, each with its sources.
 
-It only reads your projects. It uses git, READMEs and plans, and sessions from Claude Code, omp, pi, opencode and Hermes.
+It uses git, READMEs and plans, and sessions from Claude Code, omp, pi, opencode and Hermes. It only reads them, except for
+`TODO.md`, where you can keep tickets.
 
 ## Use
 
@@ -17,6 +18,24 @@ downloads Zig into `.zig` the first time, to build the terminal.
 The app keeps an icon in the top bar when its window is closed. Quit it from there or with ⌘Q.
 
 In the window, ⌘R reads your projects again. It also does that when you switch back to it.
+
+## Tickets
+
+The Plan tab lists the tickets in a project's `TODO.md`. Adding the first one creates the file:
+
+    ## Next
+
+    - [ ] Done first
+          Indented lines belong to the ticket.
+    - [ ] Done after that
+
+    ## New
+
+    - [ ] Found by an agent
+
+Drag tickets to change their order, or from New to Next. The place in the file is the order. "Start next ticket" opens an
+agent and gives it the first one. For agents you start yourself, add a rule to their global instructions, such as: do the
+first open ticket under `## Next` when asked, tick it when done, and add other tasks only under `## New`.
 
 ## Settings
 

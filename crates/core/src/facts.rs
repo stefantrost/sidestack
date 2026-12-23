@@ -29,7 +29,7 @@ pub enum Status {
     Gone,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Facts {
     #[serde(flatten)]
     pub project: Project,
@@ -59,6 +59,12 @@ impl Facts {
     /// Whether a doc or plan was changed, added or removed since. Cheap enough to ask often.
     pub fn is_outdated(&self) -> bool {
         docs::look(&self.project.path) != self.seen
+    }
+
+    /// Reads the plans again, and nothing else. The facts stay outdated.
+    pub fn read_plans(&mut self) -> Result<()> {
+        self.plans = docs::plans(&self.project.path)?;
+        Ok(())
     }
 
     /// Whether the project was worked on lately and that work exists only on this computer.

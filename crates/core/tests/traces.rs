@@ -376,6 +376,26 @@ fn a_plans_open_items_are_under_their_headings_without_what_is_finished() {
 }
 
 #[test]
+fn only_the_projects_own_todo_file_holds_tickets() {
+    let world = World::new();
+    let list = "# Mine\n## Next\n- [ ] a\n## New\n- [ ] b\n## Later\n- [ ] c\n";
+    for path in ["ROADMAP.md", "Todo.md", "sub/TODO.md"] {
+        world.write(&format!("Projects/personal/app/{path}"), list);
+    }
+    let dir = world.dir.path().join("Projects/personal/app");
+    let shape = || -> Vec<_> {
+        let plans = docs::plans(&dir).unwrap();
+        let shape = plans.iter().map(|p| (p.path.clone(), p.tickets.as_ref().map(Vec::len), p.left.len()));
+        shape.collect()
+    };
+    let plain = |path: &str| (path.to_owned(), None, 3);
+    let expected = [("Todo.md".to_owned(), Some(2), 1), plain("ROADMAP.md"), plain("sub/TODO.md")];
+    assert_eq!(shape(), expected);
+    world.write("Projects/personal/app/FROZEN", "");
+    assert_eq!(shape()[0], plain("Todo.md"), "nothing is done there anymore");
+}
+
+#[test]
 fn a_plan_tells_when_it_last_changed_and_what_was_committed_since() {
     let world = World::new();
     let plan = world.write("Projects/personal/app/docs/plan.md", "- [ ] a");

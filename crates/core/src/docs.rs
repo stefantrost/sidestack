@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::text;
+use crate::todo::{self, Section};
 
 /// Docs that describe a project, best first.
 const MAIN: [&str; 3] = ["readme.md", "agents.md", "claude.md"];
@@ -27,7 +28,7 @@ const PLAN_CHARS: usize = 5000;
 /// Open checkboxes listed from beyond the excerpt.
 const MAX_LATE_TASKS: usize = 20;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Doc {
     /// Relative to the project.
     pub path: String,
@@ -35,7 +36,7 @@ pub struct Doc {
     pub text: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Plan {
     /// Relative to the project; a folder of tickets ends in `/`.
     pub path: String,
@@ -45,7 +46,10 @@ pub struct Plan {
     pub open: usize,
     /// Ticked checkboxes or closed tickets.
     pub done: usize,
-    /// The parts with something open, in the file's order.
+    /// The user's ordered list, when this is the project's `TODO.md` and has one.
+    #[serde(skip)]
+    pub tickets: Option<Vec<todo::Ticket>>,
+    /// The parts with something open, in the file's order. Without that list.
     #[serde(skip)]
     pub left: Vec<Part>,
     /// When it last changed: its last commit, or the file's own time when that is newer or git
@@ -62,7 +66,7 @@ pub struct Plan {
 }
 
 /// What a plan says under one heading.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Part {
     /// With those it is under, except the file's title. `None` before the first one and for tickets.
     pub heading: Option<String>,
@@ -98,10 +102,13 @@ pub fn main_docs(dir: &Path) -> Result<Vec<Doc>> {
     Ok(docs)
 }
 
-/// Plans in the project's top folder and up to two levels below it, those nearest the top first.
+/// The project's own `TODO.md`, then other plans in its top folder and up to two levels below it,
+/// those nearest the top first.
 pub fn plans(dir: &Path) -> Result<Vec<Plan>> {
     let mut plans = Vec::new();
-    for source in sources(dir)? {
+    let mut sources = sources(dir)?;
+    sources.sort_by_key(|source| !source.path.eq_ignore_ascii_case(todo::FILE));
+    for source in sources {
         if plans.len() == MAX_PLANS {
             break;
         }
@@ -177,12 +184,19 @@ fn plan(source: Source) -> Result<Plan> {
         let _ = write!(text, "\nline {}: {}", index + 1, lines[*index].trim());
     }
     let done = parts.iter().map(|part| part.done).sum();
-    parts.retain(|part| !part.items.is_empty());
+    let is_todo = source.path.eq_ignore_ascii_case(todo::FILE) && !source.frozen;
+    let tickets = is_todo.then(|| todo::read(&file)).flatten();
+    let is_list = |part: &Part| {
+        let title = part.heading.as_deref().and_then(|heading| heading.rsplit(" › ").next());
+        tickets.is_some() && title.and_then(Section::of).is_some()
+    };
+    parts.retain(|part| !part.items.is_empty() && !is_list(part));
     Ok(Plan {
         path: source.path,
         frozen: source.frozen,
         open: tasks.len(),
         done,
+        tickets,
         left: parts,
         changed,
         commits_since: None,
@@ -195,14 +209,9 @@ fn plan(source: Source) -> Result<Plan> {
 fn outline(lines: &[&str]) -> (Vec<Part>, Vec<usize>) {
     let (mut parts, mut tasks) = (vec![Part::default()], Vec::new());
     let mut above: Vec<(usize, String)> = Vec::new();
-    let mut code = None;
+    let mut fences = Fences::default();
     for (i, line) in lines.iter().enumerate() {
-        if let Some(fence) = fence(line) {
-            code = match code {
-                None => Some(fence),
-                Some(open) => (open != fence).then_some(open),
-            };
-        } else if code.is_some() {
+        if fences.hide(line) {
             // Comments in a script look like headings.
         } else if let Some((level, title)) = heading(line) {
             above.retain(|(l, _)| *l < level);
@@ -226,6 +235,22 @@ fn outline(lines: &[&str]) -> (Vec<Part>, Vec<usize>) {
     (parts, tasks)
 }
 
+/// Tells which lines are code, given all lines in turn.
+#[derive(Default)]
+pub(crate) struct Fences(Option<&'static str>);
+
+impl Fences {
+    /// Whether `line` is code, or starts or ends it.
+    pub fn hide(&mut self, line: &str) -> bool {
+        let Some(fence) = fence(line) else { return self.0.is_some() };
+        self.0 = match self.0 {
+            None => Some(fence),
+            Some(open) => (open != fence).then_some(open),
+        };
+        true
+    }
+}
+
 /// What a block of code starts and ends with.
 fn fence(line: &str) -> Option<&'static str> {
     let line = line.trim_start();
@@ -234,7 +259,7 @@ fn fence(line: &str) -> Option<&'static str> {
     (!line.trim_start_matches('`').contains('`')).then_some(fence)
 }
 
-fn heading(line: &str) -> Option<(usize, String)> {
+pub(crate) fn heading(line: &str) -> Option<(usize, String)> {
     let title = line.trim_start_matches('#');
     let level = line.len() - title.len();
     let title = title.strip_prefix(' ')?.trim().trim_end_matches('#').trim_end();
@@ -242,7 +267,7 @@ fn heading(line: &str) -> Option<(usize, String)> {
 }
 
 /// Whether a checkbox is ticked, and what it says.
-fn checkbox(line: &str) -> Option<(bool, &str)> {
+pub(crate) fn checkbox(line: &str) -> Option<(bool, &str)> {
     let line = line.trim_start();
     let rest = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))?;
     let (mark, text) = rest.strip_prefix('[')?.split_once(']')?;
@@ -322,6 +347,7 @@ fn tickets(source: Source) -> Result<Option<Plan>> {
         frozen: source.frozen,
         open,
         done,
+        tickets: None,
         left,
         changed,
         commits_since: None,

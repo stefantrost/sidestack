@@ -364,6 +364,39 @@ fn a_groups_name_does_not_end_up_in_the_terminal() {
 }
 
 #[test]
+fn a_ticket_goes_from_the_field_to_the_file_to_an_agent() {
+    let world = World::new();
+    let _server = Tmux(&world);
+    world.write(".config/sidestack/config.json", r#"{"terminal": "sidestack"}"#);
+    world.write(".zshrc", "PATH=$HOME/.local/bin:$PATH");
+    world.write(".bash_profile", "PATH=$HOME/.local/bin:$PATH");
+    world.program(".local/bin/omp", r#"echo "omp $*" >> "$HOME/calls""#);
+    let window = world.play(vec![
+        json!({"t": 1.0, "key": "personal/app", "wait_s": 20}),
+        json!({"t": 1.5, "type": "key", "name": "j", "cmd": true}),
+        json!({"t": 2.0, "type": "move", "key": "terminal-below", "wait_s": 20}),
+        json!({"t": 3.5, "key": "tab-plan", "wait_s": 20}),
+        json!({"t": 4.5, "key": "new-ticket", "wait_s": 20}),
+        // The terminal next to it must not get this, and the shell must not change it later.
+        json!({"t": 5.0, "type": "type", "text": "It's `rm x` for $HOME!"}),
+        json!({"t": 6.5, "type": "key", "name": "Enter"}),
+        json!({"t": 7.5, "key": "start-ticket", "wait_s": 20}),
+    ]);
+    let title = "It's `rm x` for $HOME!";
+    let start = Instant::now();
+    while !world.path("calls").exists() {
+        assert!(start.elapsed() < LIMIT, "the agent wasn't started");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let list = fs::read_to_string(world.app().join("TODO.md")).unwrap();
+    assert_eq!(list, format!("# To do\n\n## Next\n\n- [ ] {title}\n\n## New\n"));
+    drop(window);
+    let called = fs::read_to_string(world.path("calls")).unwrap();
+    assert!(called.starts_with(&format!("omp Do this ticket from TODO.md: \"{title}\". When")), "{called}");
+    assert_eq!(called.lines().count(), 1);
+}
+
+#[test]
 fn the_split_shows_each_projects_shell_next_to_its_page() {
     let world = World::new();
     let _server = Tmux(&world);

@@ -16,6 +16,7 @@ use serde_json::value::RawValue;
 
 use crate::databases::Database;
 use crate::project::Places;
+use crate::terminals::quote;
 use crate::{store, text};
 
 const PROMPTS: usize = 6;
@@ -63,6 +64,17 @@ impl Tool {
             Tool::Opencode => "opencode",
             Tool::Hermes => "hermes",
         }
+    }
+
+    /// The command that starts a new session with a first message. `None` for an agent that isn't
+    /// known to take one.
+    pub fn command_with(self, message: &str) -> Option<String> {
+        let flag = match self {
+            Tool::Claude | Tool::Omp | Tool::Pi => "",
+            Tool::Opencode => "--prompt ",
+            Tool::Hermes => return None,
+        };
+        Some(format!("{} {flag}{}", self.command(), quote(message)))
     }
 }
 

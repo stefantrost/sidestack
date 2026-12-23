@@ -1,0 +1,129 @@
+//! The user's tickets in the Plan tab: `TODO.md` as two lists to drag tickets around in.
+
+use rune::{El, Tx, col, row, text};
+use rune_kit::{
+    Button, ButtonVariant, Checkbox, CheckboxColors, ControlSize, Kit, Markdown, SortableGroup, SortableItem,
+    SortableList, SortableMove, TextInput,
+};
+use sidestack_core::Facts;
+use sidestack_core::agents::State;
+use sidestack_core::describe::agent_name;
+use sidestack_core::todo::{Section, Ticket};
+
+use crate::state::App;
+use crate::tabs::Tab;
+use crate::view::{page_key, small};
+
+/// Key of the lists. The page they scroll with has to know it.
+pub const LISTS: &str = "tickets";
+
+/// The field for a new ticket, and the lists once there are any.
+pub fn view(s: &App, facts: &Facts, k: &Kit) -> El {
+    let tickets = facts.plans.iter().find_map(|plan| plan.tickets.as_ref());
+    let below = match tickets {
+        Some(tickets) => lists(s, tickets, page_key(s, facts, &Tab::Plan), k),
+        None => small("Tickets are done from top to bottom. The first one creates the list in TODO.md.", k),
+    };
+    col().w_full().gap(18.0).children(start(s, k)).child(field(s, k)).child(below.key("ticket-lists"))
+}
+
+/// `page` is the key of what they scroll with.
+fn lists(s: &App, tickets: &[Ticket], page: String, k: &Kit) -> El {
+    let shown = s.shown_tickets();
+    let mut boxes = k.clone();
+    // The kit's own border is hardly visible in the dark.
+    boxes.metrics.checkbox =
+        Some(CheckboxColors { unchecked_border: Some(k.c.text_faint), ..CheckboxColors::kit(k) });
+    let group = |section: Section, empty: &str| {
+        let own = || tickets.iter().filter(|t| t.section == section);
+        let done = own().filter(|t| t.done).count();
+        let title = text(section.title()).font(k.ty.body_medium).color(k.c.text_base).role("heading");
+        let progress = (done > 0).then(|| small(&format!("{done} of {} done", own().count()), k));
+        let items = shown.iter().filter(|(_, t)| t.section == section).map(|(id, t)| item(id, t, k, &boxes));
+        SortableGroup::new(section.title(), section.title())
+            .header(row().w_full().items_center().gap(10.0).pb(4.0).child(title).children(progress))
+            .empty_placeholder(small(empty, k).py(6.0))
+            .items(items)
+    };
+    let lists = SortableList::<App>::new(LISTS)
+        .label("Tickets")
+        .gap(2.0)
+        .group_gap(22.0)
+        .scroll_viewport_key(page)
+        .state(&s.sorting, |s: &mut App| &mut s.sorting)
+        .group(group(Section::Next, "Nothing is next. Add a ticket, or drag one here."))
+        .group(group(Section::New, "Tasks that agents find go here, until you move them to Next."))
+        .on_move(|s: &mut App, moved: SortableMove| {
+            let to = match moved.to_group.as_deref() {
+                Some(group) if group == Section::New.title() => Section::New,
+                _ => Section::Next,
+            };
+            s.move_ticket(&moved.item_id, to, moved.to_index);
+        });
+    col().w_full().child(lists.build(k))
+}
+
+fn field(s: &App, k: &Kit) -> El {
+    TextInput::new(&s.ticket)
+        .label("New ticket")
+        .placeholder("Add a ticket")
+        .width(None)
+        .on_edit(|s: &mut App| &mut s.ticket)
+        .on_submit(|s: &mut App, _: &mut Tx| s.add_ticket())
+        .on_focus_change(|s: &mut App, focused: bool, _: &mut Tx| s.typing_ticket = focused)
+        .build(k)
+        .key("new-ticket")
+}
+
+/// Has an agent do the first ticket. Not while one works in the project: they would get in each other's way.
+fn start(s: &App, k: &Kit) -> Option<El> {
+    let (_, tool) = s.next_ticket()?;
+    let working = s.agents_here().find(|agent| agent.state == State::Working);
+    let button = Button::new("Start next ticket")
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Regular)
+        .disabled(working.is_some())
+        .on_press(App::start_ticket)
+        .build(k)
+        .key("start-ticket");
+    let note = match working {
+        Some(agent) => format!("{} is still working in this project.", agent_name(agent)),
+        None => format!("Opens {}, which does the first ticket and stops.", tool.label()),
+    };
+    Some(row().w_full().items_center().gap(10.0).child(button).child(small(&note, k).shrink()))
+}
+
+/// `boxes` is the kit for checkboxes.
+fn item(id: &str, ticket: &Ticket, k: &Kit, boxes: &Kit) -> SortableItem {
+    let toggle = {
+        let ticket = ticket.clone();
+        move |s: &mut App| s.tick_ticket(ticket.clone())
+    };
+    let tick = Checkbox::new(ticket.done).label(ticket.title.as_str()).hide_label().on_toggle(toggle);
+    // Not selectable: the text is what the ticket is dragged by.
+    let words = |text: &str| Markdown::new(text).selectable(false).build(k);
+    let mut content = col().grow(1.0).min_w(0.0).gap(4.0);
+    if ticket.done {
+        content = content.child(words(&format!("~~{}~~", ticket.title))).opacity(0.6);
+    } else {
+        content = content.child(words(&ticket.title));
+        if !ticket.details.is_empty() {
+            content = content.child(words(&ticket.details).opacity(0.7));
+        }
+    }
+    let mut line = row().w_full().items_start().gap(10.0).px(6.0).py(6.0);
+    line = line.child(tick.build(boxes).pt(3.0).key(format!("tick-{id}"))).child(content);
+    if ticket.section == Section::New && !ticket.done {
+        let id = id.to_owned();
+        let accept = Button::new("To Next")
+            .variant(ButtonVariant::GhostMuted)
+            .control_size(ControlSize::Small)
+            .on_press({
+                let id = id.clone();
+                move |s: &mut App| s.move_ticket(&id, Section::Next, usize::MAX)
+            })
+            .build(k);
+        line = line.child(accept.key(format!("accept-{id}")));
+    }
+    SortableItem::new(id, ticket.title.as_str(), line).draggable(!ticket.done)
+}
