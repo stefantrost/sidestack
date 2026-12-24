@@ -602,13 +602,13 @@ fn agents_get_the_rules_for_tickets_as_each_one_takes_them() {
         (Tool::Pi, "--append-system-prompt"),
     ] {
         assert_eq!(arguments(tool, &tool.with_rules(tool.command(), &rules)), [flag, file]);
-        assert_eq!(arguments(tool, &tool.command_with(message, &rules).unwrap()), [message, flag, file]);
+        assert_eq!(arguments(tool, &tool.command_with(message, &rules)), [message, flag, file]);
     }
     let whole = format!("{message}\n\n{}", text.trim_end());
-    let opencode = Tool::Opencode.command_with(message, &rules).unwrap();
-    assert_eq!(arguments(Tool::Opencode, &opencode), ["--prompt", &whole]);
+    let started = |tool: Tool| arguments(tool, &tool.command_with(message, &rules));
+    assert_eq!(started(Tool::Opencode), ["--prompt", &whole]);
+    assert_eq!(started(Tool::Hermes), ["chat", "-q", &whole]);
     assert_eq!(Tool::Opencode.with_rules("opencode --session x", &rules), "opencode --session x");
-    assert_eq!(Tool::Hermes.command_with(message, &rules), None);
 }
 
 #[test]

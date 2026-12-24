@@ -18,8 +18,8 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [ ] Read tickets from the user's own ticket system as a plan
       One project moved there, and its `tickets/` folder is frozen.
 - [ ] Check Hermes against real data, once it is installed on this Mac
-      Finding its sessions, continuing them, and whether it takes a first message. All of it is built from its
-      documentation only.
+      Finding its sessions and continuing them. Both are built from its documentation only. In a trial on 2026-12-24,
+      `sidestack show --facts` didn't list a session of Hermes 1.1.0, whose id began with `local-`. The cause isn't known.
 - [ ] Run Sidestack inside Tern, as a plugin
 - [ ] Run on Linux
       `crates/core/src/terminals.rs` only knows Mac apps. Open a terminal there first, then try the app.

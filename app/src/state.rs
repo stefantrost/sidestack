@@ -640,15 +640,13 @@ impl App {
     }
 
     pub fn continue_session(&mut self, dir: PathBuf, tool: Tool, command: String) {
-        self.open_agent("Can't continue the session", dir, move |rules| {
-            Some(tool.with_rules(&command, rules))
-        });
+        self.open_agent("Can't continue the session", dir, move |rules| tool.with_rules(&command, rules));
     }
 
     pub fn start_agent(&mut self, tool: Tool) {
         let Some(facts) = self.project() else { return };
         self.open_agent("Can't start the agent", facts.project.path.clone(), move |rules| {
-            Some(tool.with_rules(tool.command(), rules))
+            tool.with_rules(tool.command(), rules)
         });
     }
 
@@ -657,12 +655,12 @@ impl App {
         &mut self,
         failure: &'static str,
         dir: PathBuf,
-        command: impl FnOnce(&Path) -> Option<String> + Send + 'static,
+        command: impl FnOnce(&Path) -> String + Send + 'static,
     ) {
         let (Some(terminal), Some(sidestack)) = (self.terminal(), self.sidestack.clone()) else { return };
         let open = self.outside.open;
         self.show_in_terminal(failure, move |key| {
-            open(terminal, key, &dir, command(&sidestack.ticket_rules()?).as_deref())
+            open(terminal, key, &dir, Some(&command(&sidestack.ticket_rules()?)))
         });
     }
 
@@ -817,14 +815,13 @@ impl App {
     }
 
     /// The ticket to do next, which is the first that doesn't wait for the user, and the agent for it:
-    /// the one used last in the project, if it can be told what to do.
+    /// the one used last in the project, if it is still installed.
     pub fn next_ticket(&self) -> Option<(&Ticket, Tool)> {
         let mut next = self.tickets().filter(|t| t.section == todo::Section::Next && !t.done);
         let ticket = next.find(|t| !t.is_waiting())?;
         let last = self.project()?.sessions.first().map(|session| session.tool);
         let last = last.filter(|tool| self.tools.contains(tool));
-        let mut tools = last.into_iter().chain(self.tools.iter().copied());
-        let tool = tools.find(|tool| tool.command_with("", Path::new("")).is_some())?;
+        let tool = last.or(self.tools.first().copied())?;
         self.terminal().map(|_| (ticket, tool))
     }
 

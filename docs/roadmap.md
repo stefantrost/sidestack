@@ -118,7 +118,8 @@ project that keeps Claude Code running for weeks.
 - [x] opencode: find it, continue its sessions, show whether it is working (tried on real sessions; a running one
       only in tests)
 
-Hermes has the same without a status. It is built from its documentation and was never tried: there is a ticket for it.
+Hermes has the same without a status. It is built from its documentation, and a real session of Hermes 1.1.0 wasn't found:
+there is a ticket for it.
 
 Planned behavior, told to the user:
 
@@ -351,13 +352,17 @@ Found out:
 
 - The rule is in `~/.claude/CLAUDE.md`, which opencode reads too when it has none of its own, and in
   `~/.omp/agent/AGENTS.md`, because omp reads no other tool's file. pi and Hermes don't have it.
-- `claude`, `omp` and `pi` take the first message as an argument, opencode with `--prompt`. Claude Code and opencode send it
-  at once, seen with a stand-in LLM. For omp and pi, their help says so. Hermes isn't known to take one, so it isn't used.
+- `claude`, `omp` and `pi` take the first message as an argument, opencode with `--prompt`, Hermes with `chat -q`. Claude
+  Code, opencode and Hermes 1.1.0 send it at once and stay open, seen with a stand-in LLM. For omp and pi, their help says
+  so. Hermes from before September 2026 answers and ends.
 - `crates/core/src/ticket-rules.md` is what agents are told. Claude Code keeps what `--append-system-prompt-file` gave a new
   session when it is continued, and ignores the flag for one that began without it. omp forgets it unless it is given again.
   Both seen with a stand-in LLM (Claude Code 2.1.345, omp 19.8.14). For pi, its docs say it takes a file too.
 - opencode 2 has no flag for instructions. `OPENCODE_CONFIG_CONTENT` isn't documented anymore, and all its sessions share one
   service, which was started without it. So the rules are behind its first message, and sessions without one don't have them.
+- Hermes gets the rules the same way. Its `HERMES_EPHEMERAL_SYSTEM_PROMPT` would reach every session, but takes the place of
+  a system prompt or personality from the user's own Hermes config.
+- To try Hermes without installing it: its source with `uv pip install -e .` on Python 3.14, in a home folder of its own.
 - To try new wording of the rules, give them to agents in throwaway repositories. On 2026-12-24, one agent each parked a
   ticket, finished an answered one on its branch, assumed an answer and split a ticket, all as the rules say.
 - Sorting is an optional part of `rune-kit` too: `sortable`. A field that is emptied with `TextEdit::clear` keeps the

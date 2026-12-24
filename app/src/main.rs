@@ -876,7 +876,7 @@ mod tests {
     #[test]
     fn the_next_ticket_is_handed_to_an_agent_unless_one_is_working() {
         let mut window =
-            Window::open(REPLY, Outside { tools: || vec![Tool::Hermes, Tool::Claude], ..RECORD });
+            Window::open(REPLY, Outside { tools: || vec![Tool::Claude, Tool::Hermes], ..RECORD });
         let alpha = window.home.path().join("Projects/playground/alpha");
         window.click("playground/alpha");
         window.click("tab-plan");

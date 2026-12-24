@@ -70,19 +70,20 @@ impl Tool {
     }
 
     /// The command that starts a new session with a first message and the instructions in the file
-    /// `rules`. `None` for an agent that isn't known to take a message.
-    pub fn command_with(self, message: &str, rules: &Path) -> Option<String> {
+    /// `rules`.
+    pub fn command_with(self, message: &str, rules: &Path) -> String {
         let message = quote(message);
-        let command = match self {
-            Tool::Claude | Tool::Omp | Tool::Pi => format!("{} {message}", self.command()),
-            // Only its message can hold them. The shell reads the file, which keeps the typed line short.
-            Tool::Opencode => {
-                let rules = quote(&rules.to_string_lossy());
-                format!("{} --prompt {message}\"$(echo; echo; cat {rules})\"", self.command())
+        let flag = match self {
+            Tool::Claude | Tool::Omp | Tool::Pi => {
+                return self.with_rules(&format!("{} {message}", self.command()), rules);
             }
-            Tool::Hermes => return None,
+            Tool::Opencode => "--prompt",
+            // Versions from before September 2026 answer it and end.
+            Tool::Hermes => "chat -q",
         };
-        Some(self.with_rules(&command, rules))
+        // Only the message can hold them. The shell reads the file, which keeps the typed line short.
+        let rules = quote(&rules.to_string_lossy());
+        format!("{} {flag} {message}\"$(echo; echo; cat {rules})\"", self.command())
     }
 
     /// `command`, which starts or continues this agent, with the instructions in the file `rules`.

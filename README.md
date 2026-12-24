@@ -45,8 +45,8 @@ about a part, that part becomes a ticket under New. Otherwise they park the tick
           Started on branch `pdf-export`.
 
 "Start next ticket" skips it until you add a line `Answer: ...` below the question. What exactly agents are told is in
-`crates/core/src/ticket-rules.md`. opencode gets it only with "Start next ticket", Hermes not at all, and Claude Code not in
-sessions that were started elsewhere. For those, and for agents you start yourself, add rules to their global instructions.
+`crates/core/src/ticket-rules.md`. opencode and Hermes get it only with "Start next ticket", and Claude Code not in sessions
+that were started elsewhere. For those, and for agents you start yourself, add rules to their global instructions.
 
 ## Settings
 
