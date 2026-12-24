@@ -724,6 +724,69 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_ticket_can_be_put_back_until_the_plan_is_left() {
+        let mut window = Window::open(REPLY, RECORD);
+        let file = window.home.path().join("Projects/playground/alpha/TODO.md");
+        let text = || fs::read_to_string(&file).unwrap();
+        let all = "Mine.\n\n## Next\n\n- [ ] one\n- [x] old\n- [ ] two\n  in full\n- [ ] same\n- [ ] same\n\
+                   - [ ] end\n\n## New\n\n- [ ] idea\n- [ ] last\n";
+        fs::write(&file, all).unwrap();
+        window.rt.state.scan();
+        window.click("playground/alpha");
+        window.until("the tickets", |s| s.next_ticket().is_some());
+        window.click("tab-plan");
+        let delete = |window: &mut Window, id: &str| {
+            window.settle();
+            window.click(&format!("delete-{id}"));
+            window.settle();
+        };
+        let two = "- [ ] two\n  in full\n";
+        // From the middle, one of two alike, and from the end of a list that another one follows.
+        for (id, lines) in [("two", two), ("same #2", "- [ ] same\n"), ("end", "- [ ] end\n")] {
+            delete(&mut window, id);
+            assert_eq!(text(), all.replacen(lines, "", 1), "{id}");
+            assert!(window.shows("Deleted “"));
+            window.click("undo-delete");
+            window.settle();
+            assert_eq!(text(), all, "{id}");
+            assert!(!window.shows("Deleted “"));
+        }
+
+        // What says so is no ticket when others are sorted around it.
+        delete(&mut window, "two");
+        let find = |window: &Window, key: &str| window.rt.find(key).unwrap();
+        let (one, note) = (find(&window, "tickets-item-one"), find(&window, "tickets-item-two"));
+        assert!(
+            one.1 < note.1 && note.1 < find(&window, "tickets-item-same").1,
+            "it is where the ticket was"
+        );
+        window.drag_to("tickets-item-idea", (note.0, note.1 - 8.0));
+        let sorted = "- [ ] one\n- [x] old\n- [ ] idea\n- [ ] same\n- [ ] same\n- [ ] end\n\n## New\n\n";
+        assert!(text().ends_with(&format!("{sorted}- [ ] last\n")), "{}", text());
+        window.click("undo-delete");
+        window.settle();
+        assert!(text().contains(&format!("- [ ] idea\n{two}- [ ] same\n")), "{}", text());
+
+        // The only one in its list.
+        let before = text();
+        delete(&mut window, "last");
+        assert!(text().ends_with("- [ ] end\n\n## New\n"), "{}", text());
+        window.click("undo-delete");
+        assert_eq!(text(), before);
+
+        // An agent was faster, and nobody has looked since.
+        fs::write(&file, before.replace("in full", "in short")).unwrap();
+        delete(&mut window, "two");
+        assert!(text().contains("in short") && window.rt.find("error").is_some());
+        assert!(window.rt.find("undo-delete").is_none(), "nothing was deleted");
+        delete(&mut window, "two");
+        assert!(!text().contains("two") && window.rt.find("error").is_none());
+        window.click("tab-summary");
+        window.click("tab-plan");
+        assert!(window.rt.find("undo-delete").is_none() && !text().contains("two"));
+    }
+
+    #[test]
     fn ideas_are_noted_sorted_reworded_and_become_projects() {
         let mut window = Window::open(REPLY, RECORD);
         let home = window.home.path().to_owned();

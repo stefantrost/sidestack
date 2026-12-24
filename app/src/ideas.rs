@@ -1,23 +1,17 @@
 //! The page with the user's ideas for projects: a list to sort, with a way to start each one.
 
-use rune::{El, Icon, Key, KeyEvent, TextEdit, Tx, col, el, row};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Kit, SortableGroup, SortableItem, SortableList, SortableMove,
     TextArea, TextInput,
 };
 use sidestack_core::todo::{Section, Ticket};
 
-use crate::sidebar::icon_button;
 use crate::state::App;
 use crate::view::{WIDTH, paragraph, small, viewport};
 use crate::{terminal, tickets};
 
 const PAGE: &str = "page/ideas";
-static BIN: Icon = Icon {
-    name: "bin",
-    view: 16.0,
-    body: r#"<path d="M3 4.5H13M6.25 4.5V3H9.75V4.5M4.25 4.5L4.75 13H11.25L11.75 4.5M6.75 7V10.5M9.25 7V10.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
-};
 
 /// An idea while its words are changed.
 pub struct Editing {
@@ -45,7 +39,7 @@ pub fn page(s: &App, top: El, k: &Kit) -> El {
     if edits {
         return col().key("ideas-file").w_full().h_full().child(top.pb(12.0)).child(terminal::view(s));
     }
-    let top = top.child(add(s, k)).children(undo(s, k));
+    let top = top.child(add(s, k));
     let content = viewport(PAGE.into()).child(col().w_full().max_w(WIDTH).padding(24.0).child(list(s, k)));
     let content = col().w_full().grow(1.0).min_h(0.0).child(k.scroll_bar(content));
     col().key("ideas-page").w_full().h_full().child(top).child(content)
@@ -77,14 +71,6 @@ fn add(s: &App, k: &Kit) -> El {
     fields.child(description).child(row().w_full().justify_end().child(add))
 }
 
-/// Offers to take back that an idea was deleted.
-fn undo(s: &App, k: &Kit) -> Option<El> {
-    let (idea, _) = s.deleted.as_ref()?;
-    let undo = button("Undo", ButtonVariant::Outline).on_press(App::restore_idea).build(k);
-    let note = small(&format!("Deleted “{}”.", idea.title), k).shrink();
-    Some(row().w_full().items_center().gap(10.0).child(note).child(undo.key("undo-delete")))
-}
-
 fn button(label: &str, variant: ButtonVariant) -> Button {
     Button::new(label).variant(variant).control_size(ControlSize::Small)
 }
@@ -95,6 +81,7 @@ fn list(s: &App, k: &Kit) -> El {
         Some(editing) if editing.id == id => {
             SortableItem::new(id, idea.title.as_str(), form(editing, k)).draggable(false)
         }
+        _ if s.is_deleted(idea) => tickets::deleted(&id, idea, k),
         _ => item(&id, idea, k, &boxes),
     });
     let empty = "No ideas yet. A few words are enough: a description can come later.";
@@ -129,11 +116,7 @@ fn item(id: &str, idea: &Ticket, k: &Kit, boxes: &Kit) -> SortableItem {
         let start = button("Start project", ButtonVariant::Outline).on_press(start).build(k);
         line = line.child(edit.key(format!("edit-{id}"))).child(start.key(format!("start-{id}")));
     }
-    let delete = {
-        let idea = idea.clone();
-        move |s: &mut App| s.delete_idea(idea.clone())
-    };
-    line = line.child(icon_button(&BIN, "Delete idea", delete, k).key(format!("delete-{id}")));
+    line = line.child(tickets::delete(id, idea, "Delete idea", k));
     SortableItem::new(id, idea.title.as_str(), line).draggable(!idea.done)
 }
 

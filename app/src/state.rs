@@ -113,8 +113,8 @@ pub struct App {
     pub description: TextEdit,
     /// The idea being worded anew.
     pub editing: Option<Editing>,
-    /// The idea deleted last on this page, and the one it was in front of.
-    pub deleted: Option<(Ticket, Option<Ticket>)>,
+    /// The ticket deleted last since the plan is shown, and the one it was in front of.
+    deleted: Option<(Ticket, Option<Ticket>)>,
     /// The tab chosen for that project; see [`crate::tabs::shown`].
     pub tab: Tab,
     /// Paths of that project's plans to show in full.
@@ -668,10 +668,18 @@ impl App {
         ideas.chain(plans.flat_map(|plan| &plan.tickets).flatten())
     }
 
-    /// The tickets on screen, each with an id that stays while it is moved.
+    /// The tickets on screen, each with an id that stays while it is moved. The one deleted last is among
+    /// them, where [`App::restore_ticket`] would put it; see [`App::is_deleted`].
     pub fn shown_tickets(&self) -> Vec<(String, &Ticket)> {
+        let mut tickets: Vec<&Ticket> = self.tickets().collect();
+        if let Some((deleted, before)) = &self.deleted {
+            let before = before.as_ref().and_then(|before| tickets.iter().position(|t| *t == before));
+            let last = || tickets.iter().rposition(|t| t.section == deleted.section);
+            let at = before.or_else(|| Some(last()? + 1)).unwrap_or(0);
+            tickets.insert(at, deleted);
+        }
         let mut shown: Vec<(String, &Ticket)> = Vec::new();
-        for ticket in self.tickets().filter(|t| !t.done || self.ticked.contains(t)) {
+        for ticket in tickets.into_iter().filter(|t| !t.done || self.ticked.contains(t)) {
             let same = shown.iter().filter(|(_, t)| t.title == ticket.title).count();
             let id = if same == 0 { ticket.title.clone() } else { format!("{} #{}", ticket.title, same + 1) };
             shown.push((id, ticket));
@@ -679,11 +687,17 @@ impl App {
         shown
     }
 
+    /// Whether this one of [`App::shown_tickets`] is there only to be put back. Another one may say the same.
+    pub fn is_deleted(&self, ticket: &Ticket) -> bool {
+        self.deleted.as_ref().is_some_and(|(deleted, _)| std::ptr::eq(deleted, ticket))
+    }
+
     /// Moves a ticket to a place among those on screen in a list, or to its end.
     pub fn move_ticket(&mut self, id: &str, to: todo::Section, index: usize) {
         let shown = self.shown_tickets();
         let Some((_, ticket)) = shown.iter().find(|(i, _)| i == id) else { return };
-        let before = shown.iter().filter(|(i, t)| i != id && t.section == to).nth(index);
+        let others = shown.iter().filter(|(i, t)| i != id && t.section == to);
+        let before = others.skip(index).find(|(_, t)| !self.is_deleted(t));
         let (ticket, before) = ((*ticket).clone(), before.map(|(_, ticket)| (*ticket).clone()));
         self.change_tickets(&Change::Move { ticket, to, before });
     }
@@ -726,15 +740,17 @@ impl App {
         }
     }
 
-    pub fn delete_idea(&mut self, ticket: Ticket) {
-        let next = self.ideas.iter().skip_while(|idea| **idea != ticket).nth(1).cloned();
+    pub fn delete_ticket(&mut self, ticket: Ticket) {
+        let next = self.tickets().skip_while(|t| **t != ticket).nth(1);
+        // Behind the last one of a list comes the first one of the other.
+        let next = next.filter(|t| t.section == ticket.section).cloned();
         if self.change_tickets(&Change::Delete { ticket: ticket.clone() }) {
             self.deleted = Some((ticket, next));
         }
     }
 
-    /// Takes back the last [`App::delete_idea`].
-    pub fn restore_idea(&mut self) {
+    /// Takes back the last [`App::delete_ticket`].
+    pub fn restore_ticket(&mut self) {
         let Some((ticket, before)) = self.deleted.clone() else { return };
         if self.change_tickets(&Change::Restore { ticket, before }) {
             self.deleted = None;

@@ -33,9 +33,10 @@ The Plan tab lists the tickets in a project's `TODO.md`. Adding the first one cr
 
     - [ ] Found by an agent
 
-Drag tickets to change their order, or from New to Next. The place in the file is the order. "Start next ticket" opens an
-agent and gives it the first one. For agents you start yourself, add a rule to their global instructions, such as: do the
-first open ticket under `## Next` when asked, tick it when done, and add other tasks only under `## New`.
+Drag tickets to change their order, or from New to Next. The place in the file is the order. The bin deletes a ticket, and
+Undo puts it back until you leave the tab. "Start next ticket" opens an agent and gives it the first one. For agents you
+start yourself, add a rule to their global instructions, such as: do the first open ticket under `## Next` when asked, tick
+it when done, and add other tasks only under `## New`.
 
 ## Settings
 

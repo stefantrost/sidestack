@@ -1,6 +1,6 @@
 //! The user's tickets in the Plan tab: `TODO.md` as two lists to drag tickets around in.
 
-use rune::{El, Tx, col, row, text};
+use rune::{El, Icon, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, Checkbox, CheckboxColors, ControlSize, Kit, Markdown, SortableGroup, SortableItem,
     SortableList, SortableMove, TextInput,
@@ -10,12 +10,19 @@ use sidestack_core::agents::State;
 use sidestack_core::describe::agent_name;
 use sidestack_core::todo::{Section, Ticket};
 
+use crate::sidebar::icon_button;
 use crate::state::App;
 use crate::tabs::Tab;
 use crate::view::{page_key, small};
 
 /// Key of the lists. The page they scroll with has to know it.
 pub const LISTS: &str = "tickets";
+
+static BIN: Icon = Icon {
+    name: "bin",
+    view: 16.0,
+    body: r#"<path d="M3 4.5H13M6.25 4.5V3H9.75V4.5M4.25 4.5L4.75 13H11.25L11.75 4.5M6.75 7V10.5M9.25 7V10.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
 
 /// The field for a new ticket, and the lists once there are any.
 pub fn view(s: &App, facts: &Facts, k: &Kit) -> El {
@@ -36,7 +43,10 @@ fn lists(s: &App, tickets: &[Ticket], page: String, k: &Kit) -> El {
         let done = own().filter(|t| t.done).count();
         let title = text(section.title()).font(k.ty.body_medium).color(k.c.text_base).role("heading");
         let progress = (done > 0).then(|| small(&format!("{done} of {} done", own().count()), k));
-        let items = shown.iter().filter(|(_, t)| t.section == section).map(|(id, t)| item(id, t, k, &boxes));
+        let items = shown.iter().filter(|(_, t)| t.section == section).map(|(id, t)| match s.is_deleted(t) {
+            true => deleted(id, t, k),
+            false => item(id, t, k, &boxes),
+        });
         SortableGroup::new(section.title(), section.title())
             .header(row().w_full().items_center().gap(10.0).pb(4.0).child(title).children(progress))
             .empty_placeholder(small(empty, k).py(6.0))
@@ -117,7 +127,25 @@ fn item(id: &str, ticket: &Ticket, k: &Kit, boxes: &Kit) -> SortableItem {
             .build(k);
         line = line.child(accept.key(format!("accept-{id}")));
     }
+    line = line.child(delete(id, ticket, "Delete ticket", k));
     SortableItem::new(id, ticket.title.as_str(), line).draggable(!ticket.done)
+}
+
+/// The button that deletes a ticket or idea.
+pub fn delete(id: &str, ticket: &Ticket, label: &str, k: &Kit) -> El {
+    let ticket = ticket.clone();
+    let press = move |s: &mut App| s.delete_ticket(ticket.clone());
+    icon_button(&BIN, label, press, k).key(format!("delete-{id}"))
+}
+
+/// Takes the place of a deleted ticket or idea, and offers to put it back.
+pub fn deleted(id: &str, ticket: &Ticket, k: &Kit) -> SortableItem {
+    let undo = Button::new("Undo").variant(ButtonVariant::Outline).control_size(ControlSize::Small);
+    let undo = undo.on_press(App::restore_ticket).build(k).key("undo-delete");
+    let note = format!("Deleted “{}”.", ticket.title);
+    let line = row().w_full().items_center().gap(10.0).px(6.0).py(6.0);
+    let line = line.child(small(&note, k).shrink()).child(undo);
+    SortableItem::new(id, note, line).draggable(false)
 }
 
 /// The checkbox and the words of a ticket or idea, with room for buttons behind them.

@@ -329,7 +329,8 @@ After this, the user decides what is done next in a project by sorting tickets, 
 - [x] In the Plan tab: drag tickets within and between both lists, add one, tick one and take that back
 - [x] The first ticket creates the file. In an existing one only the ticket's own lines change
 - [x] Start next ticket: opens an agent with the first ticket. Not while an agent works in the project
-- [x] Any plan opens in nvim, to reword or delete a ticket
+- [x] Delete a ticket, with an undo in its place until the tab is left
+- [x] Any plan opens in nvim, to reword a ticket
 - [x] A rule for agents in the user's global instructions
 
 Planned behavior, told to the user:
