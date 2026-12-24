@@ -51,6 +51,11 @@ impl World {
         self.home.path().canonicalize().unwrap().join(path)
     }
 
+    /// The file that tells agents how to do tickets.
+    fn rules(&self) -> String {
+        self.path("Library/Application Support/sidestack/ticket-rules.md").display().to_string()
+    }
+
     fn app(&self) -> PathBuf {
         self.path("Projects/personal/app")
     }
@@ -204,7 +209,8 @@ fn the_main_button_continues_the_newest_session() {
     let world = World::new();
     world.claude_session("aa-1", 1);
     world.opencode_session("ses_1");
-    world.expect(world.click(&["personal/app", "resume"]), &world.in_tern("claude --resume aa-1"));
+    let command = format!("claude --resume aa-1 --append-system-prompt-file '{}'", world.rules());
+    world.expect(world.click(&["personal/app", "resume"]), &world.in_tern(&command));
 }
 
 #[test]
@@ -270,7 +276,7 @@ fn an_agent_in_the_terminal_tab_outlives_the_app() {
     let claude = r#"seq 200; printf '\033[2J\033[Hword'; echo "claude $*" >> "$HOME/calls"
                     for i in 1 2; do read line; echo "got $line" >> "$HOME/calls"; done; read line"#;
     world.program(".local/bin/claude", claude);
-    let started = "claude --resume aa-1".to_owned();
+    let started = format!("claude --resume aa-1 --append-system-prompt-file {}", world.rules());
     world.expect(world.click(&["personal/app", "resume", "tab-terminal"]), std::slice::from_ref(&started));
     assert_eq!(tmux(&world, &["list-sessions", "-F", "#{session_name}"]), "personal/app\n");
 
@@ -392,8 +398,10 @@ fn a_ticket_goes_from_the_field_to_the_file_to_an_agent() {
     assert_eq!(list, format!("# To do\n\n## Next\n\n- [ ] {title}\n\n## New\n"));
     drop(window);
     let called = fs::read_to_string(world.path("calls")).unwrap();
-    assert!(called.starts_with(&format!("omp Do this ticket from TODO.md: \"{title}\". When")), "{called}");
+    assert!(called.starts_with(&format!("omp Do this ticket from TODO.md: \"{title}\". Do")), "{called}");
+    assert!(called.ends_with(&format!(" --append-system-prompt {}\n", world.rules())), "{called}");
     assert_eq!(called.lines().count(), 1);
+    assert!(fs::read_to_string(world.rules()).unwrap().starts_with("# How to do tickets"));
 }
 
 #[test]

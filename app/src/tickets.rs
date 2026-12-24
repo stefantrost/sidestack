@@ -95,7 +95,7 @@ pub fn add_field(s: &App, label: &str, placeholder: &str, k: &Kit) -> El {
         .key("new-ticket")
 }
 
-/// Has an agent do the first ticket. Not while one works in the project: they would get in each other's way.
+/// Has an agent do the next ticket. Not while one works in the project: they would get in each other's way.
 fn start(s: &App, k: &Kit) -> Option<El> {
     let (_, tool) = s.next_ticket()?;
     let working = s.agents_here().find(|agent| agent.state == State::Working);
@@ -106,15 +106,19 @@ fn start(s: &App, k: &Kit) -> Option<El> {
         .on_press(App::start_ticket)
         .build(k)
         .key("start-ticket");
+    let waiting = s.tickets().any(|t| t.section == Section::Next && t.is_waiting());
+    let which = if waiting { "the first ticket that isn't waiting for you" } else { "the first ticket" };
     let note = match working {
         Some(agent) => format!("{} is still working in this project.", agent_name(agent)),
-        None => format!("Opens {}, which does the first ticket and stops.", tool.label()),
+        None => format!("Opens {}, which does {which} and stops.", tool.label()),
     };
     Some(row().w_full().items_center().gap(10.0).child(button).child(small(&note, k).shrink()))
 }
 
 fn item(id: &str, ticket: &Ticket, k: &Kit, boxes: &Kit) -> SortableItem {
-    let mut line = line(id, ticket, k, boxes);
+    let note = "Waiting for you. Edit the file and add a line “Answer: …” below the question.";
+    let note = ticket.is_waiting().then(|| small(note, k).color(k.c.warning.fg));
+    let mut line = line(id, ticket, note, k, boxes);
     if ticket.section == Section::New && !ticket.done {
         let id = id.to_owned();
         let accept = Button::new("To Next")
@@ -148,8 +152,8 @@ pub fn deleted(id: &str, ticket: &Ticket, k: &Kit) -> SortableItem {
     SortableItem::new(id, note, line).draggable(false)
 }
 
-/// The checkbox and the words of a ticket or idea, with room for buttons behind them.
-pub fn line(id: &str, ticket: &Ticket, k: &Kit, boxes: &Kit) -> El {
+/// The checkbox and the words of a ticket or idea with a note below, and room for buttons behind them.
+pub fn line(id: &str, ticket: &Ticket, note: Option<El>, k: &Kit, boxes: &Kit) -> El {
     let toggle = {
         let ticket = ticket.clone();
         move |s: &mut App| s.tick_ticket(ticket.clone())
@@ -167,5 +171,5 @@ pub fn line(id: &str, ticket: &Ticket, k: &Kit, boxes: &Kit) -> El {
         }
     }
     let line = row().w_full().items_start().gap(10.0).px(6.0).py(6.0);
-    line.child(tick.build(boxes).pt(3.0).key(format!("tick-{id}"))).child(content)
+    line.child(tick.build(boxes).pt(3.0).key(format!("tick-{id}"))).child(content.children(note))
 }

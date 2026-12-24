@@ -197,11 +197,11 @@ fn session(session: &Session, running: bool, k: &Kit) -> El {
     match (&session.id, session.resume()) {
         _ if running => line.child(small("open now", k)),
         (Some(id), Some(command)) => {
-            let dir = session.cwd.clone();
+            let (dir, tool) = (session.cwd.clone(), session.tool);
             let button = Button::new("Continue")
                 .variant(ButtonVariant::Outline)
                 .control_size(ControlSize::Small)
-                .on_press(move |s: &mut App| s.continue_session(dir.clone(), command.clone()))
+                .on_press(move |s: &mut App| s.continue_session(dir.clone(), tool, command.clone()))
                 .build(k);
             line.child(button.key(format!("continue-{id}")))
         }

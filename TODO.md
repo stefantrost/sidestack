@@ -29,6 +29,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       once.
 - [ ] Draw only the terminal also when the user types, scrolls or selects in it
       What a program prints is drawn alone now, but each key and each step of the wheel still builds the whole window.
+- [ ] Answer a ticket's question in the Plan tab, without opening the file
 
 ## To try
 

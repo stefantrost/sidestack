@@ -27,12 +27,12 @@ pub fn write_pretty<T: Serialize>(file: &Path, value: &T) -> Result<()> {
     replace(file, bytes)
 }
 
-fn replace(file: &Path, bytes: Vec<u8>) -> Result<()> {
+pub fn replace(file: &Path, bytes: impl AsRef<[u8]>) -> Result<()> {
     let save = || -> io::Result<()> {
         let dir = file.parent().unwrap_or(Path::new("."));
         fs::create_dir_all(dir)?;
         let temp = file.with_extension(format!("{}.tmp", std::process::id()));
-        write_private(&temp, &bytes)?;
+        write_private(&temp, bytes.as_ref())?;
         fs::rename(&temp, file)
     };
     save().with_context(|| format!("can't write {}", file.display()))

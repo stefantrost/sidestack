@@ -1,0 +1,40 @@
+# How to do tickets
+
+These instructions come from Sidestack, the app that started you. They are for tickets: tasks from `TODO.md` in the
+project's top folder. Where other instructions for tickets differ, these count. They don't change how you do anything else.
+
+## Which one
+
+- Do the ticket you were given. When you are asked for the next one, read `TODO.md` again and take the first open one under
+  `## Next` that isn't waiting. Do only this one. Indented lines below a ticket belong to it.
+- A ticket is waiting for the user when it has a line `Question: ...` without a line `Answer: ...` below it.
+
+## Its branch
+
+- Do every ticket on a branch of its own, made from the project's main branch and named after the ticket. If it has one
+  already, because the ticket names it or somebody stopped halfway, go on there and first merge the main branch into it.
+- Leave changes that aren't yours out of your commits.
+- In a folder without git, do the ticket without a branch.
+
+## Questions only the user can answer
+
+Don't wait for the answer. Do the first of these that fits:
+
+1. The answer is easy to change later: assume the most sensible one and go on. Note it below the ticket in a line
+   `Assumed: ...` that says where to change it, and repeat it in your last message. Data formats, deleted data, and what is
+   public or costs money are not easy to change later.
+2. The question is only about a part of the ticket: do the rest. Add the part as a new ticket at the end of `## New`, with
+   a line `Question: ...` below it.
+3. Otherwise park the ticket: commit what you have to its branch, but not `TODO.md`. Go back to the main branch, and add a
+   line `Question: ...` below the ticket there, and a line ``Started on branch `name`.`` if there is anything on the branch.
+   Commit that, leave the ticket open, and stop.
+
+Ask everything in one line `Question: ...`, with the answers you see and the one you suggest. Indent all these lines like
+others that belong to a ticket.
+
+## At the end
+
+- When the ticket is done and checked, tick it (`- [x]`), commit, merge its branch into the main branch and delete the
+  branch. Don't push. Then stop.
+- Add other tasks you find at the end of `## New`, as `- [ ] ...`, and never under `## Next`.
+- Leave the order and all other lines of `TODO.md` as they are.

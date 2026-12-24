@@ -34,9 +34,19 @@ The Plan tab lists the tickets in a project's `TODO.md`. Adding the first one cr
     - [ ] Found by an agent
 
 Drag tickets to change their order, or from New to Next. The place in the file is the order. The bin deletes a ticket, and
-Undo puts it back until you leave the tab. "Start next ticket" opens an agent and gives it the first one. For agents you
-start yourself, add a rule to their global instructions, such as: do the first open ticket under `## Next` when asked, tick
-it when done, and add other tasks only under `## New`.
+Undo puts it back until you leave the tab. "Start next ticket" opens an agent and gives it the first one.
+
+Agents started or continued from Sidestack do each ticket on a branch of its own, merge it when it is done, and don't wait
+when a question comes up. If the answer is easy to change later, they assume one and note it below the ticket. If it is only
+about a part, that part becomes a ticket under New. Otherwise they park the ticket:
+
+    - [ ] Export summaries as PDF
+          Question: one file per project, or one for all?
+          Started on branch `pdf-export`.
+
+"Start next ticket" skips it until you add a line `Answer: ...` below the question. What exactly agents are told is in
+`crates/core/src/ticket-rules.md`. opencode gets it only with "Start next ticket", Hermes not at all, and Claude Code not in
+sessions that were started elsewhere. For those, and for agents you start yourself, add rules to their global instructions.
 
 ## Settings
 

@@ -623,7 +623,7 @@ impl App {
         else {
             return;
         };
-        let start = self.tools.first().map(|tool| tool.command());
+        let start = self.tools.first().copied();
         let Outside { agents, go_to, open, .. } = self.outside;
         self.show_in_terminal("Can't continue", move |key| {
             // Looked up anew: with one that has just been started, this would open it twice.
@@ -632,25 +632,38 @@ impl App {
             if let Some(agent) = running.iter().find(|a| a.project == key) {
                 return go_to(agent, terminal);
             }
-            let last = facts.sessions.first().and_then(|s| Some((&s.cwd, s.resume()?)));
-            match (last, start) {
-                (Some((dir, command)), _) => open(terminal, key, dir, Some(&command)),
-                (None, Some(command)) => open(terminal, key, &facts.project.path, Some(command)),
-                (None, None) => Ok(None),
-            }
+            let last = facts.sessions.first().and_then(|s| Some((&s.cwd, s.tool, s.resume()?)));
+            let start = || start.map(|tool| (&facts.project.path, tool, tool.command().into()));
+            let Some((dir, tool, command)) = last.or_else(start) else { return Ok(None) };
+            open(terminal, key, dir, Some(&tool.with_rules(&command, &sidestack.ticket_rules()?)))
         });
     }
 
-    pub fn continue_session(&mut self, dir: PathBuf, command: String) {
-        let Some(terminal) = self.terminal() else { return };
-        let open = self.outside.open;
-        self.show_in_terminal("Can't continue the session", move |key| {
-            open(terminal, key, &dir, Some(&command))
+    pub fn continue_session(&mut self, dir: PathBuf, tool: Tool, command: String) {
+        self.open_agent("Can't continue the session", dir, move |rules| {
+            Some(tool.with_rules(&command, rules))
         });
     }
 
     pub fn start_agent(&mut self, tool: Tool) {
-        self.open(self.terminal(), Some(tool.command().into()));
+        let Some(facts) = self.project() else { return };
+        self.open_agent("Can't start the agent", facts.project.path.clone(), move |rules| {
+            Some(tool.with_rules(tool.command(), rules))
+        });
+    }
+
+    /// Runs an agent in `dir`. Its `command` is made from the file that tells it how to do tickets.
+    fn open_agent(
+        &mut self,
+        failure: &'static str,
+        dir: PathBuf,
+        command: impl FnOnce(&Path) -> Option<String> + Send + 'static,
+    ) {
+        let (Some(terminal), Some(sidestack)) = (self.terminal(), self.sidestack.clone()) else { return };
+        let open = self.outside.open;
+        self.show_in_terminal(failure, move |key| {
+            open(terminal, key, &dir, command(&sidestack.ticket_rules()?).as_deref())
+        });
     }
 
     pub fn edit(&mut self) {
@@ -662,7 +675,7 @@ impl App {
         self.open(self.terminal(), Some(format!("nvim {}", quote(path))));
     }
 
-    fn tickets(&self) -> impl Iterator<Item = &Ticket> {
+    pub fn tickets(&self) -> impl Iterator<Item = &Ticket> {
         let plans = self.project().into_iter().flat_map(|facts| &facts.plans);
         let ideas = self.ideas.iter().filter(|_| self.ideas_shown);
         ideas.chain(plans.flat_map(|plan| &plan.tickets).flatten())
@@ -803,23 +816,24 @@ impl App {
         }
     }
 
-    /// The ticket to do next, and the agent for it: the one used last in the project, if it can be
-    /// told what to do.
+    /// The ticket to do next, which is the first that doesn't wait for the user, and the agent for it:
+    /// the one used last in the project, if it can be told what to do.
     pub fn next_ticket(&self) -> Option<(&Ticket, Tool)> {
-        let ticket = self.tickets().find(|t| t.section == todo::Section::Next && !t.done)?;
+        let mut next = self.tickets().filter(|t| t.section == todo::Section::Next && !t.done);
+        let ticket = next.find(|t| !t.is_waiting())?;
         let last = self.project()?.sessions.first().map(|session| session.tool);
         let last = last.filter(|tool| self.tools.contains(tool));
         let mut tools = last.into_iter().chain(self.tools.iter().copied());
-        let tool = tools.find(|tool| tool.command_with("").is_some())?;
+        let tool = tools.find(|tool| tool.command_with("", Path::new("")).is_some())?;
         self.terminal().map(|_| (ticket, tool))
     }
 
     pub fn start_ticket(&mut self) {
         // The agent may have been faster than the last look.
         self.read_plans();
-        let Some((ticket, tool)) = self.next_ticket() else { return };
-        let command = tool.command_with(&todo::message(ticket));
-        self.open(self.terminal(), command);
+        let (Some((ticket, tool)), Some(facts)) = (self.next_ticket(), self.project()) else { return };
+        let (message, dir) = (todo::message(ticket), facts.project.path.clone());
+        self.open_agent("Can't start the agent", dir, move |rules| tool.command_with(&message, rules));
     }
 
     pub fn open_terminal(&mut self) {

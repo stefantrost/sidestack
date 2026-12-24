@@ -101,7 +101,7 @@ fn list(s: &App, k: &Kit) -> El {
 }
 
 fn item(id: &str, idea: &Ticket, k: &Kit, boxes: &Kit) -> SortableItem {
-    let mut line = tickets::line(id, idea, k, boxes);
+    let mut line = tickets::line(id, idea, None, k, boxes);
     if !idea.done {
         let label = if idea.details.is_empty() { "Add description" } else { "Edit" };
         let edit = {

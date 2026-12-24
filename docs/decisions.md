@@ -163,3 +163,13 @@ It isn't in the data folder, where nobody would look for something they wrote th
 Changes the place in decision 33. That is where a Unix system keeps an app's data, and where the rest of Sidestack's is. The
 folder with the projects can be anywhere, or not exist. A button opens the file in nvim, since nobody would type that path.
 Agents don't come across the file there: one that should add ideas needs to be told where it is.
+
+## 35. Agents that Sidestack starts do tickets on branches and don't wait for answers (user, 2026-12-24)
+A question used to stop a feature, and half of it was in the way of the next ticket. The user chose a branch for every ticket,
+and three ways to go on: assume and note it, split the ticket, or park it with the question. Not worktrees: tickets are done
+one at a time, and each worktree needs its own build and shows up as another project. Finished branches are merged without
+asking, because the next ticket starts from the main branch and its `TODO.md` has to have the tick.
+
+The rules are given with the command that starts an agent, not written to the user's global instructions or to projects
+(decision 2). They are in a file in the data folder, because the command is typed into a shell, where a long line can be cut
+off. The file isn't for editing: Sidestack writes it anew when it differs.

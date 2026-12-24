@@ -16,6 +16,8 @@ use crate::docs::{Fences, checkbox, heading};
 pub const FILE: &str = "TODO.md";
 /// How often to start over when someone else writes at the same moment.
 const TRIES: usize = 5;
+/// What agents that Sidestack starts are told about tickets.
+pub const RULES: &str = include_str!("ticket-rules.md");
 
 /// A kind of file with lists.
 pub struct Kind {
@@ -76,6 +78,20 @@ pub struct Ticket {
     source: String,
 }
 
+impl Ticket {
+    /// Whether it is open and has a question that the user hasn't answered, as [`RULES`] describe it.
+    pub fn is_waiting(&self) -> bool {
+        let starts = |line: &str, word: &str| {
+            // It may be an item of a list, or bold.
+            let line = line.trim_start_matches(|c: char| !c.is_alphanumeric());
+            line.get(..word.len()).is_some_and(|start| start.eq_ignore_ascii_case(word))
+        };
+        let asked = |line: &str| starts(line, "Question:");
+        let last = self.details.lines().rfind(|line| asked(line) || starts(line, "Answer:"));
+        !self.done && last.is_some_and(asked)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Change {
     /// Puts a ticket in front of another one, or behind all others.
@@ -124,13 +140,13 @@ pub fn ideas(dir: &Path) -> Result<Vec<Ticket>> {
     Ok(List::read(&IDEAS, &text).tickets.into_iter().map(|(idea, _)| idea).collect())
 }
 
-/// What an agent is told to do `ticket`, in one line.
+/// What an agent is told to do `ticket`, in one line. The rest is in [`RULES`].
 pub fn message(ticket: &Ticket) -> String {
     let title = crate::text::clean(&ticket.title);
     let more = if ticket.details.is_empty() { "" } else { " The lines below it in the file belong to it." };
     format!(
-        "Do this ticket from {FILE}: \"{title}\".{more} When it is done and checked, tick it there and stop. \
-         Put other tasks you find under New, not under Next, and leave all other lines of {FILE} as they are."
+        "Do this ticket from {FILE}: \"{title}\".{more} Do only this one, and keep to Sidestack's instructions \
+         for tickets."
     )
 }
 
@@ -492,6 +508,19 @@ mod tests {
         let ticked = tick(LIST, "c", true);
         assert_eq!(ticked, LIST.replace("[ ] c", "[x] c"));
         assert_eq!(tick(&ticked, "c", false), LIST);
+    }
+
+    #[test]
+    fn a_ticket_waits_from_a_question_to_its_answer() {
+        let waits = |mark: &str, details: &str| {
+            ticket(&format!("## Next\n- [{mark}] a\n{details}"), "a").is_waiting()
+        };
+        assert!(waits(" ", "  In PDF.\n  Question: one file, or many?\n  Started on branch `pdf`.\n"));
+        assert!(waits(" ", "  - **Question:** one file?\n"));
+        assert!(waits(" ", "  Question: one file?\n  Answer: yes\n  Question: how big?\n"));
+        assert!(!waits(" ", "  Question: one file?\n  Started on branch `pdf`.\n  answer: yes\n"));
+        assert!(!waits("x", "  Question: one file?\n"), "it is done");
+        assert!(!waits(" ", "  The question: one file?\n  Fragé\n"));
     }
 
     #[test]

@@ -257,6 +257,11 @@ mod tests {
             here.collect()
         }
 
+        /// `command` with the flag that gives an agent the rules for tickets.
+        fn with_rules(&self, command: &str, flag: &str) -> Option<String> {
+            Some(format!("{command} {flag} '{}'", self.home.path().join("data/ticket-rules.md").display()))
+        }
+
         fn click_and_open(&mut self, key: &str) -> (Terminal, String, Option<String>) {
             let before = self.opened().len();
             self.click(key);
@@ -409,7 +414,9 @@ mod tests {
         window.click("playground/alpha");
         let alpha = || "Projects/playground/alpha".to_owned();
         assert!(window.shows("Start omp") && window.rt.find("tab-history").is_none());
-        assert_eq!(window.click_and_open("resume"), (Terminal::Tern, alpha(), Some("omp".into())));
+        let omp = (Terminal::Tern, alpha(), window.with_rules("omp", "--append-system-prompt"));
+        assert_eq!(window.click_and_open("resume"), omp);
+        assert_eq!(window.choose_and_open("new-session", "new-omp"), omp);
         let hermes = (Terminal::Tern, alpha(), Some("hermes".into()));
         assert_eq!(window.choose_and_open("new-session", "new-hermes"), hermes);
 
@@ -427,8 +434,9 @@ mod tests {
         window.rt.state.scan();
         window.until("the session", |s| s.project().is_some_and(|f| !f.sessions.is_empty()));
         assert!(window.shows("Continue in Claude Code"));
-        let resume = Some("claude --resume 11aa-22".to_owned());
-        assert_eq!(window.click_and_open("resume"), (Terminal::Tern, alpha() + "/sub", resume));
+        let resume = window.with_rules("claude --resume 11aa-22", "--append-system-prompt-file");
+        let resume = (Terminal::Tern, alpha() + "/sub", resume);
+        assert_eq!(window.click_and_open("resume"), resume);
 
         fs::create_dir_all(home.join("data")).unwrap();
         fs::write(home.join("data/agent"), "").unwrap();
@@ -438,7 +446,6 @@ mod tests {
         assert_eq!(window.click_and_open("resume"), (Terminal::Tern, "data".into(), Some("go to".into())));
         // The agent runs in another folder, so the session isn't the one it has open.
         window.click("tab-history");
-        let resume = (Terminal::Tern, alpha() + "/sub", Some("claude --resume 11aa-22".to_owned()));
         assert_eq!(window.click_and_open("continue-11aa-22"), resume);
         assert!(window.rt.state.open_sessions().is_empty());
         window.rt.state.agents[0].cwd = cwd;
@@ -874,11 +881,15 @@ mod tests {
         window.click("playground/alpha");
         window.click("tab-plan");
         assert!(window.shows("ship it") && window.rt.find("start-ticket").is_none(), "it isn't in a list");
-        let list = "## Next\n\n- [x] old\n- [ ] it's `first`\n  in full\n- [ ] second\n";
+        let list = "## Next\n\n- [x] old\n- [ ] parked\n  Question: how?\n- [ ] it's `first`\n  in full\n- [ ] second\n";
         fs::write(alpha.join("TODO.md"), list).unwrap();
         window.until("the last look to end", |s| !s.is_looking());
         window.rt.state.look();
         window.until("the tickets", |s| s.next_ticket().is_some());
+        assert!(
+            window.shows("does the first ticket that isn't waiting for you")
+                && window.shows("Waiting for you.")
+        );
         let (_, folder, command) = window.click_and_open("start-ticket");
         assert_eq!(folder, "Projects/playground/alpha");
         let command = command.unwrap();
@@ -886,6 +897,15 @@ mod tests {
             command.starts_with("claude 'Do this ticket from TODO.md: \"it'\\''s `first`\"."),
             "{command}"
         );
+        assert!(
+            command.ends_with(&window.with_rules("", "--append-system-prompt-file").unwrap()),
+            "{command}"
+        );
+        fs::write(alpha.join("TODO.md"), list.replace("how?", "how?\n  Answer: so.")).unwrap();
+        let (.., command) = window.click_and_open("start-ticket");
+        assert!(command.unwrap().contains("\"parked\""), "it was answered");
+        window.settle();
+        assert!(!window.shows("aiting for you"));
         let opened = window.click_and_open("edit-TODO.md");
         assert_eq!(opened.2.as_deref(), Some("nvim 'TODO.md'"));
 

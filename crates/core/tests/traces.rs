@@ -579,6 +579,39 @@ fn forks_merge_and_scripted_or_unanswered_sessions_are_skipped() {
 }
 
 #[test]
+fn agents_get_the_rules_for_tickets_as_each_one_takes_them() {
+    let home = tempfile::tempdir().unwrap();
+    let sidestack = Sidestack::new(Config::default(), home.path().into(), home.path().join("it's data"));
+    let rules = sidestack.ticket_rules().unwrap();
+    let text = fs::read_to_string(&rules).unwrap();
+    assert!(text.contains("`Question: ...`") && text.contains("`Answer: ...`"));
+    fs::write(&rules, "of an older version").unwrap();
+    assert_eq!(fs::read_to_string(sidestack.ticket_rules().unwrap()).unwrap(), text);
+
+    // The arguments as they come out of the shell, each with a mark behind it.
+    let arguments = |tool: Tool, command: &str| {
+        let script = format!("{}() {{ printf '%s<end>' \"$@\"; }}; {command}", tool.command());
+        let out = Command::new("/bin/sh").args(["-c", &script]).output().unwrap();
+        let out = String::from_utf8(out.stdout).unwrap();
+        out.split_terminator("<end>").map(str::to_owned).collect::<Vec<_>>()
+    };
+    let (message, file) = ("Do `it`, it's $HOME", rules.to_str().unwrap());
+    for (tool, flag) in [
+        (Tool::Claude, "--append-system-prompt-file"),
+        (Tool::Omp, "--append-system-prompt"),
+        (Tool::Pi, "--append-system-prompt"),
+    ] {
+        assert_eq!(arguments(tool, &tool.with_rules(tool.command(), &rules)), [flag, file]);
+        assert_eq!(arguments(tool, &tool.command_with(message, &rules).unwrap()), [message, flag, file]);
+    }
+    let whole = format!("{message}\n\n{}", text.trim_end());
+    let opencode = Tool::Opencode.command_with(message, &rules).unwrap();
+    assert_eq!(arguments(Tool::Opencode, &opencode), ["--prompt", &whole]);
+    assert_eq!(Tool::Opencode.with_rules("opencode --session x", &rules), "opencode --session x");
+    assert_eq!(Tool::Hermes.command_with(message, &rules), None);
+}
+
+#[test]
 fn omp_and_pi_sessions_are_found_under_their_folder_names() {
     let world = World::new();
     world.write("Projects/personal/app/a.txt", "a");

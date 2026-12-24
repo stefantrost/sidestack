@@ -132,6 +132,15 @@ impl Sidestack {
         todo::change(&todo::IDEAS, &self.data, change)
     }
 
+    /// The file with the instructions for agents that do tickets. It always holds those of this version.
+    pub fn ticket_rules(&self) -> Result<PathBuf> {
+        let file = self.data.join("ticket-rules.md");
+        if fs::read(&file).ok().as_deref() != Some(todo::RULES.as_bytes()) {
+            store::replace(&file, todo::RULES)?;
+        }
+        Ok(file)
+    }
+
     /// Facts for every project, most recently active first, including projects whose folder is
     /// gone but whose sessions are still known.
     pub fn scan(&self) -> Result<Vec<Facts>> {

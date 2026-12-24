@@ -69,15 +69,32 @@ impl Tool {
         }
     }
 
-    /// The command that starts a new session with a first message. `None` for an agent that isn't
-    /// known to take one.
-    pub fn command_with(self, message: &str) -> Option<String> {
-        let flag = match self {
-            Tool::Claude | Tool::Omp | Tool::Pi => "",
-            Tool::Opencode => "--prompt ",
+    /// The command that starts a new session with a first message and the instructions in the file
+    /// `rules`. `None` for an agent that isn't known to take a message.
+    pub fn command_with(self, message: &str, rules: &Path) -> Option<String> {
+        let message = quote(message);
+        let command = match self {
+            Tool::Claude | Tool::Omp | Tool::Pi => format!("{} {message}", self.command()),
+            // Only its message can hold them. The shell reads the file, which keeps the typed line short.
+            Tool::Opencode => {
+                let rules = quote(&rules.to_string_lossy());
+                format!("{} --prompt {message}\"$(echo; echo; cat {rules})\"", self.command())
+            }
             Tool::Hermes => return None,
         };
-        Some(format!("{} {flag}{}", self.command(), quote(message)))
+        Some(self.with_rules(&command, rules))
+    }
+
+    /// `command`, which starts or continues this agent, with the instructions in the file `rules`.
+    /// Without them for an agent that has no way to take them.
+    pub fn with_rules(self, command: &str, rules: &Path) -> String {
+        let flag = match self {
+            Tool::Claude => "--append-system-prompt-file",
+            // Takes text too, but reads a file that exists.
+            Tool::Omp | Tool::Pi => "--append-system-prompt",
+            Tool::Opencode | Tool::Hermes => return command.into(),
+        };
+        format!("{command} {flag} {}", quote(&rules.to_string_lossy()))
     }
 }
 

@@ -332,12 +332,16 @@ After this, the user decides what is done next in a project by sorting tickets, 
 - [x] Delete a ticket, with an undo in its place until the tab is left
 - [x] Any plan opens in nvim, to reword a ticket
 - [x] A rule for agents in the user's global instructions
+- [x] Agents started or continued here get rules for tickets: a branch for each, and what to do with open questions
+- [x] A ticket that waits for an answer is marked, and Start next ticket skips it
+- [ ] An agent has parked a real ticket, and another one has finished it after the answer
 
 Planned behavior, told to the user:
 
 - Changing the order involves no agent. The next time one picks a ticket, it reads the file.
 - A ticket that was changed or removed meanwhile isn't written: the tab shows the file as it is now.
 - Sidestack doesn't commit. The change goes in with the next commit.
+- A ticket waits while its last `Question:` line has no `Answer:` line below it. The user answers in the file.
 
 Done when: the user keeps tickets in a project for a week, without sorting them anywhere else.
 
@@ -349,6 +353,13 @@ Found out:
   `~/.omp/agent/AGENTS.md`, because omp reads no other tool's file. pi and Hermes don't have it.
 - `claude`, `omp` and `pi` take the first message as an argument, opencode with `--prompt`. Claude Code and opencode send it
   at once, seen with a stand-in LLM. For omp and pi, their help says so. Hermes isn't known to take one, so it isn't used.
+- `crates/core/src/ticket-rules.md` is what agents are told. Claude Code keeps what `--append-system-prompt-file` gave a new
+  session when it is continued, and ignores the flag for one that began without it. omp forgets it unless it is given again.
+  Both seen with a stand-in LLM (Claude Code 2.1.345, omp 19.8.14). For pi, its docs say it takes a file too.
+- opencode 2 has no flag for instructions. `OPENCODE_CONFIG_CONTENT` isn't documented anymore, and all its sessions share one
+  service, which was started without it. So the rules are behind its first message, and sessions without one don't have them.
+- To try new wording of the rules, give them to agents in throwaway repositories. On 2026-12-24, one agent each parked a
+  ticket, finished an answered one on its branch, assumed an answer and split a ticket, all as the rules say.
 - Sorting is an optional part of `rune-kit` too: `sortable`. A field that is emptied with `TextEdit::clear` keeps the
   focus, one that gets a new `TextEdit` loses it.
 
