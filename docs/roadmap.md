@@ -48,7 +48,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Milestone 9 is built and installed: the Plan tab shows only what is left and follows the file. The user hasn't said yet
   how it works for them.
 - Milestone 10 is built and installed: tickets in `TODO.md`, sorted in the Plan tab and done by agents from top to bottom.
-  Tested end to end with a stand-in agent. The user hasn't tried it, and no real agent has done a ticket yet.
+  The user says deleting them works great. Since 2026-12-24, agents get rules for branches and open questions. Those were
+  tried in throwaway repositories, not on a real ticket yet.
 
 - The Ideas page is a prototype, installed for the user to judge: see milestone 11.
 
@@ -263,8 +264,15 @@ Found out (2026-12-23):
 - pi and Hermes show no mark. pi doesn't note which transcript is open. In Tern's own chat, a failed turn of Claude Code
   may show as finished: Tern gives only the last message. It gives no time either, so a question there stays.
 - What the user wrote is read with a scan, so an old question goes away when the window next comes to the front.
-- To see an agent in every state without using the user's limit, give it a stand-in LLM: `ANTHROPIC_BASE_URL` for
-  Claude Code, a provider in the config for opencode, each with a home folder of its own.
+- To see an agent in every state without using the user's limit, give it a stand-in LLM, and a home folder of its own:
+  - Claude Code: `ANTHROPIC_BASE_URL` and any `ANTHROPIC_API_KEY`. It asks nothing at its start when `.claude.json` has
+    `hasCompletedOnboarding`, the end of the key under `customApiKeyResponses.approved`, and the folder under `projects`
+    with `hasTrustDialogAccepted`.
+  - omp: the same variables, with `--model anthropic/...` and `-p`. Without `-p`, a new home folder gets its setup first.
+  - opencode: a provider in the config. Its service needs a port of its own, `opencode service set port N`, because the
+    user's service has the usual one.
+  - Hermes: `provider: custom` with a `base_url` in `.hermes/config.yaml`. It wants OpenAI's format, the others Anthropic's.
+  - Sidestack also finds the agents in `/opt/homebrew/bin` then, and may start another one than the one to be tried.
 
 ## Milestone 8: organize projects
 
@@ -362,6 +370,8 @@ Found out:
   service, which was started without it. So the rules are behind its first message, and sessions without one don't have them.
 - Hermes gets the rules the same way. Its `HERMES_EPHEMERAL_SYSTEM_PROMPT` would reach every session, but takes the place of
   a system prompt or personality from the user's own Hermes config.
+- Start next ticket takes the agent used last in the project. As long as Hermes' sessions aren't found, that is never
+  Hermes, so it only gets tickets when no other agent is installed.
 - To try Hermes without installing it: its source with `uv pip install -e .` on Python 3.14, in a home folder of its own.
 - To try new wording of the rules, give them to agents in throwaway repositories. On 2026-12-24, one agent each parked a
   ticket, finished an answered one on its branch, assumed an answer and split a ticket, all as the rules say.
