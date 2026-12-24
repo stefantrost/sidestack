@@ -546,7 +546,6 @@ pub fn view(s: &App) -> El {
         .fill(Color::srgb_u8(r, g, b))
         .focusable(true)
         .no_focus_ring()
-        .on_key(App::terminal_key)
         .on_layout(|s: &mut App, [_, _, width, height]: [f32; 4]| s.fit_terminal(width, height))
         .children(caret)
         .children(rows)

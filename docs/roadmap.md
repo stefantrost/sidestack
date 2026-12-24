@@ -283,8 +283,10 @@ Done when: the user has added a folder, works with groups of their own and start
 Pointers: `Places` in `crates/core/src/project.rs` knows where projects are, `arrangement.rs` keeps the groups,
 `app/src/sidebar.rs` draws both views, `new_project.rs` the dialog.
 
-Found out: closing a menu or a text field leaves the focus on some button, which then reacts to a space. So `poll` in
-`app/src/state.rs` gives the keys back to the terminal. To draw the settings, let `main.rs` use `settings::view`
+Found out: a button or tab keeps the focus after a click, and so does the button of a menu that was closed. It then reacts
+to a space, while letters still reach the terminal. So `main.rs` gives the terminal its keys with `on_key_capture`, before
+Rune looks at the focus. A new menu or field next to the terminal must be in `keys_are_taken` in `app/src/state.rs`, or the
+terminal gets what is typed there. To draw the settings, let `main.rs` use `settings::view`
 for the main window for a moment. Some of Rune is optional and missing without an error at build time, like the folder
 picker: `features` in Rune's `Cargo.toml` lists it. Tests answer such windows themselves, so open each new one for real.
 

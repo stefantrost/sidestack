@@ -99,10 +99,8 @@ pub struct App {
     /// Whether the terminal should be drawn with the next frame.
     redraw_terminal: bool,
     pub split: Split,
-    /// Whether the terminal should get the keys with the next frame.
+    /// Whether the terminal should take the focus with the next frame, away from a field.
     focus_terminal: bool,
-    /// Whether a menu or a field had them in the last one.
-    keys_were_taken: bool,
     /// Whether the system is dark, as the window last saw it.
     pub dark: Cell<bool>,
     /// Key of the project shown.
@@ -232,7 +230,6 @@ impl App {
             redraw_terminal: false,
             split: sidestack.as_ref().map(|s| split::load(s.data())).unwrap_or_default(),
             focus_terminal: false,
-            keys_were_taken: false,
             dark: Cell::new(true),
             selected: None,
             ideas_shown: false,
@@ -983,7 +980,7 @@ impl App {
         menu || self.naming.is_some() || self.new_project.is_some() || self.typing_ticket
     }
 
-    /// Gives a key to the terminal while it is shown. Those with ⌘ stay with the app.
+    /// Gives a key to the terminal while it is shown, whatever has the focus. Those with ⌘ stay with the app.
     pub fn terminal_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         if !self.terminal_is_shown() || self.keys_are_taken() {
             return false;
@@ -1189,11 +1186,6 @@ impl App {
         }
         if let Some(key) = self.reveal.take() {
             tx.scroll_into_view(key);
-        }
-        let taken = self.keys_are_taken();
-        if std::mem::replace(&mut self.keys_were_taken, taken) && !taken && self.terminal_is_shown() {
-            // Closing a menu or field leaves the focus on some button, which would react to a space.
-            self.focus_terminal = true;
         }
         if std::mem::take(&mut self.focus_terminal) {
             tx.focus(terminal::KEY, false);

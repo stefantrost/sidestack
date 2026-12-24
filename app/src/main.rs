@@ -19,7 +19,7 @@ use sidestack_core::Sidestack;
 use outside::Outside;
 use state::{App, News};
 
-fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
+fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
     } else if ev.is_command('r') {
@@ -27,8 +27,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     } else if ev.is_command('j') {
         s.toggle_split(s.split.side);
     } else {
-        // Wherever the focus is.
-        return s.terminal_key(ev, tx);
+        return false;
     }
     true
 }
@@ -64,6 +63,8 @@ fn app(state: App) -> rune::App<App> {
             s.placement = Some(placement);
             false
         })
+        // Before what has the focus: a button that was clicked would react to a space.
+        .on_key_capture(App::terminal_key)
         .on_ime(|s, ime, _| matches!(ime, Ime::Commit(text) if s.terminal_text(text)))
         .on_quit(|s, _| s.quit())
         .on_window_focus(move |event| {
@@ -186,6 +187,33 @@ mod tests {
             let mut window = Window { home, rt };
             window.until("the first scan", |s| s.projects.is_some());
             window
+        }
+
+        /// A window on alpha, whose terminal shows the shell script `program` in place of tmux.
+        fn with_program(program: &str) -> Window {
+            let programs = || vec![("playground/alpha".into(), "%1 sh".into())];
+            let mut window = Window::open(REPLY, Outside { programs, ..RECORD });
+            window.click("playground/alpha");
+            window.until("the session", |s| s.session().is_some());
+            let command = ["/bin/sh", "-c", program].map(String::from);
+            let (home, size) = (window.home.path().to_owned(), Screen::fitting(400.0, 300.0));
+            let screen = Screen::run(&command, "playground/alpha", &home, size, true, Arc::new(|| {}));
+            window.rt.state.screen = Some(screen.unwrap());
+            window
+        }
+
+        /// Whether the terminal shows `text`. Its rows are only in the full tree.
+        fn prints(&self, text: &str) -> bool {
+            format!("{:?}", self.rt.accessibility_tree()).contains(text)
+        }
+
+        fn wait(&mut self, what: &str, done: impl Fn(&Window) -> bool) {
+            let start = Instant::now();
+            while !done(self) {
+                assert!(start.elapsed() < Duration::from_secs(20), "waited too long for {what}");
+                self.rt.frame(1.0 / 60.0);
+                thread::sleep(Duration::from_millis(5));
+            }
         }
 
         fn until(&mut self, what: &str, done: impl Fn(&App) -> bool) {
@@ -852,38 +880,20 @@ mod tests {
 
     #[test]
     fn what_a_program_prints_is_drawn_without_the_rest_of_the_window() {
-        let programs = || vec![("playground/alpha".into(), "%1 sh".into())];
-        let mut window = Window::open(REPLY, Outside { programs, ..RECORD });
-        window.click("playground/alpha");
-        window.until("the session", |s| s.session().is_some());
-        // In place of tmux: prints each line it gets.
-        let script = r#"stty -echo; printf ready; while IFS= read -r line; do printf "$line"; done"#;
-        let command = ["/bin/sh", "-c", script].map(String::from);
-        let (home, size) = (window.home.path().to_owned(), Screen::fitting(400.0, 300.0));
-        let screen = Screen::run(&command, "playground/alpha", &home, size, true, Arc::new(|| {}));
-        window.rt.state.screen = Some(screen.unwrap());
+        // Prints each line it gets.
+        let program = r#"stty -echo; printf ready; while IFS= read -r line; do printf "$line"; done"#;
+        let mut window = Window::with_program(program);
         window.click("tab-terminal");
-        let wait = |window: &mut Window, what: &str, done: &dyn Fn(&Window) -> bool| {
-            let start = Instant::now();
-            while !done(window) {
-                assert!(start.elapsed() < Duration::from_secs(20), "waited too long for {what}");
-                window.rt.frame(1.0 / 60.0);
-                thread::sleep(Duration::from_millis(5));
-            }
-        };
-        // The rows' text is only in the full tree.
-        let prints =
-            |window: &Window, text: &str| format!("{:?}", window.rt.accessibility_tree()).contains(text);
         let print = |window: &mut Window, text: &str| {
             assert!(window.rt.state.terminal_text(&format!("{text}\r")));
         };
         let caret = |window: &Window| window.rt.ime_area().map(|[x, y, ..]| (x.round(), y.round()));
-        wait(&mut window, "the program", &|w| prints(w, "ready"));
+        window.wait("the program", |w| w.prints("ready"));
         window.settle();
 
         let (views, start) = (window.rt.stats.rebuilds, caret(&window).unwrap());
         print(&mut window, r" one\r\ntwo");
-        wait(&mut window, "both words", &|w| prints(w, "ready one") && prints(w, "two"));
+        window.wait("both words", |w| w.prints("ready one") && w.prints("two"));
         let (x, y) = caret(&window).unwrap();
         assert!(x < start.0 && y > start.1, "input methods follow the cursor");
         assert_eq!(window.rt.stats.rebuilds, views, "{:?}", window.rt.retained_stats());
@@ -891,23 +901,63 @@ mod tests {
         // Something else changes at the same time.
         window.rt.update(|s, _| s.error = Some("no such app".into()));
         print(&mut window, "three");
-        wait(&mut window, "the third word", &|w| prints(w, "three"));
+        window.wait("the third word", |w| w.prints("three"));
         assert!(window.shows("no such app"));
 
         // Without a cursor, there is no place for input methods.
         print(&mut window, r"\033[?25l");
-        wait(&mut window, "the cursor to go", &|w| caret(w).is_none());
+        window.wait("the cursor to go", |w| caret(w).is_none());
         print(&mut window, r"\033[?25h");
-        wait(&mut window, "the cursor", &|w| caret(w).is_some());
+        window.wait("the cursor", |w| caret(w).is_some());
 
         window.rt.set_viewport((900.0, 500.0), 2.0);
         window.settle();
         let views = window.rt.stats.rebuilds;
         print(&mut window, r"\033[99;1Hlast line");
-        wait(&mut window, "the last line", &|w| prints(w, "last line"));
+        window.wait("the last line", |w| w.prints("last line"));
         let (_, y) = caret(&window).unwrap();
         assert!((460.0..500.0).contains(&y), "the terminal has its new size: {y}");
         assert_eq!(window.rt.stats.rebuilds, views, "{:?}", window.rt.retained_stats());
+    }
+
+    #[test]
+    fn every_key_goes_to_the_terminal_whatever_was_clicked_last() {
+        // Shows also the keys that aren't text.
+        let program =
+            r#"stty -echo; printf ready; while IFS= read -r line; do printf "[$line]" | cat -v; done"#;
+        let mut window = Window::with_program(program);
+        window.click("split-below");
+        window.wait("the program", |w| w.prints("ready"));
+        let write = |window: &mut Window, text: &str| {
+            text.chars().for_each(|c| window.write(&c.to_string()));
+            window.press(Key::Enter);
+        };
+        // A tab that was clicked has the focus, and would react to a space or an arrow.
+        window.click("tab-plan");
+        write(&mut window, "a b");
+        window.wait("the space after a tab", |w| w.prints("[a b]"));
+        window.press(Key::Left);
+        write(&mut window, "");
+        window.wait("the arrow after a tab", |w| w.prints("[^[[D]"));
+        assert!(window.rt.state.tab == tabs::Tab::Plan, "the arrow stays out of the tabs");
+
+        // So has the button of a menu, once the menu is closed.
+        window.click("new-session-trigger");
+        window.settle();
+        window.press(Key::Escape);
+        write(&mut window, "c d");
+        window.wait("the space after a menu", |w| w.prints("[c d]"));
+        assert!(window.rt.state.open_select.is_none());
+
+        // A field keeps its keys.
+        window.click("new-ticket");
+        "e f".chars().for_each(|c| window.write(&c.to_string()));
+        assert_eq!(window.rt.state.ticket.text, "e f");
+        // Until the terminal is clicked.
+        window.click(terminal::KEY);
+        write(&mut window, "g h");
+        window.wait("the space after a field", |w| w.prints("[g h]"));
+        assert_eq!(window.rt.state.ticket.text, "e f");
     }
 
     static SENT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
