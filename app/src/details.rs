@@ -80,13 +80,11 @@ pub fn page(s: &App, facts: &Facts, session: &Session, details: &Details, k: &Ki
     if review.turns.is_empty() {
         let note = "What was said is gone, because the agent deleted it. So it isn't known whether a question \
                     is open.";
-        let body = body.children(outcome(session, review, k)).child(small(note, k));
-        // Without the messages, the commits are all there is to show.
-        return body.children(conversation(session, review, details, &now, k));
+        return body.children(outcome(session, review, k)).child(small(note, k));
     }
     body.child(asked(review, details, &now, k))
         .children(outcome(session, review, k))
-        .children(conversation(session, review, details, &now, k))
+        .child(conversation(session, review, details, &now, k))
 }
 
 /// The title, and how the session stands.
@@ -177,6 +175,8 @@ fn outcome(session: &Session, review: &Review, k: &Kit) -> Option<El> {
     let mut content = Vec::new();
     if let Some(all) = came_out(review) {
         content.push(paragraph(&all, k.c.text_base, k));
+        let commits = review.commits.iter().map(|c| commit(c, k));
+        content.extend((!review.commits.is_empty()).then(|| col().w_full().gap(6.0).children(commits)));
     } else {
         if let Some(turn) = review.turns.last().filter(|turn| !turn.answer.is_empty()) {
             content.push(document(plain::opening(&turn.answer), "", k));
@@ -191,19 +191,8 @@ fn outcome(session: &Session, review: &Review, k: &Kit) -> Option<El> {
 }
 
 /// Everything that was said, by day, with the commits that came of it.
-fn conversation(
-    session: &Session,
-    review: &Review,
-    details: &Details,
-    now: &ZonedDateTime,
-    k: &Kit,
-) -> Option<El> {
-    let what = match (review.turns.is_empty(), review.commits.is_empty()) {
-        (false, _) => "conversation",
-        (true, false) => "commits",
-        (true, true) => return None,
-    };
-    let title = format!("{} {what}", if details.shows_conversation { "Hide" } else { "Show" });
+fn conversation(session: &Session, review: &Review, details: &Details, now: &ZonedDateTime, k: &Kit) -> El {
+    let title = if details.shows_conversation { "Hide conversation" } else { "Show conversation" };
     let mut all = col().w_full().gap(22.0);
     // Folded, it isn't worth the work.
     let days = details.shows_conversation.then(|| session_days(session, &review.turns, &review.commits, now));
@@ -218,7 +207,7 @@ fn conversation(
         all = all.child(section(&day.title, vec![rows], k).key(day.title));
     }
     let is_open = details.shows_conversation;
-    Some(fold("conversation", &title, is_open, |d| &mut d.shows_conversation, all, k))
+    fold("conversation", title, is_open, |d| &mut d.shows_conversation, all, k)
 }
 
 /// Something that shows only once the user wants to see it.

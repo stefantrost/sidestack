@@ -914,8 +914,6 @@ fn a_session_has_its_commits_below_what_led_to_them() {
         "before:",
     ];
     assert_eq!(shown(&turns), expected);
-    // Without the transcript, the commits are still there.
-    assert_eq!(shown(&[]), [days[0], "before: 23:10", days[1], "before: 10:15 10:06 10:05"]);
 }
 
 #[test]

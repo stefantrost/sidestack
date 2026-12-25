@@ -112,6 +112,7 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
+    use std::process::Command;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -602,6 +603,56 @@ mod tests {
         window.click(headline);
         window.click("tab-history");
         assert!(window.rt.find(headline).is_some(), "the tab leads back to the list, too");
+    }
+
+    #[test]
+    fn a_session_lists_its_commits_also_without_its_transcript() {
+        let mut window = Window::open(REPLY, RECORD);
+        let cwd = window.home.path().join("Projects/playground/alpha");
+        let git = |args: &[&str]| {
+            let identity =
+                ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            let out = Command::new("git").args(identity).args(args).current_dir(&cwd).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-b", "main"]);
+        for (subject, time) in [("By hand", "09:00"), ("Add login", "10:01"), ("Add logout", "10:02")] {
+            let date = format!("--date=2026-01-01T{time}:00Z");
+            git(&["commit", "--allow-empty", "-m", subject, &date]);
+        }
+        let folder: String = cwd.to_str().unwrap().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let transcript = window.home.path().join(format!(".claude/projects/{folder}/11aa-22.jsonl"));
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        let line = |role: &str, minute: u8, content: Value| {
+            let time = format!("2026-01-01T10:{minute:02}:00Z");
+            let message = json!({"role": role, "content": content});
+            json!({"type": role, "timestamp": time, "cwd": cwd, "message": message}).to_string() + "\n"
+        };
+        let commit = |minute| {
+            let input = json!({"command": "git commit"});
+            line(
+                "assistant",
+                minute,
+                json!([{"type": "tool_use", "id": minute.to_string(), "name": "Bash", "input": input}]),
+            )
+        };
+        let said =
+            [line("user", 0, json!("Do it")), commit(1), commit(2), line("assistant", 3, json!("Done."))];
+        fs::write(&transcript, said.concat()).unwrap();
+        window.click("playground/alpha");
+        window.rt.state.scan();
+        window.until("the session", |s| s.project().is_some_and(|f| !f.sessions.is_empty()));
+        window.click("tab-history");
+        window.click("session-2026-01-01-11aa-22");
+        window.wait("the session", |w| w.rt.find("came-out").is_some());
+        let lists_them = |w: &Window| {
+            w.shows("2 commits") && w.shows("Add login") && w.shows("Add logout") && !w.shows("By hand")
+        };
+        assert!(lists_them(&window) && window.rt.find("conversation").is_some());
+        fs::remove_file(&transcript).unwrap();
+        window.rt.state.scan();
+        window.wait("what is left", |w| w.shows("What was said is gone"));
+        assert!(lists_them(&window) && window.rt.find("conversation").is_none());
     }
 
     #[test]

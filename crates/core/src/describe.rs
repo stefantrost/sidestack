@@ -287,7 +287,7 @@ pub struct SessionDay<'a> {
     pub title: String,
     /// What the user wrote, each with the commits made before they wrote again.
     pub turns: Vec<(&'a Turn, Vec<&'a Commit>)>,
-    /// Commits from before they wrote anything that day, or all when that isn't known anymore.
+    /// Commits from before they wrote anything that day.
     pub commits: Vec<&'a Commit>,
 }
 
