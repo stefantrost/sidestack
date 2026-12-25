@@ -1,0 +1,224 @@
+//! What the page of a project shows: its tabs, a session, the insights or a commit, and links in documents.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::Result;
+use rune_kit::diff::DiffState;
+use sidestack_core::git::Commit;
+use sidestack_core::insights::Insights;
+use sidestack_core::review::Review;
+use sidestack_core::sessions::Session;
+use sidestack_core::{Facts, docs};
+
+use super::{App, News};
+use crate::commit::{self, Opened};
+use crate::details::Details;
+use crate::tabs::{self, Tab};
+use crate::terminal;
+
+impl App {
+    /// Shows a tab. The terminal's takes it out of the split.
+    pub fn show_tab(&mut self, tab: Tab) {
+        if tab == Tab::Terminal {
+            (self.split.open, self.split.preferred) = (false, false);
+            self.focus = Some(terminal::KEY.into());
+        }
+        self.leave_tickets();
+        if let Some(opened) =
+            self.commit.as_ref().filter(|_| tab == Tab::History && self.tab == Tab::Terminal)
+        {
+            // Back from nvim, which one of its files was opened in.
+            self.focus = Some(commit::diff_key(&opened.commit.hash));
+            self.tab = tab;
+            return;
+        }
+        self.open_tab(tab);
+    }
+
+    /// Opens a tab as it is at first.
+    pub(super) fn open_tab(&mut self, tab: Tab) {
+        (self.tab, self.details) = (tab, None);
+        self.close_commit();
+        if self.tab == Tab::Insights {
+            self.read_insights();
+        }
+    }
+
+    pub fn toggle_whole_plan(&mut self, path: &str) {
+        if !self.whole_plans.remove(path) {
+            self.whole_plans.insert(path.to_owned());
+        }
+    }
+
+    /// Shows what happened in a session. `headline` is the key of what was clicked.
+    pub fn show_details(&mut self, source: PathBuf, headline: String) {
+        self.details = Some(Details::new(source, headline));
+        self.read_details();
+    }
+
+    /// The session shown in detail.
+    pub fn detailed(&self) -> Option<&Session> {
+        let source = &self.details.as_ref()?.source;
+        self.project()?.sessions.iter().find(|session| session.sources.contains(source))
+    }
+
+    /// Reads what came of the session shown. Until that is done, the page stays as it is.
+    pub(super) fn read_details(&mut self) {
+        let (Some(sidestack), Some(session)) = (self.sidestack.clone(), self.detailed().cloned()) else {
+            return;
+        };
+        let Some(facts) = self.project().cloned() else { return };
+        self.requests += 1;
+        let request = self.requests;
+        self.background("read the session", move || {
+            Some(News::Reviewed { request, review: sidestack.review(&facts, &session) })
+        });
+    }
+
+    pub(super) fn take_review(&mut self, request: u32, review: Result<Review>) {
+        if let Some(details) = self.details.as_mut().filter(|_| request == self.requests) {
+            details.review = Some(review.map_err(|e| format!("{e:#}")));
+        }
+    }
+
+    /// Reads what the code of the project shown tells. Until that is done, the page stays as it is.
+    pub(super) fn read_insights(&mut self) {
+        let (Some(sidestack), Some(facts)) = (self.sidestack.clone(), self.project().cloned()) else {
+            return;
+        };
+        self.requests += 1;
+        let request = self.requests;
+        self.insights.get_or_insert_default().request = request;
+        self.background("read the code", move || {
+            Some(News::Measured { request, read: sidestack.insights(&facts).map(Box::new) })
+        });
+    }
+
+    pub(super) fn take_insights(&mut self, request: u32, read: Result<Box<Insights>>) {
+        if let Some(page) = self.insights.as_mut().filter(|page| page.request == request) {
+            page.read = Some(read.map(|read| *read).map_err(|e| format!("{e:#}")));
+        }
+    }
+
+    /// Shows what a commit changed. `from` is the key of what was clicked.
+    pub fn show_commit(&mut self, commit: Commit, from: String) {
+        let Some(facts) = self.project() else { return };
+        let (dir, hash) = (facts.project.path.clone(), commit.hash.clone());
+        self.error = None;
+        self.close_commit();
+        self.commit = Some(Opened { commit, from, about: None });
+        self.background("read the commit", move || {
+            Some(News::Shown { shown: commit::read(&dir, &hash), hash })
+        });
+    }
+
+    pub(super) fn take_commit(&mut self, hash: &str, shown: Result<Box<commit::Shown>>) {
+        let terminal_is_shown = self.terminal_is_shown();
+        let Some(opened) = self.commit.as_mut().filter(|opened| opened.commit.hash == hash) else { return };
+        let shown = shown.map(|shown| {
+            self.diff = shown.diff.into_state();
+            // For its keys. The terminal gets them all while it is shown.
+            if !terminal_is_shown {
+                self.focus = Some(commit::diff_key(hash));
+            }
+            shown.about
+        });
+        opened.about = Some(shown.map_err(|e| format!("{e:#}")));
+    }
+
+    pub fn close_commit(&mut self) {
+        self.commit = None;
+        self.diff = DiffState::default();
+    }
+
+    /// Whether a commit is on screen, in place of the project's page.
+    pub fn shows_commit(&self) -> bool {
+        let is_history = |facts: &Arc<Facts>| tabs::shown(self, facts) == Tab::History;
+        self.commit.is_some() && self.project().is_some_and(is_history)
+    }
+
+    /// Opens a link in `doc`, a document by its path in the project: a page in the browser, a file in its tab
+    /// or in nvim.
+    pub fn follow(&mut self, doc: &str, link: &str) {
+        if is_address(link) {
+            return self.browse_to(link.to_owned());
+        }
+        let Some(facts) = self.project() else { return };
+        match docs::linked(&facts.project.path, doc, link) {
+            Ok(path) if facts.docs.iter().any(|doc| doc.path == path) => {
+                let is_readme = facts.readme().is_some_and(|doc| doc.path == path);
+                self.error = None;
+                self.show_tab(if is_readme { Tab::Readme } else { Tab::Doc(path) });
+            }
+            Ok(path) => self.edit_file(&path),
+            Err(e) => self.error = Some(format!("Can't open {link}: {e:#}")),
+        }
+    }
+
+    pub fn browse(&mut self) {
+        if let Some(page) = self.project().and_then(|f| f.git.as_ref()?.page.clone()) {
+            self.browse_to(page);
+        }
+    }
+
+    pub fn browse_to(&mut self, address: String) {
+        let browse = self.outside.browse;
+        self.error = None;
+        self.background("open this", move || {
+            browse(&address).err().map(|e| News::Failed(format!("Can't open {address}: {e:#}")))
+        });
+    }
+
+    /// Has the LLM write the selected project's README.
+    pub fn write_readme(&mut self) {
+        let (Some(sidestack), Some(facts)) = (self.sidestack.clone(), self.project().cloned()) else {
+            return;
+        };
+        let key = facts.project.key();
+        if self.writing.contains(&key) {
+            return;
+        }
+        self.failed.remove(&key);
+        let work = {
+            let key = key.clone();
+            move || Some(News::Written { key, result: sidestack.write_readme(&facts) })
+        };
+        if self.background("write a README", work) {
+            self.writing.insert(key);
+        }
+    }
+
+    pub(super) fn take_readme(&mut self, key: String, result: Result<()>) {
+        self.writing.remove(&key);
+        match result {
+            Ok(()) => {
+                // Shown at once, and a scan under way may not have seen it.
+                self.read_docs(&key);
+                self.scan();
+            }
+            Err(e) => {
+                self.failed.insert(key, format!("{e:#}"));
+            }
+        }
+    }
+
+    fn read_docs(&mut self, key: &str) {
+        let mut projects = self.projects.iter_mut().flatten();
+        let Some(facts) = projects.find(|f| f.project.key() == key) else { return };
+        if let Err(e) = Arc::make_mut(facts).read_docs() {
+            self.error = Some(format!("Can't read the documents: {e:#}"));
+        }
+    }
+}
+
+/// Whether a link is for the browser or the mail program.
+fn is_address(link: &str) -> bool {
+    ["https://", "http://", "mailto:"].iter().any(|start| link.starts_with(start))
+}
+
+/// Whether [`App::follow`] opens such a link. Not one to a heading of the same document, nor to another app.
+pub fn can_follow(link: &str) -> bool {
+    let names_app = link.split_once(':').is_some_and(|(start, _)| !start.contains(['/', '#', '?']));
+    is_address(link) || !(link.starts_with('#') || names_app)
+}

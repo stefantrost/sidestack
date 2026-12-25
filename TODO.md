@@ -12,7 +12,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       also left out rows that hadn't changed, took 12% of a core instead of 15. See milestone 6 in `docs/roadmap.md`.
 - [x] Open links in READMEs and summaries with a click
       Assumed: a link to a file of the project opens in nvim, or in its tab when it has one. To change that, see `follow` in
-      `app/src/state.rs`.
+      `app/src/state/page.rs`.
 
 ## New
 
@@ -57,7 +57,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       `scripts/zig.sh` only knows Macs with Apple silicon, and `app/tests/e2e.rs` only runs on macOS. Rune's own tests install
       `mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev` first.
 - [ ] Give the terminal its Ctrl keys on Linux
-      Rune sets `mods.cmd` for Ctrl there and sends `Key::Command`. So `terminal_key` in `app/src/state.rs` copies on Ctrl+C
+      Rune sets `mods.cmd` for Ctrl there and sends `Key::Command`. So `terminal_key` in `app/src/state/terminal.rs` copies on Ctrl+C
       and keeps the other Ctrl keys from the program, and `physical` in `app/src/terminal/ghostty.rs` has to know them.
       Assumed: copy and paste are Ctrl+Shift+C and Ctrl+Shift+V, as in other terminals.
 - [ ] Bring the window back on Linux when the app is opened again
@@ -98,9 +98,9 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       Answer: yes, by the rules that Sidestack gives them.
 - [ ] Count how often each function changed, not only its file
       For hotspots in the Insights tab: in a file with one busy function, all long ones look hot now. `git log -L` tells, but it
-      runs once for each function. `edit_line` in `app/src/state.rs` opens them.
+      runs once for each function. `edit_line` in `app/src/state/terminal.rs` opens them.
 - [ ] Open the commit of a bug fix with a click on its dot in the Insights tab
-      `shows_commit` in `app/src/state.rs` only knows the History tab, and the way back leads there.
+      `shows_commit` in `app/src/state/page.rs` only knows the History tab, and the way back leads there.
 - [ ] Reach the Project menu on Linux
       Continue, New Session, nvim, Terminal and the repository page are only in the menu bar, which GNOME doesn't show. Rune can
       draw one in the window: `native_menu_bar` in `rune_kit`. Its keys use Ctrl there, which the terminal needs.

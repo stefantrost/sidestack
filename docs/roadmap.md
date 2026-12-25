@@ -25,6 +25,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   says it looks great, but not yet which parts tell them something.
 - Since 2026-12-25, `sidestack insights` prints the same for agents, who are told about it in their rules (decision 52). No agent
   was seen to use it because of those rules yet.
+- The first cleanup because of the insights was `app/src/state.rs` on 2026-12-25: `App::receive` was the worst hotspot, and the
+  file almost twice as long as the next one. `App::new` is still among the long functions, as a mere list of fields.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates and reopens it.
 - The user tried the menus, the top bar icon, the settings and clicking a notification in the installed app:
@@ -107,7 +109,7 @@ After this, the user hears about forgotten projects without opening anything.
 
 Done when: a reminder arrives from the installed app and its click opens the right project.
 
-Pointers: `crates/core/src/reminder.rs` decides when and what, `app/src/state.rs` checks every minute.
+Pointers: `crates/core/src/reminder.rs` decides when and what, `app/src/state/reminders.rs` checks every minute.
 "Show one now" in the settings sends one without counting it as the weekly one. macOS asks for permission at
 the first notification. Notifications only work from the app bundle.
 
@@ -199,7 +201,7 @@ decides which files the LLM gets to see. `timeline` in `crates/core/src/describe
 `digest` in `sessions.rs` notes of each transcript. `app/src/details.rs` draws a session. What it shows is put together in
 `crates/core/src/review.rs`, from what `recall` in `sessions.rs` reads again. `app/src/commit.rs` draws a commit, from what `show` in
 `crates/core/src/git.rs` reads. The diff itself is `App::diff`, which Rune's view scrolls and folds.
-`markdown` in `app/src/view.rs` draws text with links, `follow` in `app/src/state.rs` opens them. A test clicks a link by its
+`markdown` in `app/src/view.rs` draws text with links, `follow` in `app/src/state/page.rs` opens them. A test clicks a link by its
 address, as in `window.click("https://a.dev")`.
 
 ## Milestone 6: a terminal tab
@@ -319,7 +321,7 @@ Pointers: `Places` in `crates/core/src/project.rs` knows where projects are, `ar
 
 Found out: a button or tab keeps the focus after a click, and so does the button of a menu that was closed. It then reacts
 to a space, while letters still reach the terminal. So `main.rs` gives the terminal its keys with `on_key_capture`, before
-Rune looks at the focus. A new menu or field next to the terminal must be in `keys_are_taken` in `app/src/state.rs`, or the
+Rune looks at the focus. A new menu or field next to the terminal must be in `keys_are_taken` in `app/src/state/terminal.rs`, or the
 terminal gets what is typed there. To draw the settings, let `main.rs` use `settings::view`
 for the main window for a moment. Some of Rune is optional and missing without an error at build time, like the folder
 picker: `features` in Rune's `Cargo.toml` lists it. Tests answer such windows themselves, so open each new one for real.
@@ -346,7 +348,7 @@ Planned behavior, told to the user:
 Done when: the user knows from the tab alone what is left in a project.
 
 Pointers: `outline` in `crates/core/src/docs.rs` reads headings and checkboxes, `look` there notices changes, `look` and
-`watch` in `app/src/state.rs` decide when.
+`watch` in `app/src/state/news.rs` decide when.
 
 Found out (2026-12-23):
 
@@ -422,7 +424,7 @@ Planned behavior, told to the user:
 - An idea's description doesn't go into the new project.
 
 Pointers: `todo.rs` in the core reads and changes both kinds of file, `Kind` tells them apart. `app/src/ideas.rs` draws the
-page. While it is shown, no project is selected, and what `state.rs` does with tickets is done with the ideas. nvim runs in a
+page. While it is shown, no project is selected, and what `app/src/state/tickets.rs` does with tickets is done with the ideas. nvim runs in a
 tmux session of its own, `sidestack/ideas`.
 
 Not done, as it is a prototype: a change to the file shows only when the page is opened or the window comes to the front, the

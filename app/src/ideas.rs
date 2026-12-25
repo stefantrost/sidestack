@@ -47,20 +47,20 @@ pub fn page(s: &App, top: El, k: &Kit) -> El {
 /// The field for a new idea. Once something is in it, there is room for a description.
 fn add(s: &App, k: &Kit) -> El {
     let fields = col().w_full().gap(8.0).child(tickets::add_field(s, "New idea", "Add an idea", k));
-    if s.ticket.text.trim().is_empty() && s.description.text.is_empty() {
+    if s.planning.ticket.text.trim().is_empty() && s.planning.description.text.is_empty() {
         return fields;
     }
-    let description = TextArea::new(&s.description)
+    let description = TextArea::new(&s.planning.description)
         .label("Description")
         .placeholder("Description, if you like")
         .width(None)
         .auto_grow(3, 12)
         .return_inserts_newline(true)
-        .on_edit(|s: &mut App| &mut s.description)
+        .on_edit(|s: &mut App| &mut s.planning.description)
         .build(k)
         .key("new-description");
     let add = button("Add idea", ButtonVariant::Contrast)
-        .disabled(s.ticket.text.trim().is_empty())
+        .disabled(s.planning.ticket.text.trim().is_empty())
         .on_press(|s: &mut App, tx: &mut Tx| {
             s.add_ticket();
             tx.focus("new-ticket", false);
@@ -76,7 +76,7 @@ fn button(label: &str, variant: ButtonVariant) -> Button {
 
 fn list(s: &App, k: &Kit) -> El {
     let boxes = tickets::boxes(k);
-    let items = s.shown_tickets().into_iter().map(|(id, idea)| match &s.editing {
+    let items = s.shown_tickets().into_iter().map(|(id, idea)| match &s.planning.editing {
         Some(editing) if editing.id == id => {
             SortableItem::new(id, idea.title.as_str(), form(editing, k)).draggable(false)
         }
@@ -91,7 +91,7 @@ fn list(s: &App, k: &Kit) -> El {
         .label(title)
         .gap(2.0)
         .scroll_viewport_key(PAGE)
-        .state(&s.sorting, |s: &mut App| &mut s.sorting)
+        .state(&s.planning.sorting, |s: &mut App| &mut s.planning.sorting)
         .group(group.items(items))
         .on_move(|s: &mut App, moved: SortableMove| {
             s.move_ticket(&moved.item_id, Section::Ideas, moved.to_index);
@@ -124,14 +124,14 @@ fn form(editing: &Editing, k: &Kit) -> El {
     let cancel_with_escape = |s: &mut App, event: &KeyEvent, _: &mut Tx| {
         let cancel = event.key == Key::Escape;
         if cancel {
-            s.editing = None;
+            s.planning.editing = None;
         }
         cancel
     };
     let title = TextInput::new(&editing.title)
         .label("Idea")
         .width(None)
-        .on_edit_opt(|s: &mut App| s.editing.as_mut().map(|editing| &mut editing.title))
+        .on_edit_opt(|s: &mut App| s.planning.editing.as_mut().map(|editing| &mut editing.title))
         .on_submit(|s: &mut App, _: &mut Tx| s.save_idea())
         .on_key_preview(cancel_with_escape)
         .build(k)
@@ -142,11 +142,11 @@ fn form(editing: &Editing, k: &Kit) -> El {
         .width(None)
         .auto_grow(3, 12)
         .return_inserts_newline(true)
-        .on_edit_opt(|s: &mut App| s.editing.as_mut().map(|editing| &mut editing.description))
+        .on_edit_opt(|s: &mut App| s.planning.editing.as_mut().map(|editing| &mut editing.description))
         .on_key_preview(cancel_with_escape)
         .build(k)
         .key("idea-description");
-    let cancel = button("Cancel", ButtonVariant::Ghost).on_press(|s: &mut App| s.editing = None);
+    let cancel = button("Cancel", ButtonVariant::Ghost).on_press(|s: &mut App| s.planning.editing = None);
     let save = button("Save", ButtonVariant::Contrast)
         .disabled(editing.title.text.trim().is_empty())
         .on_press(|s: &mut App| s.save_idea());

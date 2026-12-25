@@ -64,8 +64,8 @@ fn app(state: App) -> rune::App<App> {
         .on_quit(|s, _| s.quit())
         .on_window_focus(move |event| {
             if event.focused() {
-                // Fails only when the window is gone. The focus change itself draws the next frame.
-                let _ = outbox.send(News::Focused);
+                // This one can't wake the window, but the focus change itself draws the next frame.
+                outbox.send(News::Focused);
             }
         });
     match placement {
@@ -1164,7 +1164,7 @@ mod tests {
         }
         let start = "# To do\n\n## Next\n\n";
         assert_eq!(text(), format!("{start}- [ ] one\n- [ ] two\n- [ ] three\n\n## New\n"));
-        assert!(window.rt.state.ticket.text.is_empty() && window.shows("TODO.md, 3 open."));
+        assert!(window.rt.state.planning.ticket.text.is_empty() && window.shows("TODO.md, 3 open."));
 
         let (x, y) = window.rt.find("tickets-item-one").unwrap();
         window.drag_to("tickets-item-three", (x, y - 8.0));
@@ -1310,7 +1310,7 @@ mod tests {
         window.click("edit-Maps");
         window.write("Nothing");
         window.press(Key::Escape);
-        assert!(window.rt.state.editing.is_none() && text().contains("- [ ] Maps\n"));
+        assert!(window.rt.state.planning.editing.is_none() && text().contains("- [ ] Maps\n"));
 
         let nvim = Some("nvim ideas.md && exit".into());
         assert_eq!(window.click_and_open("edit-ideas"), ("data".into(), nvim));
@@ -1502,12 +1502,12 @@ mod tests {
         // A field keeps its keys.
         window.click("new-ticket");
         "e f".chars().for_each(|c| window.write(&c.to_string()));
-        assert_eq!(window.rt.state.ticket.text, "e f");
+        assert_eq!(window.rt.state.planning.ticket.text, "e f");
         // Until the terminal is clicked.
         window.click(terminal::KEY);
         write(&mut window, "g h");
         window.wait("the space after a field", |w| w.prints("[g h]"));
-        assert_eq!(window.rt.state.ticket.text, "e f");
+        assert_eq!(window.rt.state.planning.ticket.text, "e f");
     }
 
     static SENT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());

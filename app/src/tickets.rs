@@ -56,7 +56,7 @@ fn lists(s: &App, tickets: &[Ticket], page: String, k: &Kit) -> El {
         .gap(2.0)
         .group_gap(22.0)
         .scroll_viewport_key(page)
-        .state(&s.sorting, |s: &mut App| &mut s.sorting)
+        .state(&s.planning.sorting, |s: &mut App| &mut s.planning.sorting)
         .group(group(Section::Next, "Nothing is next. Add a ticket, or drag one here."))
         .group(group(Section::New, "Tasks that agents find go here, until you move them to Next."))
         .on_move(|s: &mut App, moved: SortableMove| {
@@ -83,13 +83,13 @@ fn field(s: &App, k: &Kit) -> El {
 
 /// The field for a new ticket or idea.
 pub fn add_field(s: &App, label: &str, placeholder: &str, k: &Kit) -> El {
-    TextInput::new(&s.ticket)
+    TextInput::new(&s.planning.ticket)
         .label(label)
         .placeholder(placeholder)
         .width(None)
-        .on_edit(|s: &mut App| &mut s.ticket)
+        .on_edit(|s: &mut App| &mut s.planning.ticket)
         .on_submit(|s: &mut App, _: &mut Tx| s.add_ticket())
-        .on_focus_change(|s: &mut App, focused: bool, _: &mut Tx| s.typing_ticket = focused)
+        .on_focus_change(|s: &mut App, focused: bool, _: &mut Tx| s.planning.typing = focused)
         .build(k)
         .key("new-ticket")
 }
