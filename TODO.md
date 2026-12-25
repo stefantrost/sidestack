@@ -84,6 +84,13 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [ ] Find the commits of opencode, Hermes and subagents in History
       Only the calls in transcripts of Claude Code, omp and pi are read, so the others' commits have no session. What a
       subagent does while its session waits for it is found.
+- [ ] Show in a session what happened, only the turning points
+      Between "Asked" and "Came out" on the session's page (decision 46): checks that failed and when they passed again,
+      whether they ran after the last file change, and when the agent stopped with an error or the user stopped it. For
+      example "10:31 Tests failed, passing since 10:44" and "11:38 Last file change. Tests not run since".
+      Needs the commands and their results from the transcript, which `read` in `crates/core/src/sessions.rs` goes through.
+      To find out first: how to tell that a command is a check, and that it failed, in each agent's transcripts. Files changed
+      by commands aren't known, so "not run since" must not claim more than that.
 
 ## To try
 

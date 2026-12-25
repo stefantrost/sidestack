@@ -14,6 +14,7 @@ pub mod llm;
 pub mod project;
 mod readme;
 pub mod reminder;
+pub mod review;
 pub mod sessions;
 pub mod store;
 pub mod terminals;
@@ -34,7 +35,8 @@ pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
 pub use project::{Places, Project};
-use sessions::{Session, Turn};
+use review::Review;
+use sessions::Session;
 use todo::{Change, Ticket};
 
 #[derive(Clone)]
@@ -144,9 +146,9 @@ impl Sidestack {
         facts::collect(places.projects()?, sessions, &places, Timestamp::now())
     }
 
-    /// What was said in a session; see [`sessions::turns`].
-    pub fn turns(&self, session: &Session) -> Result<Vec<Turn>> {
-        sessions::turns(&self.home, session)
+    /// What came of a session, which is one of `facts`, and what is left of it.
+    pub fn review(&self, facts: &Facts, session: &Session) -> Result<Review> {
+        review::read(&self.home, facts, session)
     }
 
     /// Coding agents running in the projects, those that need the user first.

@@ -12,10 +12,17 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail, ensure};
 
 use crate::docs::{Fences, checkbox, heading};
+use crate::git::Diff;
+use crate::text::one_line;
 
 pub const FILE: &str = "TODO.md";
 /// How often to start over when someone else writes at the same moment.
 const TRIES: usize = 5;
+/// What notes below a ticket begin with, by [`RULES`].
+const QUESTION: &str = "Question:";
+const ANSWER: &str = "Answer:";
+const ASSUMED: &str = "Assumed:";
+const STARTED: &str = "Started on branch";
 /// What agents that Sidestack starts are told about tickets.
 pub const RULES: &str = include_str!("ticket-rules.md");
 
@@ -81,15 +88,70 @@ pub struct Ticket {
 impl Ticket {
     /// Whether it is open and has a question that the user hasn't answered, as [`RULES`] describe it.
     pub fn is_waiting(&self) -> bool {
-        let starts = |line: &str, word: &str| {
-            // It may be an item of a list, or bold.
-            let line = line.trim_start_matches(|c: char| !c.is_alphanumeric());
-            line.get(..word.len()).is_some_and(|start| start.eq_ignore_ascii_case(word))
-        };
-        let asked = |line: &str| starts(line, "Question:");
-        let last = self.details.lines().rfind(|line| asked(line) || starts(line, "Answer:"));
-        !self.done && last.is_some_and(asked)
+        !self.questions().is_empty()
     }
+
+    /// Questions that the user hasn't answered. None once the ticket is done.
+    pub fn questions(&self) -> Vec<Note<'_>> {
+        let mut open = Vec::new();
+        for note in self.notes().into_iter().filter(|_| !self.done) {
+            match note.word {
+                QUESTION => open.push(note),
+                ANSWER => open.clear(),
+                _ => {}
+            }
+        }
+        open
+    }
+
+    /// What agents assumed instead of asking.
+    pub fn assumptions(&self) -> Vec<Note<'_>> {
+        self.notes().into_iter().filter(|note| note.word == ASSUMED).collect()
+    }
+
+    fn notes(&self) -> Vec<Note<'_>> {
+        let mut notes: Vec<Note> = Vec::new();
+        // Whether a line goes on with the note above it.
+        let mut goes_on = false;
+        for line in self.details.lines() {
+            // It may be an item of a list, or bold.
+            let bare = line.trim_start_matches(|c: char| !c.is_alphanumeric());
+            let begins = |word: &&str| bare.get(..word.len()).is_some_and(|w| w.eq_ignore_ascii_case(word));
+            if let Some(word) = [QUESTION, ANSWER, ASSUMED, STARTED].into_iter().find(begins) {
+                let text =
+                    bare[word.len()..].trim_matches(|c: char| c.is_whitespace() || c == '*').to_owned();
+                notes.push(Note { word, line: line.trim(), text });
+                goes_on = true;
+            } else if line.trim().is_empty() || ["- ", "* "].iter().any(|i| line.trim_start().starts_with(i))
+            {
+                goes_on = false;
+            } else if let Some(note) = notes.last_mut().filter(|_| goes_on) {
+                note.text = format!("{} {}", note.text, line.trim()).trim_start().to_owned();
+            }
+        }
+        notes
+    }
+}
+
+/// A question or the like below a ticket.
+#[derive(Debug, PartialEq)]
+pub struct Note<'a> {
+    word: &'static str,
+    /// The line it begins with, without space around it.
+    pub line: &'a str,
+    pub text: String,
+}
+
+/// Titles of the tickets that a change of the file ticked.
+pub fn ticked(diff: &Diff) -> Vec<&str> {
+    fn done(line: &str) -> Option<&str> {
+        // What is indented is a step of a ticket.
+        let (done, title) = checkbox(line).filter(|_| indent(line) == 0)?;
+        done.then_some(title)
+    }
+    // One that was only moved had its tick before.
+    let before: Vec<&str> = diff.removed.iter().filter_map(|line| done(line)).collect();
+    diff.added.iter().filter_map(|line| done(line)).filter(|title| !before.contains(title)).collect()
 }
 
 #[derive(Debug, Clone)]
@@ -140,14 +202,29 @@ pub fn ideas(dir: &Path) -> Result<Vec<Ticket>> {
     Ok(List::read(&IDEAS, &text).tickets.into_iter().map(|(idea, _)| idea).collect())
 }
 
+/// The file with the tickets of the project in `dir`: its name and text.
+pub fn file(dir: &Path) -> Result<Option<(String, String)>> {
+    let Some(file) = find(&TICKETS, dir)? else { return Ok(None) };
+    let name = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    Ok(Some((name, fs::read_to_string(&file)?)))
+}
+
+const DO: &str = "Do this ticket from TODO.md: \"";
+/// What comes after the title. Up to 2026-12-24, messages went on with the last one.
+const AFTER: [&str; 3] = ["\". The lines below it ", "\". Do only this one", "\". When it is done "];
+
 /// What an agent is told to do `ticket`, in one line. The rest is in [`RULES`].
 pub fn message(ticket: &Ticket) -> String {
     let title = crate::text::clean(&ticket.title);
     let more = if ticket.details.is_empty() { "" } else { " The lines below it in the file belong to it." };
-    format!(
-        "Do this ticket from {FILE}: \"{title}\".{more} Do only this one, and keep to Sidestack's instructions \
-         for tickets."
-    )
+    format!("{DO}{title}\".{more} Do only this one, and keep to Sidestack's instructions for tickets.")
+}
+
+/// The title of the ticket in a [`message`].
+pub fn asked_for(message: &str) -> Option<&str> {
+    let rest = message.strip_prefix(DO)?;
+    let end = AFTER.iter().filter_map(|after| rest.find(after)).min()?;
+    Some(&rest[..end])
 }
 
 /// Changes the file of this kind in `dir`, or creates it for its first ticket. False when the ticket
@@ -257,10 +334,6 @@ fn apply(kind: &Kind, text: &str, change: &Change) -> Option<String> {
         text.truncate(text.trim_end_matches(['\r', '\n']).len());
     }
     Some(text)
-}
-
-fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// The lines for `details` below a ticket that is indented by `indent`.
@@ -630,6 +703,44 @@ mod tests {
         fs::write(&file, "- [ ] mine\n").unwrap();
         act(Change::Add { to: Section::Ideas, title: "Map".into(), details: String::new() });
         assert_eq!(fs::read_to_string(&file).unwrap(), "- [ ] mine\n\n## Ideas\n\n- [ ] Map\n");
+    }
+
+    #[test]
+    fn notes_below_a_ticket_go_on_until_something_else_begins() {
+        let text = "## Next\n\n- [ ] a\n  Assumed: it is\n  `blue`.\n  **Question:** one or\n  two?\n  - a step\n  \
+                    Started on branch `a`.\n- [ ] b\n  Question: old?\n  Answer: yes\n- [x] c\n  Question: late?\n  \
+                    Assumed: x\n";
+        let all = read(text).unwrap();
+        let texts = |notes: Vec<Note>| notes.into_iter().map(|note| note.text).collect::<Vec<_>>();
+        let questions: Vec<_> = all.iter().map(|ticket| texts(ticket.questions())).collect();
+        assert_eq!(questions, [vec!["one or two?"], vec![], vec![]]);
+        let assumptions: Vec<_> = all.iter().map(|ticket| texts(ticket.assumptions())).collect();
+        assert_eq!(assumptions, [vec!["it is `blue`."], vec![], vec!["x"]]);
+        assert_eq!(all[0].questions()[0].line, "**Question:** one or");
+    }
+
+    #[test]
+    fn a_ticket_is_finished_when_it_gets_its_tick() {
+        let lines = |lines: &[&str]| lines.iter().map(|line| line.to_string()).collect();
+        let diff = Diff {
+            added: lines(&["- [x] done", "- [x] moved", "- [ ] new", "  - [x] a step", "- [x] did more"]),
+            removed: lines(&["- [ ] done", "- [x] moved", "  - [ ] a step"]),
+        };
+        assert_eq!(ticked(&diff), ["done", "did more"]);
+    }
+
+    #[test]
+    fn the_ticket_in_a_message_is_found_again() {
+        for text in
+            ["## Next\n\n- [ ] say \"hi\". Twice\n", "## Next\n\n- [ ] say \"hi\". Twice\n  Loudly.\n"]
+        {
+            let message = message(&read(text).unwrap()[0]);
+            assert_eq!(asked_for(&message), Some("say \"hi\". Twice"));
+            assert_eq!(asked_for(&format!("{message}\n\n# How to do tickets")), Some("say \"hi\". Twice"));
+        }
+        let old = "Do this ticket from TODO.md: \"a\". When it is done and checked, tick it there and stop.";
+        assert_eq!(asked_for(old), Some("a"));
+        assert_eq!(asked_for("Do this ticket from TODO.md, please"), None);
     }
 
     #[test]

@@ -43,6 +43,39 @@ pub fn clean(text: &str) -> String {
         .collect()
 }
 
+/// The words of some HTML, in one line.
+pub fn unmarked(html: &str) -> String {
+    static TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]*>").expect("valid pattern"));
+    let mut text = TAG.replace_all(html, " ").into_owned();
+    // The last one, so that `&amp;lt;` doesn't become a sign.
+    for (name, sign) in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] {
+        text = text.replace(name, sign);
+    }
+    one_line(&text)
+}
+
+pub fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The question at the end of what an agent said, without what it said before. As Markdown.
+pub fn last_question(text: &str) -> &str {
+    let line = text.trim_end().lines().next_back().unwrap_or_default();
+    let line = line.trim_start_matches(|c: char| c.is_whitespace() || "-*>#".contains(c));
+    let mut start = 0;
+    for (i, sign) in line.char_indices().filter(|(_, c)| matches!(c, '.' | '!')) {
+        let word = line[..i].rsplit(' ').next().unwrap_or_default();
+        // Not the end of a sentence: `e.g.` and `1.`
+        let is_short = word.contains('.') || word.chars().all(|c| c.is_ascii_digit());
+        let rest = line[i + sign.len_utf8()..].trim_start_matches(['*', '_', '"', ')', '`']);
+        let next = rest.strip_prefix(' ').and_then(|rest| rest.chars().next());
+        if !is_short && next.is_some_and(|c| !c.is_lowercase()) {
+            start = line.len() - rest.len() + 1;
+        }
+    }
+    line[start..].trim_matches(['*', '_'])
+}
+
 /// The first paragraphs of some Markdown, enough to tell what it is about.
 pub fn opening(markdown: &str) -> &str {
     const ENOUGH: usize = 300;
@@ -70,7 +103,22 @@ pub fn clip(text: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::opening;
+    use super::{last_question, opening, unmarked};
+
+    #[test]
+    fn a_question_is_taken_without_what_was_said_before() {
+        for (text, question) in [
+            ("All done.\n\nShall I push?", "Shall I push?"),
+            ("It works. **Tested it!** Shall I push, e.g. to `main`?", "Shall I push, e.g. to `main`?"),
+            ("Two ways. Take A? Or B?", "Take A? Or B?"),
+            ("- Version 2.1 Is out. **Update?**", "Update?"),
+            ("Version 1. Or 2?", "Version 1. Or 2?"),
+            ("Fertig. Über Nacht laufen lassen?\n", "Über Nacht laufen lassen?"),
+        ] {
+            assert_eq!(last_question(text), question, "{text}");
+        }
+        assert_eq!(unmarked("<p>A &lt;b&gt;\n <b>&amp;lt;</b></p>"), "A <b> &lt;");
+    }
 
     #[test]
     fn an_excerpt_ends_with_a_whole_part_that_says_something() {

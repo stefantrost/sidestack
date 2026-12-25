@@ -12,7 +12,9 @@ use crate::agents::{Agent, State};
 use crate::docs::Plan;
 use crate::facts::{Facts, Status};
 use crate::git::{COMMITS, Commit, Git};
+use crate::review::{Left, Review};
 use crate::sessions::{Period, Session, Tool, Turn};
+use crate::text;
 
 impl Tool {
     pub fn label(self) -> &'static str {
@@ -244,16 +246,14 @@ pub fn timeline<'a>(facts: &'a Facts, now: &ZonedDateTime) -> Vec<Day<'a>> {
         }
     }
     let mut commits: Vec<&Commit> =
-        facts.git.iter().flat_map(|git| git.commits.iter().chain(&git.unmerged)).collect();
+        facts.git.iter().flat_map(|git| git.commits.iter().chain(&git.elsewhere)).collect();
     commits.sort_by_key(|commit| Reverse(commit.authored));
     commits.truncate(COMMITS);
     for commit in commits {
         let day = days.entry(commit.authored.to_zoned_datetime(zone.clone()).date()).or_default();
-        let mut makers = facts.sessions.iter().filter(|s| s.may_have_committed(commit.authored));
-        match (makers.next(), makers.next()) {
-            (Some(session), None) => day.stint(session).commits.push(commit),
-            // With two that fit, either could be wrong.
-            _ => day.others.push(commit),
+        match maker(&facts.sessions, commit) {
+            Some(session) => day.stint(session).commits.push(commit),
+            None => day.others.push(commit),
         }
     }
 
@@ -274,36 +274,127 @@ pub fn timeline<'a>(facts: &'a Facts, now: &ZonedDateTime) -> Vec<Day<'a>> {
     days.collect()
 }
 
+/// The session in which a commit was made. With two that fit, either could be wrong.
+pub fn maker<'a>(sessions: &'a [Session], commit: &Commit) -> Option<&'a Session> {
+    let mut makers = sessions.iter().filter(|session| session.may_have_committed(commit.authored));
+    makers.next().filter(|_| makers.next().is_none())
+}
+
 /// A day of a single session. Everything in it is newest first.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct SessionDay<'a> {
+    /// The day, and when the session was worked in.
     pub title: String,
-    pub hours: String,
     /// What the user wrote, each with the commits made before they wrote again.
     pub turns: Vec<(&'a Turn, Vec<&'a Commit>)>,
     /// Commits from before they wrote anything that day, or all when that isn't known anymore.
     pub commits: Vec<&'a Commit>,
 }
 
-/// The days of `session`, which is one of `facts`, newest first. Expects the oldest of `turns` first.
+/// The days of `session`, newest first. Expects the oldest of `turns` and the newest of `commits` first.
 pub fn session_days<'a>(
-    facts: &'a Facts,
     session: &Session,
     turns: &'a [Turn],
+    commits: &'a [Commit],
     now: &ZonedDateTime,
 ) -> Vec<SessionDay<'a>> {
-    let date = |time: Timestamp| time.to_zoned_datetime(now.time_zone().clone()).date();
-    let days = timeline(facts, now).into_iter().filter_map(|day| {
-        let stint = day.stints.into_iter().find(|stint| std::ptr::eq(stint.session, session))?;
-        let mut commits = stint.commits;
-        let turns = turns.iter().rev().filter(|turn| date(turn.time) == day.date).map(|turn| {
-            let since = commits.iter().take_while(|commit| commit.authored >= turn.time).count();
-            (turn, commits.drain(..since).collect())
-        });
-        let turns = turns.collect();
-        Some(SessionDay { title: day.title, hours: stint.hours, turns, commits })
+    let zone = now.time_zone();
+    let date = |time: Timestamp| time.to_zoned_datetime(zone.clone()).date();
+    let mut days: BTreeMap<Date, (Vec<Period>, SessionDay)> = BTreeMap::new();
+    for (date, period) in session.active.iter().flat_map(|period| by_day(*period, zone)) {
+        days.entry(date).or_default().0.push(period);
+    }
+    for commit in commits {
+        days.entry(date(commit.authored)).or_default().1.commits.push(commit);
+    }
+    for turn in turns.iter().rev() {
+        let (_, day) = days.entry(date(turn.time)).or_default();
+        let since = day.commits.iter().take_while(|commit| commit.authored >= turn.time).count();
+        day.turns.push((turn, day.commits.drain(..since).collect()));
+    }
+    let days = days.into_iter().rev().map(|(date, (periods, mut day))| {
+        let hours = hours(&periods, zone);
+        day.title = [day_title(date, now.date()), hours].join(", ").trim_end_matches(", ").to_owned();
+        day
     });
     days.collect()
+}
+
+/// When a session was worked in, from beginning to end.
+pub fn times(session: &Session, now: &ZonedDateTime) -> String {
+    let (Some(first), Some(last)) = (session.active.first(), session.active.last()) else {
+        return String::new();
+    };
+    let zone = now.time_zone();
+    let [from, to] = [first.from, last.to].map(|time| time.to_zoned_datetime(zone.clone()));
+    if from.date() != to.date() {
+        let day = |time: &ZonedDateTime| {
+            let format =
+                if time.date().year() == now.date().year() { "%-d %B, %H:%M" } else { "%-d %B %Y, %H:%M" };
+            time.strftime(format).to_string()
+        };
+        return format!("{} – {}", day(&from), day(&to));
+    }
+    let hours = hours(&session.active, zone);
+    if to.date() == now.date() { hours } else { format!("{}, {hours}", day_title(to.date(), now.date())) }
+}
+
+/// What a session is doing or how it ended, in the words for its mark. `None` when that isn't known.
+pub fn standing(state: State, is_running: bool) -> Option<&'static str> {
+    Some(match state {
+        State::Waiting | State::Asked => "Waiting for you",
+        State::Failed => "Stopped with an error",
+        State::Working => "Working",
+        State::Done => "Finished",
+        State::Idle | State::Unknown if is_running => "Open",
+        State::Idle => "Stopped",
+        State::Unknown => return None,
+    })
+}
+
+/// What the user has to do about it, what it is, and where that is from. The second one is Markdown.
+pub fn left(left: &Left) -> (&'static str, String, Option<String>) {
+    let ticket = |title: &str| Some(format!("TODO.md: {title}"));
+    match left {
+        Left::Question(question) => ("Answer", question.clone(), None),
+        Left::TicketQuestion { question, ticket: title } => ("Answer", question.clone(), ticket(title)),
+        Left::Assumption { assumed, ticket: title } => {
+            ("Check", format!("Assumed: {assumed}"), ticket(title))
+        }
+        Left::Unmerged { branch, commits } => {
+            ("Not merged", format!("Branch `{branch}`, {}", count(*commits, "commit")), None)
+        }
+        Left::Uncommitted(files) => {
+            const NAMED: usize = 3;
+            let mut names: Vec<String> = files
+                .iter()
+                .take(NAMED)
+                .map(|file| format!("`{}`", text::clean(&file.to_string_lossy())))
+                .collect();
+            if files.len() > NAMED {
+                names.push(format!("{} more", files.len() - NAMED));
+            }
+            let last = names.pop().unwrap_or_default();
+            let names = if names.is_empty() { last } else { format!("{} and {last}", names.join(", ")) };
+            ("Not committed", names, None)
+        }
+    }
+}
+
+/// The tickets and commits of a session, counted. `None` when there are none.
+pub fn came_out(review: &Review) -> Option<String> {
+    let mut parts = Vec::new();
+    if !review.tickets.is_empty() {
+        parts.push(count(review.tickets.len(), "ticket") + " finished");
+    }
+    if !review.commits.is_empty() {
+        parts.push(count(review.commits.len(), "commit"));
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+pub fn count(count: usize, what: &str) -> String {
+    format!("{count} {what}{}", if count == 1 { "" } else { "s" })
 }
 
 /// `period` in parts that each are within one day.

@@ -307,7 +307,7 @@ fn is_old_news(agent: &Agent, now: Timestamp) -> bool {
 }
 
 /// Shows what an agent is doing or how it ended. `None` when there is nothing to report.
-fn mark(state: State, k: &Kit) -> Option<El> {
+pub fn mark(state: State, k: &Kit) -> Option<El> {
     let size = k.text_size(14.0);
     let (shape, color) = match state {
         // Agents work for hours. The usual 30 frames a second take 4 % of a processor core.

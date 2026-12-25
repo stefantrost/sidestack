@@ -9,18 +9,22 @@ use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
 use std::mem;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::UNIX_EPOCH;
 
 use anyhow::{Context, Result};
 use jiff::{SignedDuration, Timestamp};
+use regex::Regex;
 use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
+use crate::agents::State;
 use crate::databases::{self, Database};
+use crate::git::Diff;
 use crate::project::Places;
 use crate::terminals::quote;
-use crate::{store, text, turns};
+use crate::{store, text, todo, turns};
 
 /// Raise when [`Session`] changes: the file is written anew, and transcripts that still exist are read again.
 const VERSION: u32 = 6;
@@ -237,26 +241,221 @@ pub fn load(home: &Path, places: &Places, data: &Path) -> Result<Vec<Session>> {
     Ok(merge_forks(sessions))
 }
 
-/// What was said in a session, oldest first. Read from the agent's own files each time, because
-/// nothing of it is kept. Empty when the agent has deleted them.
-pub fn turns(home: &Path, session: &Session) -> Result<Vec<Turn>> {
-    let mut turns = Vec::new();
-    for source in &session.sources {
-        let mut talk = Talk { turns: Some(Vec::new()), ..Talk::default() };
-        if let Some(database) = Database::open(session.tool, home)? {
+/// What the agent's own files tell about a session. Read each time, because nothing of it is kept.
+/// Empty when the agent has deleted them.
+#[derive(Default)]
+pub struct Recalled {
+    /// Oldest first.
+    pub turns: Vec<Turn>,
+    /// The changes made with the agent's tools for that. What commands changed isn't noted.
+    pub edits: Vec<Edit>,
+    /// What the agent asked with its tool for questions, while there is no answer.
+    pub questions: Vec<String>,
+    /// How the last turn went. `Working` when it isn't over, though the agent may be closed.
+    pub state: Option<State>,
+    /// In dollars. `None` when the agent didn't note all of it.
+    pub cost: Option<f64>,
+}
+
+/// A change of a file.
+pub struct Edit {
+    pub path: PathBuf,
+    pub time: Timestamp,
+    /// Only for files with tickets, and only when the agent noted it.
+    pub diff: Diff,
+}
+
+pub fn recall(home: &Path, session: &Session) -> Result<Recalled> {
+    let mut all = Recalled { cost: Some(0.0), ..Recalled::default() };
+    let database = Database::open(session.tool, home)?;
+    for (i, source) in session.sources.iter().enumerate() {
+        let mut notes = Notes::default();
+        let mut state = None;
+        if let Some(database) = &database {
             let id = source.file_name().unwrap_or_default().to_string_lossy();
+            let mut talk = Talk { notes: Some(notes), ..Talk::default() };
             talk.listen(database.messages(&id)?);
+            notes = talk.notes.unwrap_or_default();
+            // Its layout may change with any update, and the rest is worth showing without it.
+            state = database.state_of(&id).ok().flatten();
         } else if source.exists() {
-            read(source, std::slice::from_ref(&session.cwd), &mut talk)
-                .with_context(|| format!("can't read {}", source.display()))?;
+            let error = || format!("can't read {}", source.display());
+            notes = Notes::read(source, std::slice::from_ref(&session.cwd), false).with_context(error)?;
+            for helper in helpers(&source.with_extension(""), 2) {
+                let helper = Notes::read(&helper, &["/".into()], true).with_context(error)?;
+                all.edits.extend(helper.edits);
+                if !notes.is_added_up {
+                    // Otherwise that includes them.
+                    (notes.cost, notes.is_unpriced) =
+                        (notes.cost + helper.cost, notes.is_unpriced || helper.is_unpriced);
+                }
+            }
+            state = turns::last(source).with_context(error)?.map(|(state, _)| state);
+        } else {
+            notes.is_unpriced = true;
         }
-        turns.extend(talk.turns.unwrap_or_default());
+        if i == 0 {
+            (all.state, all.questions) = (state, notes.asks.into_iter().flat_map(|(_, asks)| asks).collect());
+        }
+        all.turns.extend(notes.turns);
+        all.edits.extend(notes.edits);
+        all.cost = all.cost.filter(|_| !notes.is_unpriced).map(|cost| cost + notes.cost);
     }
     // What a fork copied is there twice, or belongs to a session that is shown on its own.
-    turns.retain(|turn| session.active.iter().any(|p| (p.from..=p.to).contains(&turn.time)));
-    turns.sort_by_key(|turn| turn.time);
-    turns.dedup_by_key(|turn| turn.time);
-    Ok(turns)
+    all.turns.retain(|turn| session.active.iter().any(|p| (p.from..=p.to).contains(&turn.time)));
+    all.turns.sort_by_key(|turn| turn.time);
+    all.turns.dedup_by_key(|turn| turn.time);
+    for turn in &mut all.turns {
+        (turn.question, turn.answer) = (shown(&turn.question), shown(&turn.answer));
+    }
+    // One that costs nothing isn't worth a word, and maybe nobody counted.
+    all.cost = all.cost.filter(|cost| *cost > 0.0);
+    Ok(all)
+}
+
+/// Transcripts of subagents, which agents keep in a folder named after the session's own.
+fn helpers(dir: &Path, depth: usize) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for path in fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()) {
+        if path.is_dir() && depth > 0 {
+            found.extend(helpers(&path, depth - 1));
+        } else if path.extension().is_some_and(|e| e == "jsonl") {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// What is read only when the user opens a session, because it isn't kept.
+#[derive(Default)]
+struct Notes {
+    turns: Vec<Turn>,
+    edits: Vec<Edit>,
+    /// Questions without an answer so far, by the call they were asked with.
+    asks: Vec<(String, Vec<String>)>,
+    cost: f64,
+    /// Whether some of the work has no price.
+    is_unpriced: bool,
+    /// Whether the agent itself added up the cost.
+    is_added_up: bool,
+    /// Whether this is the transcript of a subagent.
+    is_helper: bool,
+}
+
+impl Notes {
+    fn read(file: &Path, scope: &[PathBuf], is_helper: bool) -> Result<Notes> {
+        let mut talk = Talk { notes: Some(Notes { is_helper, ..Notes::default() }), ..Talk::default() };
+        read(file, scope, &mut talk)?;
+        Ok(talk.notes.unwrap_or_default())
+    }
+
+    /// Adds the cost of something the agent asked its model.
+    fn spend(&mut self, usage: Option<&RawValue>) {
+        #[derive(Deserialize)]
+        struct Usage {
+            cost: Option<Cost>,
+        }
+        #[derive(Deserialize)]
+        struct Cost {
+            total: Option<f64>,
+        }
+        let usage: Option<Usage> = usage.and_then(|usage| serde_json::from_str(usage.get()).ok());
+        match usage.and_then(|usage| usage.cost?.total) {
+            Some(cost) => self.cost += cost,
+            None => self.is_unpriced = true,
+        }
+    }
+
+    /// Notes what a tool did to files, as omp, pi (`details`) and Claude Code put it in its result.
+    fn note_edits(&mut self, result: &RawValue, time: Timestamp) {
+        let Ok(result) = serde_json::from_str::<Changed>(result.get()) else { return };
+        let mut note = |path: PathBuf, lines: Vec<&str>| {
+            let mut diff = Diff::default();
+            if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(todo::FILE)) {
+                lines.into_iter().for_each(|line| diff.note(&without_number(line)));
+            }
+            self.edits.push(Edit { path, time, diff });
+        };
+        if let (Some(path), Some(patch)) = (result.file_path, &result.structured_patch) {
+            if patch.is_empty() {
+                // A new file.
+                let lines: Vec<String> = result
+                    .content
+                    .iter()
+                    .flat_map(|text| text.lines())
+                    .map(|line| format!("+{line}"))
+                    .collect();
+                return note(path, lines.iter().map(String::as_str).collect());
+            }
+            return note(path, patch.iter().flat_map(|part| &part.lines).map(String::as_str).collect());
+        }
+        let one = result.path.or(result.resolved_path).map(|path| ChangedFile { path, diff: result.diff });
+        for file in result.per_file_results.unwrap_or_default().into_iter().chain(one) {
+            note(file.path, file.diff.as_deref().unwrap_or_default().lines().collect());
+        }
+    }
+}
+
+/// omp writes `+12|text` where others write `+text`.
+fn without_number(line: &str) -> Cow<'_, str> {
+    let numbered = line.split_at_checked(1).and_then(|(sign, rest)| {
+        let (number, text) = rest.split_once('|')?;
+        let is_number = !number.is_empty() && number.trim().chars().all(|c| c.is_ascii_digit());
+        is_number.then(|| format!("{sign}{text}"))
+    });
+    numbered.map_or(Cow::Borrowed(line), Cow::Owned)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Changed {
+    /// These are Claude Code's, `content` only for a whole file.
+    file_path: Option<PathBuf>,
+    structured_patch: Option<Vec<Patch>>,
+    content: Option<String>,
+    /// The rest is omp's: a file it wrote, one it edited, or several.
+    resolved_path: Option<PathBuf>,
+    path: Option<PathBuf>,
+    diff: Option<String>,
+    per_file_results: Option<Vec<ChangedFile>>,
+}
+
+#[derive(Deserialize)]
+struct Patch {
+    #[serde(default)]
+    lines: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ChangedFile {
+    path: PathBuf,
+    diff: Option<String>,
+}
+
+/// What an agent asks with its tool for questions, in the user's words for it: Claude Code sends
+/// `questions`, omp a form as HTML.
+fn asked(input: &str) -> Vec<String> {
+    static LEGEND: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)<legend[^>]*>(.*?)</legend>").expect("valid pattern"));
+    #[derive(Deserialize)]
+    struct Input {
+        questions: Option<Vec<Question>>,
+        html: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Question {
+        question: String,
+    }
+    let Ok(input) = serde_json::from_str::<Input>(input) else { return Vec::new() };
+    let html = input.html.unwrap_or_default();
+    let listed = input.questions.into_iter().flatten().map(|question| shown(&question.question));
+    let mut asked: Vec<String> =
+        listed.chain(LEGEND.captures_iter(&html).map(|legend| shown(&text::unmarked(&legend[1])))).collect();
+    if asked.is_empty() {
+        asked.push(text::clip(&shown(&text::unmarked(&html)), 300));
+    }
+    asked.retain(|question| !question.is_empty());
+    asked
 }
 
 /// Brings `archive` up to date with an agent's database. Returns what stands for the sessions in
@@ -384,6 +583,17 @@ fn transcripts(dir: &Path, home: &Path, scope: &[PathBuf], others: &[PathBuf]) -
 struct Line<'a> {
     #[serde(rename = "type", borrow)]
     kind: Cow<'a, str>,
+    /// What omp asked a model beside the conversation, such as for a title.
+    #[serde(borrow)]
+    usage: Option<&'a RawValue>,
+    /// What the session has cost so far, by Claude Code.
+    #[serde(rename = "totalCostUSD")]
+    total_cost: Option<f64>,
+    #[serde(default)]
+    has_unknown_model_cost: bool,
+    /// What a tool did, by Claude Code.
+    #[serde(borrow)]
+    tool_use_result: Option<&'a RawValue>,
     #[serde(borrow)]
     timestamp: Option<&'a RawValue>,
     cwd: Option<PathBuf>,
@@ -413,6 +623,14 @@ struct Message<'a> {
     content: Option<&'a RawValue>,
     /// The call that this is the result of, in omp and pi.
     tool_call_id: Option<String>,
+    tool_name: Option<String>,
+    #[serde(default)]
+    is_error: bool,
+    /// What the tool did, by omp and pi.
+    #[serde(borrow)]
+    details: Option<&'a RawValue>,
+    #[serde(borrow)]
+    usage: Option<&'a RawValue>,
 }
 
 #[derive(Default, Deserialize)]
@@ -444,12 +662,19 @@ impl<'a> Message<'a> {
 }
 
 impl Block<'_> {
+    fn is_call(&self) -> bool {
+        matches!(&*self.kind, "toolCall" | "tool_use")
+    }
+
+    /// Whether it calls the tool for questions to the user.
+    fn asks(&self) -> bool {
+        self.is_call() && self.name.as_deref().is_some_and(|name| turns::ASKING.contains(&name))
+    }
+
     /// Whether it calls a tool that may commit, also through a script or a tool of the agent's own.
     fn may_commit(&self) -> bool {
-        matches!(&*self.kind, "toolCall" | "tool_use")
-            // While a question is open, the user may commit.
-            && !self.name.as_deref().is_some_and(|name| turns::ASKING.contains(&name))
-            && self.input.is_some_and(|input| input.get().contains("commit"))
+        // While a question is open, the user may commit.
+        self.is_call() && !self.asks() && self.input.is_some_and(|input| input.get().contains("commit"))
     }
 }
 
@@ -469,8 +694,8 @@ struct Talk {
     committing: Vec<Period>,
     /// Calls without a result so far, by their place in `committing`.
     calls: HashMap<String, usize>,
-    /// What was said. `None` when nobody wants to know.
-    turns: Option<Vec<Turn>>,
+    /// `None` when nobody wants to know.
+    notes: Option<Notes>,
 }
 
 impl Talk {
@@ -504,8 +729,10 @@ impl Talk {
         }
         self.user_spoke = true;
         self.asked = time.or(self.asked);
-        if let (Some(turns), Some(time)) = (&mut self.turns, time) {
-            turns.push(Turn { time, question: shown(text), answer: String::new() });
+        if let (Some(notes), Some(time)) = (&mut self.notes, time) {
+            notes.turns.push(Turn { time, question: text.to_owned(), answer: String::new() });
+            // That is an answer, too.
+            notes.asks.clear();
         }
     }
 
@@ -514,8 +741,9 @@ impl Talk {
             return;
         }
         self.agent_spoke = true;
-        if let Some(turn) = self.turns.as_mut().and_then(|turns| turns.last_mut()) {
-            turn.answer = shown(text);
+        if let Some(turn) = self.notes.as_mut().and_then(|notes| notes.turns.last_mut()) {
+            turn.answer.clear();
+            turn.answer.push_str(text);
         }
     }
 
@@ -525,7 +753,11 @@ impl Talk {
             if message.by_user {
                 self.user(&message.text, message.time)
             } else {
-                self.agent(&message.text)
+                self.agent(&message.text);
+                if let Some(notes) = &mut self.notes {
+                    notes.cost += message.cost.unwrap_or_default();
+                    notes.is_unpriced |= message.cost.is_none();
+                }
             }
             message.time.into_iter().for_each(|time| self.worked(time));
             self.ended = message.time.or(self.ended);
@@ -595,7 +827,21 @@ fn read(file: &Path, scope: &[PathBuf], talk: &mut Talk) -> Result<Option<(PathB
         if line.kind == "session" {
             began = time();
         }
-        if line.is_sidechain
+        // A fork begins with a copy of the other session, which did that work. In omp and pi, only
+        // the times tell.
+        let is_copied = |time: Option<Timestamp>| {
+            line.forked_from.is_some() || time.is_some_and(|time| Some(time) < began)
+        };
+        if let Some(notes) = &mut talk.notes {
+            if let Some(total) = line.total_cost {
+                // It is written now and then, so what comes later isn't in it.
+                (notes.cost, notes.is_unpriced) = (total, line.has_unknown_model_cost);
+                notes.is_added_up = true;
+            } else if line.kind == "model_usage" && !is_copied(time()) {
+                notes.spend(line.usage);
+            }
+        }
+        if (line.is_sidechain && !talk.notes.as_ref().is_some_and(|notes| notes.is_helper))
             || line.is_meta
             || line.is_compact_summary
             || !matches!(&*line.kind, "user" | "assistant" | "message")
@@ -608,12 +854,31 @@ fn read(file: &Path, scope: &[PathBuf], talk: &mut Talk) -> Result<Option<(PathB
             Some("user" | "assistant") => message.blocks(),
             _ => Vec::new(),
         };
-        // A fork begins with a copy of the other session, which did that work. In omp and pi, only
-        // the times tell.
-        let copied = line.forked_from.is_some() || time.is_some_and(|time| Some(time) < began);
-        if let Some(time) = time.filter(|_| !copied) {
+        let own = time.filter(|_| !is_copied(time));
+        if let Some(time) = own {
             talk.worked(time);
             talk.follow_calls(&blocks, message.tool_call_id.as_deref(), time);
+        }
+        if let Some(notes) = &mut talk.notes {
+            if let Some(time) = own {
+                if message.role.as_deref() == Some("assistant") {
+                    notes.spend(message.usage);
+                }
+                let edits = |name: &String| matches!(name.as_str(), "edit" | "write" | "ast_edit");
+                let edited = message.tool_name.as_ref().is_some_and(edits) && !message.is_error;
+                let result = line.tool_use_result.or(message.details.filter(|_| edited));
+                result.into_iter().for_each(|result| notes.note_edits(result, time));
+            }
+            for block in &blocks {
+                if let (Some(id), Some(input), true) = (&block.id, block.input, block.asks()) {
+                    notes.asks.push((id.clone(), asked(input.get())));
+                }
+            }
+            let answered = |id: &str| {
+                message.tool_call_id.as_deref() == Some(id)
+                    || blocks.iter().any(|block| block.tool_use_id.as_deref() == Some(id))
+            };
+            notes.asks.retain(|(id, _)| !answered(id));
         }
         match message.role.as_deref() {
             Some("user") => {

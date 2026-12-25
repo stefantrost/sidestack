@@ -160,7 +160,9 @@ are only there when they have something to show.
 - [x] History: uncommitted files, then the sessions of each day with the commits they made, and those without a session.
       Only the latest 50 commits, also from branches that aren't merged. A button continues a session; this replaces the
       "Other sessions…" menu
-- [x] A click on a session in History shows what was asked and answered in it, with the commits that came of it
+- [x] A click on a session in History shows how it stands, what is left for the user, what was asked and what came out, with the
+      conversation folded (decision 46)
+- [ ] The same page shows the turning points: a ticket under New
 - [x] Plan: open items first, then the whole file (changed in milestone 9). A folder of tickets shows only its open tickets
 - [x] AGENTS.md, and CLAUDE.md when it says more than where to find another file
 - [x] Links in these files and in plans open with a click: pages in the browser, files of the project in nvim or
@@ -168,10 +170,17 @@ are only there when they have something to show.
 
 Done when: the user finds what they need about a project without leaving Sidestack.
 
+Found out about transcripts (2026-12-25, omp 19.8.14, Claude Code 2.1):
+
+- omp notes the cost with each message, and in `model_usage` lines for what it asks a model beside the conversation. Subagents
+  have files of their own in a folder named after the transcript.
+- Claude Code writes the total in a `cost-state` line now and then. A fork starts at zero.
+- Both put the diff of an edit into its result: Claude Code in `toolUseResult`, omp in `details`, with line numbers.
+
 Pointers: `app/src/tabs.rs` decides which tabs there are and draws them. `crates/core/src/readme.rs` writes a README, and
 decides which files the LLM gets to see. `timeline` in `crates/core/src/describe.rs` makes the days of History, from what
-`digest` in `sessions.rs` notes of each transcript. `app/src/details.rs` draws a session, from what `turns` in `sessions.rs`
-reads again.
+`digest` in `sessions.rs` notes of each transcript. `app/src/details.rs` draws a session. What it shows is put together in
+`crates/core/src/review.rs`, from what `recall` in `sessions.rs` reads again.
 `markdown` in `app/src/view.rs` draws text with links, `follow` in `app/src/state.rs` opens them. A test clicks a link by its
 address, as in `window.click("https://a.dev")`.
 

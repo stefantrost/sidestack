@@ -233,7 +233,7 @@ fn history(s: &App, facts: &Facts, k: &Kit) -> El {
         let rows = col().w_full().gap(14.0).children(stints).children(others);
         body = body.child(section(&day.title, vec![rows], k).key(day.title));
     }
-    if facts.git.as_ref().is_some_and(|g| g.commits.len() + g.unmerged.len() >= COMMITS) {
+    if facts.git.as_ref().is_some_and(|g| g.commits.len() + g.elsewhere.len() >= COMMITS) {
         body = body.child(small(&format!("Older commits than the latest {COMMITS} are not listed."), k));
     }
     body
@@ -257,9 +257,8 @@ fn stint(s: &App, stint: &Stint, key: String, source: PathBuf, k: &Kit) -> El {
 
 /// The way to go on with a session, or why there is none.
 pub fn resume(s: &App, session: &Session, k: &Kit) -> El {
-    let running = s.open_sessions().iter().any(|open| std::ptr::eq(*open, session));
     match (&session.id, session.resume()) {
-        _ if running => small("open now", k),
+        _ if s.agent_in(session).is_some() => small("open now", k),
         (Some(id), Some(command)) => {
             let (dir, tool) = (session.cwd.clone(), session.tool);
             let button = Button::new("Continue")

@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -35,7 +36,11 @@ pub struct Git {
     /// Latest commits on HEAD, without merges.
     pub commits: Vec<Commit>,
     /// Latest commits that are only on other local branches, without merges.
-    pub unmerged: Vec<Commit>,
+    pub elsewhere: Vec<Commit>,
+    /// The refs that have all that is merged: the main branch, here and as of the last fetch. HEAD
+    /// when it isn't known which one that is.
+    #[serde(skip)]
+    pub merged: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -45,7 +50,7 @@ pub struct Commit {
     /// When it was first made. Amending and rebasing change only `time`.
     pub authored: Timestamp,
     pub subject: String,
-    /// The branch it is on, when HEAD doesn't have it.
+    /// The branch it is on, when it isn't merged.
     pub branch: Option<String>,
 }
 
@@ -61,7 +66,8 @@ pub fn read(dir: &Path) -> Result<Option<Git>> {
     let status = run(dir, &["status", "--porcelain=v2", "--branch", "--show-stash", "-z"])?;
     let unborn = parse_status(&status, &mut git);
     let remotes = run(dir, &["remote"])?;
-    if let Some(remote) = remotes.lines().find(|r| *r == "origin").or(remotes.lines().next()) {
+    let remote = remotes.lines().find(|r| *r == "origin").or(remotes.lines().next());
+    if let Some(remote) = remote {
         git.has_remote = true;
         // A remote may have no address.
         git.page = run(dir, &["remote", "get-url", remote]).ok().and_then(|url| page(url.trim()));
@@ -70,31 +76,87 @@ pub fn read(dir: &Path) -> Result<Option<Git>> {
         return Ok(Some(git));
     }
 
-    let heads =
-        run(dir, &["for-each-ref", "--sort=-committerdate", "--format=%(committerdate:unix)", "refs/heads"])?;
-    git.branches = heads.lines().count();
-    git.last_commit = heads.lines().next().map(parse_time).transpose()?;
+    let refs = "--format=%(committerdate:unix) %(refname) %(symref)";
+    let refs = run(dir, &["for-each-ref", "--sort=-committerdate", refs, "refs/heads", "refs/remotes"])?;
+    let refs: Vec<Ref> = refs.lines().filter_map(Ref::parse).collect();
+    let heads: Vec<&Ref> = refs.iter().filter(|r| r.name.starts_with(HEADS)).collect();
+    git.branches = heads.len();
+    git.last_commit = heads.first().map(|head| parse_time(head.time)).transpose()?;
+    git.merged = merged(&refs, remote);
     let unpushed = run(dir, &["rev-list", "--count", "--branches", "--not", "--remotes"])?;
     git.unpushed = unpushed.trim().parse().context("unexpected `git rev-list` output")?;
-    git.commits = commits(dir, &["HEAD"])?;
-    if git.branches > 1 || git.branch.is_none() {
-        git.unmerged = commits(dir, &["--branches", "--not", "HEAD"])?;
-        // Rebasing leaves the old ones on their branch.
-        let made = |commit: &Commit| (commit.authored, commit.subject.clone());
-        let merged: HashSet<_> = git.commits.iter().map(made).collect();
-        git.unmerged.retain(|commit| !merged.contains(&made(commit)));
+    let count = COMMITS.to_string();
+    git.commits = commits(dir, &["-n", &count, "HEAD"])?;
+    let is_main = git.branch.as_ref().is_some_and(|branch| git.merged[0] == format!("{HEADS}{branch}"));
+    if git.branches > 1 || !is_main {
+        let elsewhere = commits(dir, &["-n", &count, "--branches", "--not", "HEAD"])?;
+        let here = git.commits.len();
+        git.commits.extend(elsewhere);
+        note_branches(dir, &git.merged, &mut git.commits)?;
+        git.elsewhere = git.commits.split_off(here);
+        let mut known: HashSet<_> = git.commits.iter().map(Commit::made).collect();
+        git.elsewhere.retain(|commit| known.insert(commit.made()));
     }
     Ok(Some(git))
 }
 
-/// The latest commits that `which` leads to, without merges.
+/// All commits on HEAD and on local branches that were made at `time` or later, without merges.
+/// Newest first.
+pub fn since(dir: &Path, git: &Git, time: Timestamp) -> Result<Vec<Commit>> {
+    // Git leaves out what is as old as that.
+    let since = format!("--since=@{}", time.as_second() - 1);
+    let mut commits = commits(dir, &[&since, "HEAD", "--branches"])?;
+    note_branches(dir, &git.merged, &mut commits)?;
+    let mut known = HashSet::new();
+    commits.retain(|commit| known.insert(commit.made()));
+    commits.retain(|commit| commit.authored.as_second() >= time.as_second());
+    commits.sort_by_key(|commit| Reverse(commit.authored));
+    Ok(commits)
+}
+
+impl Commit {
+    /// What stays the same when it is rebased, which leaves the old one on its branch.
+    fn made(&self) -> (Timestamp, String) {
+        (self.authored, self.subject.clone())
+    }
+}
+
+/// A branch, as `git for-each-ref` lists it.
+struct Ref<'a> {
+    time: &'a str,
+    name: &'a str,
+    /// The one it stands for.
+    target: &'a str,
+}
+
+const HEADS: &str = "refs/heads/";
+
+impl Ref<'_> {
+    fn parse(line: &str) -> Option<Ref<'_>> {
+        let mut parts = line.split(' ');
+        Some(Ref { time: parts.next()?, name: parts.next()?, target: parts.next()? })
+    }
+}
+
+/// See [`Git::merged`].
+fn merged(refs: &[Ref], remote: Option<&str>) -> Vec<String> {
+    let remote = format!("refs/remotes/{}/", remote.unwrap_or_default());
+    let find = |name: String| refs.iter().find(|r| r.name == name);
+    // Either the remote says it, or it has one of the usual names.
+    let told = find(format!("{remote}HEAD")).and_then(|head| head.target.strip_prefix(&remote));
+    let main = told.or(["main", "master"].into_iter().find(|name| find(format!("{HEADS}{name}")).is_some()));
+    let main = main.into_iter().flat_map(|main| [HEADS, &remote].map(|place| format!("{place}{main}")));
+    let main: Vec<String> = main.filter(|name| find(name.clone()).is_some()).collect();
+    if main.is_empty() { vec!["HEAD".into()] } else { main }
+}
+
+/// The commits that `which` leads to, without merges.
 fn commits(dir: &Path, which: &[&str]) -> Result<Vec<Commit>> {
-    let count = COMMITS.to_string();
-    let log = ["log", "--no-merges", "-n", &count, "--format=%h%x1f%ct%x1f%at%x1f%S%x1f%s"];
+    let log = ["log", "--no-merges", "--format=%h%x1f%ct%x1f%at%x1f%s"];
     let log = run(dir, &[&log[..], which].concat())?;
     let commit = |line: &str| {
-        let parts: Vec<&str> = line.splitn(5, '\u{1f}').collect();
-        let [hash, time, authored, branch, subject] = parts[..] else {
+        let parts: Vec<&str> = line.splitn(4, '\u{1f}').collect();
+        let [hash, time, authored, subject] = parts[..] else {
             bail!("unexpected `git log` output");
         };
         Ok(Commit {
@@ -102,10 +164,89 @@ fn commits(dir: &Path, which: &[&str]) -> Result<Vec<Commit>> {
             time: parse_time(time)?,
             authored: parse_time(authored)?,
             subject: text::clean(subject),
-            branch: (branch != "HEAD").then(|| text::clean(branch)),
+            branch: None,
         })
     };
     log.lines().map(commit).collect()
+}
+
+/// Notes the branch of those that aren't merged.
+fn note_branches(dir: &Path, merged: &[String], commits: &mut [Commit]) -> Result<()> {
+    let ask = ["log", "--no-merges", "--format=%h %S", "--branches", "--not"];
+    let merged: Vec<&str> = merged.iter().map(String::as_str).collect();
+    let unmerged = run(dir, &[&ask[..], &merged].concat())?;
+    let branches: HashMap<&str, &str> = unmerged.lines().filter_map(|line| line.split_once(' ')).collect();
+    let is_merged = |commit: &&Commit| !branches.contains_key(&*commit.hash);
+    let merged: HashSet<_> = commits.iter().filter(is_merged).map(Commit::made).collect();
+    for commit in commits.iter_mut().filter(|commit| !merged.contains(&commit.made())) {
+        commit.branch = branches.get(&*commit.hash).map(|branch| text::clean(branch));
+    }
+    Ok(())
+}
+
+/// The lines that something added to a file and took out of it.
+#[derive(Debug, Clone, Default)]
+pub struct Diff {
+    pub added: Vec<String>,
+    pub removed: Vec<String>,
+}
+
+/// What each of `commits` did to `file`, a path in the project.
+pub fn diffs(dir: &Path, commits: &[Commit], file: &str) -> Result<Vec<Diff>> {
+    if commits.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut ask = vec!["show", "--format=", "--unified=0", "--no-color", "--no-ext-diff", "--no-textconv"];
+    ask.extend(commits.iter().map(|commit| commit.hash.as_str()));
+    let file = format!(":(literal){file}");
+    ask.extend(["--", &file]);
+    let mut diffs: Vec<Diff> = Vec::new();
+    // What a line begins with means something else above the first part of a file.
+    let mut in_part = false;
+    for line in run(dir, &ask)?.lines() {
+        if line.starts_with("diff --git ") {
+            in_part = false;
+            diffs.push(Diff::default());
+        } else if line.starts_with("@@ ") {
+            in_part = true;
+        } else if let Some(diff) = diffs.last_mut().filter(|_| in_part) {
+            diff.note(line);
+        }
+    }
+    Ok(diffs)
+}
+
+impl Diff {
+    /// Takes in a line that begins with its sign.
+    pub fn note(&mut self, line: &str) {
+        if let Some(line) = line.strip_prefix('+') {
+            self.added.push(line.into());
+        } else if let Some(line) = line.strip_prefix('-') {
+            self.removed.push(line.into());
+        }
+    }
+}
+
+/// When each of `files` was last committed, for those that were since `time`.
+pub fn committed_since(
+    dir: &Path,
+    time: Timestamp,
+    files: impl Iterator<Item = PathBuf>,
+) -> Result<HashMap<PathBuf, Timestamp>> {
+    let since = format!("--since=@{}", time.as_second() - 1);
+    let files: Vec<String> = files.map(|file| format!(":(literal){}", file.display())).collect();
+    let mut ask = vec!["log", &since, "-z", "--format=%x1e%ct", "--name-only", "--"];
+    ask.extend(files.iter().map(String::as_str));
+    let mut committed = HashMap::new();
+    for commit in run(dir, &ask)?.split('\u{1e}').skip(1) {
+        let mut parts = commit.split('\0').map(|part| part.trim_start_matches('\n'));
+        let time = parse_time(parts.next().unwrap_or_default())?;
+        for file in parts.filter(|part| !part.is_empty()) {
+            // The newest comes first.
+            committed.entry(file.into()).or_insert(time);
+        }
+    }
+    Ok(committed)
 }
 
 /// When `path` was last committed, and how many commits came after that. `None` when it never was.

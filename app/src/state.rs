@@ -22,7 +22,8 @@ use sidestack_core::arrangement::Section;
 use sidestack_core::config::Provider;
 use sidestack_core::project::suggest_name;
 use sidestack_core::reminder::{self, Log};
-use sidestack_core::sessions::{Session, Tool, Turn};
+use sidestack_core::review::Review;
+use sidestack_core::sessions::{Session, Tool};
 use sidestack_core::terminals::quote;
 use sidestack_core::todo::{self, Change, Ticket};
 use sidestack_core::{Agent, Arrangement, Config, Facts, Sidestack, Status, agents, docs, tmux};
@@ -65,11 +66,10 @@ pub enum News {
         project: String,
         session: String,
     },
-    /// What was said in a session up to when it `ended`, by its transcript.
-    Said {
-        source: PathBuf,
-        ended: Timestamp,
-        turns: Result<Vec<Turn>>,
+    /// What came of a session, by the number of the request.
+    Reviewed {
+        request: u32,
+        review: Result<Review>,
     },
     /// Something the user asked for didn't work.
     Failed(String),
@@ -123,6 +123,8 @@ pub struct App {
     pub tab: Tab,
     /// The session shown in the History tab in place of the list.
     pub details: Option<Details>,
+    /// How often a session was read.
+    requests: u32,
     /// Paths of that project's plans to show in full.
     pub whole_plans: HashSet<String>,
     /// The ticket being dragged.
@@ -246,6 +248,7 @@ impl App {
             deleted: None,
             tab: Tab::default(),
             details: None,
+            requests: 0,
             whole_plans: HashSet::new(),
             sorting: SortableState::new(),
             ticket: TextEdit::default(),
@@ -617,16 +620,21 @@ impl App {
         self.agents.iter().filter(|a| self.selected.as_ref() == Some(&a.project))
     }
 
-    /// Sessions of the project shown that seem to be running: continuing one would open it twice.
-    pub fn open_sessions(&self) -> Vec<&Session> {
+    /// The agent that seems to be running this session of the project shown: continuing it would open
+    /// it twice.
+    pub fn agent_in(&self, session: &Session) -> Option<&Agent> {
         let mut open: Vec<&Session> = Vec::new();
         for agent in self.agents_here() {
             // An agent's newest session in its folder is most likely the one it has open.
             let sessions = self.project().into_iter().flat_map(|f| &f.sessions);
             let mut own = sessions.filter(|s| s.tool == agent.tool && s.cwd == agent.cwd);
-            open.extend(own.find(|s| !open.iter().any(|o| std::ptr::eq(*o, *s))));
+            let Some(own) = own.find(|s| !open.iter().any(|o| std::ptr::eq(*o, *s))) else { continue };
+            if std::ptr::eq(own, session) {
+                return Some(agent);
+            }
+            open.push(own);
         }
-        open
+        None
     }
 
     /// Goes to the project's running agent, continues its last session or starts a new one.
@@ -662,16 +670,16 @@ impl App {
         self.project()?.sessions.iter().find(|session| session.sources.contains(source))
     }
 
-    /// Reads what was said in the session shown, unless that is known already.
+    /// Reads what came of the session shown. Until that is done, the page stays as it is.
     fn read_details(&mut self) {
         let (Some(sidestack), Some(session)) = (self.sidestack.clone(), self.detailed().cloned()) else {
             return;
         };
-        let Some(details) = self.details.as_mut().filter(|d| d.read != Some(session.ended)) else { return };
-        details.read = Some(session.ended);
-        let source = details.source.clone();
+        let Some(facts) = self.project().cloned() else { return };
+        self.requests += 1;
+        let request = self.requests;
         self.background("read the session", move || {
-            Some(News::Said { source, ended: session.ended, turns: sidestack.turns(&session) })
+            Some(News::Reviewed { request, review: sidestack.review(&facts, &session) })
         });
     }
 
@@ -1326,22 +1334,27 @@ impl App {
                     self.looking = false;
                     self.programs = programs;
                     self.fill_split();
+                    let states = |agents: &[Agent]| -> Vec<_> {
+                        agents.iter().map(|agent| (agent.pid, agent.state)).collect()
+                    };
+                    let before = states(&self.agents);
                     match agents {
                         Ok(agents) => self.agents = agents,
                         Err(e) => self.error = Some(format!("Can't look for running agents: {e:#}")),
                     }
+                    // What is left of a session changes when its agent stops or goes on.
+                    let turned = self.details.is_some() && states(&self.agents) != before;
                     // It may have been read again meanwhile.
                     let still = |old: &Arc<Facts>| self.project().is_some_and(|now| Arc::ptr_eq(now, old));
-                    if outdated.as_ref().is_some_and(still) && !self.scanning {
+                    if (turned || outdated.as_ref().is_some_and(still)) && !self.scanning {
                         self.scan();
                     } else if self.search {
                         self.look();
                     }
                 }
-                News::Said { source, ended, turns } => {
-                    let details = self.details.as_mut();
-                    if let Some(details) = details.filter(|d| d.source == source && d.read == Some(ended)) {
-                        details.turns = Some(turns.map_err(|e| format!("{e:#}")));
+                News::Reviewed { request, review } => {
+                    if let Some(details) = self.details.as_mut().filter(|_| request == self.requests) {
+                        details.review = Some(review.map_err(|e| format!("{e:#}")));
                     }
                 }
                 News::Failed(why) => self.error = Some(why),

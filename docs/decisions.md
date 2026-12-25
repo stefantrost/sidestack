@@ -248,3 +248,21 @@ deletes the transcript, only title, times and commits are left. What looks like 
 What the agent says between its steps and what its tools print are left out, because that is most of a transcript and tells
 little afterwards. Long messages and answers only begin, with a button for the rest. The newest is on top, as in the list: the
 user mostly wants to know where they stopped. It takes the place of the list, because one session can fill many screens.
+
+## 46. A session opens on what is left for the user (user, 2026-12-25)
+Changes decision 45: the conversation is folded at the end. The page answers what the agent did and what the user has to do, in
+the parts and order the user gave. All of it comes from git, `TODO.md` and the transcript, without an LLM, and is read when the
+page opens. What can't be known is left out, or the page says so.
+
+Agent's choices:
+
+- A question counts as open until the user writes in that session, also when they went on in another one. The project list
+  settles it then (decision 32), but here the user asks what is left of this session.
+- A line in `TODO.md` is the session's when one of its commits or its editing tool added it. It is shown while it is in the
+  file, a question until it has an answer or its ticket is done.
+- "Merged" means into the main branch: the one the remote names, or else `main` or `master`. Before, it meant into the branch
+  that is checked out, so with a ticket's branch checked out, the main branch looked unmerged.
+- Files count as the session's when the agent's editing tools changed them and no commit has them since. Those changed by a
+  command aren't noted anywhere.
+- The cost is what the agent noted, with subagents. It is left out when some of the work has no price, as when Claude Code
+  hasn't added up its last messages yet.

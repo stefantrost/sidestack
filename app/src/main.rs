@@ -292,6 +292,14 @@ mod tests {
             }
         }
 
+        /// Clicks something that may be further down the page.
+        fn scroll_and_click(&mut self, key: &str) {
+            self.rt.update(|_, tx| tx.scroll_into_view(key));
+            self.settle();
+            self.click(key);
+            self.settle();
+        }
+
         fn choose(&mut self, menu: &str, item: &str) {
             self.click(&format!("{menu}-trigger"));
             self.settle();
@@ -525,11 +533,13 @@ mod tests {
         // The agent runs in another folder, so the session isn't the one it has open.
         window.click("tab-history");
         assert_eq!(window.click_and_open("continue-11aa-22"), resume);
-        assert!(window.rt.state.open_sessions().is_empty());
+        let open =
+            |s: &App| s.project().unwrap().sessions.iter().any(|session| s.agent_in(session).is_some());
+        assert!(!open(&window.rt.state));
         window.rt.state.agents[0].cwd = cwd;
         window.click("tab-readme");
         window.click("tab-history");
-        assert!(window.shows("open now"));
+        assert!(window.shows("open now") && open(&window.rt.state));
         assert!(window.rt.find("continue-11aa-22").is_none(), "that would open it twice");
         window.click("personal/zeta");
         assert!(window.shows("Start omp"), "the agent runs in another project");
@@ -560,25 +570,96 @@ mod tests {
         let headline = "session-2026-01-01-11aa-22";
         window.click(headline);
         assert!(window.rt.find(headline).is_none(), "the list is gone");
-        window.until("what was said", |s| s.details.as_ref().is_some_and(|d| d.turns.is_some()));
-        assert!(window.shows("Plan the launch") && window.shows("Three steps."));
+        window.until("the session", |s| s.details.as_ref().is_some_and(|d| d.review.is_some()));
+        assert!(window.shows("Finished · Claude Code") && window.rt.find("left").is_none());
+        assert!(window.shows("Plan the launch") && window.shows("Three steps."), "nothing else came out");
+        assert!(
+            window.rt.find("messages").is_none() && window.rt.find("whole-2026-01-01T10:00:00Z").is_none()
+        );
+        window.scroll_and_click("conversation-trigger");
         assert!(!window.shows("The last word."), "a long answer only begins");
-        window.click("whole-2026-01-01T10:00:00Z");
+        window.scroll_and_click("whole-2026-01-01T10:00:00Z");
         assert!(window.shows("The last word.") && window.shows("Show less"));
 
         // It goes on while it is shown.
-        said += &format!("{}\n", line("user", "10:05:00", "And the party?"));
+        for (role, time, text) in
+            [("user", "10:05:00", "And the party?"), ("assistant", "10:06:00", "Ok. Where?")]
+        {
+            said += &format!("{}\n", line(role, time, text));
+        }
         fs::write(&transcript, said).unwrap();
         window.rt.state.scan();
-        window.wait("the new question", |w| w.shows("And the party?"));
+        window.wait("the open question", |w| w.shows("Waiting for you · Claude Code"));
+        assert!(window.rt.find("left").is_some() && window.shows("1 more message"));
         assert!(window.shows("The last word."), "what was unfolded stays so");
-        window.click("back-to-history");
-        window.settle();
+        window.scroll_and_click("conversation-trigger");
+        assert!(!window.shows("The last word.") && !window.shows("And the party?"));
+        window.scroll_and_click("messages-trigger");
+        assert!(window.shows("And the party?"));
+        window.scroll_and_click("back-to-history");
         assert!(window.rt.find(headline).is_some() && !window.shows("Plan the launch"));
 
         window.click(headline);
         window.click("tab-history");
         assert!(window.rt.find(headline).is_some(), "the tab leads back to the list, too");
+    }
+
+    #[test]
+    fn a_session_is_read_again_when_its_agent_stops_or_goes_on() {
+        static STATE: Mutex<State> = Mutex::new(State::Working);
+        let agents = |_: &Sidestack| {
+            let agent = Agent {
+                project: "playground/alpha".into(),
+                tool: Tool::Claude,
+                state: *STATE.lock().unwrap(),
+                since: None,
+                cwd: CWD.lock().unwrap().clone(),
+                pid: 7,
+                tty: "ttys007".into(),
+            };
+            Ok(vec![agent])
+        };
+        static CWD: Mutex<PathBuf> = Mutex::new(PathBuf::new());
+        static PROGRAM: AtomicUsize = AtomicUsize::new(0);
+        // Something else each time, so that every look asks for the agents.
+        let programs = || vec![("main".into(), PROGRAM.fetch_add(1, Ordering::SeqCst).to_string())];
+        let mut window = Window::open(REPLY, Outside { agents, programs, ..RECORD });
+        let cwd = window.home.path().join("Projects/playground/alpha");
+        *CWD.lock().unwrap() = cwd.clone();
+        let folder: String = cwd.to_str().unwrap().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let transcript = window.home.path().join(format!(".claude/projects/{folder}/11aa-22.jsonl"));
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        let line = |role: &str, minute: u8, text: &str| {
+            let time = format!("2026-01-01T10:{minute:02}:00Z");
+            let message = json!({"role": role, "content": text});
+            json!({"type": role, "timestamp": time, "cwd": cwd, "message": message}).to_string() + "\n"
+        };
+        let mut said = line("user", 0, "Plan it") + &line("assistant", 1, "On it.");
+        fs::write(&transcript, &said).unwrap();
+        window.click("playground/alpha");
+        window.rt.state.scan();
+        window.until("the session", |s| s.project().is_some_and(|f| !f.sessions.is_empty()));
+        window.click("tab-history");
+        window.click("session-2026-01-01-11aa-22");
+        window.wait("the session", |w| w.shows("Working · Claude Code") && w.rt.find("asked").is_some());
+
+        said += &line("assistant", 2, "Planned. Shall I start?");
+        fs::write(&transcript, &said).unwrap();
+        *STATE.lock().unwrap() = State::Asked;
+        window.rt.state.look();
+        window.wait("the question", |w| {
+            w.shows("Waiting for you · Claude Code") && w.rt.find("left").is_some()
+        });
+        // Another session doesn't answer this one, though it settles the question in the project list.
+        window.rt.update(|s, _| s.agents[0].state = State::Idle);
+        window.rt.frame(1.0 / 60.0);
+        assert!(window.shows("Waiting for you · Claude Code"));
+
+        said += &line("user", 3, "Yes");
+        fs::write(&transcript, &said).unwrap();
+        *STATE.lock().unwrap() = State::Working;
+        window.rt.state.look();
+        window.wait("the answer", |w| w.shows("Working · Claude Code") && w.rt.find("left").is_none());
     }
 
     #[test]

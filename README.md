@@ -41,8 +41,12 @@ It is a new file that isn't committed, so you can change it first.
 A click on a link in a document or plan opens it: a page in the browser, a file of the project in nvim or in its tab.
 
 The History tab shows for each day which agent sessions you worked in and the commits they made. Other commits are under "No
-session found": yours, a script's, or those an agent made in a way Sidestack can't see. A click on a session shows what you
-asked in it, how the agent answered, and the commits that came of it.
+session found": yours, a script's, or those an agent made in a way Sidestack can't see.
+
+A click on a session shows how it stands and what is left for you: a question you haven't answered, what the agent assumed,
+branches that aren't merged, and files that aren't committed. Below are what you asked for, what came out, and the whole
+conversation. Files that the agent changed with a command, such as `sed`, are not among those that aren't committed, because
+its notes don't tell.
 
 ## Tickets
 

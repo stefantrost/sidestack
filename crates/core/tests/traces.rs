@@ -15,6 +15,7 @@ use sidestack_core::config::{Day, Provider, Reminder};
 use sidestack_core::describe::timeline;
 use sidestack_core::git::{Commit, Git};
 use sidestack_core::reminder::{self, Log};
+use sidestack_core::review::{Left, Review};
 use sidestack_core::sessions::{Session, Tool};
 use sidestack_core::{Config, Facts, Project, Sidestack, Status, describe, docs, facts, git, project};
 use tempfile::TempDir;
@@ -65,6 +66,21 @@ impl World {
 
     fn facts(&self, key: &str) -> Facts {
         self.scan().into_iter().find(|f| f.project.key() == key).unwrap_or_else(|| panic!("no {key}"))
+    }
+
+    /// The session of a project with this id.
+    fn review(&self, key: &str, id: &str) -> Review {
+        let facts = self.facts(key);
+        let session = facts.sessions.iter().find(|s| s.id.as_deref() == Some(id)).unwrap();
+        self.sidestack.review(&facts, session).unwrap()
+    }
+
+    /// Claude Code edits a file of `project`. `lines` are those of the diff.
+    fn edit(&self, project: &str, file: &str, time: &str, lines: &[&str]) -> [Value; 2] {
+        let mut edit = call(time, time, "Edit", "");
+        let path = self.dir.path().join("Projects").join(project).join(file);
+        edit[1]["toolUseResult"] = json!({"filePath": path, "structuredPatch": [{"lines": lines}]});
+        edit
     }
 }
 
@@ -554,8 +570,8 @@ fn the_timeline_shows_commits_below_the_session_that_made_them() {
         commit("both", "2026-01-05T10:04:00Z"),
         commit("old", "2025-12-31T10:00:00Z"),
     ];
-    let unmerged = vec![commit("login", "2026-01-05T10:05:00Z")];
-    facts.git = Some(Git { commits, unmerged, ..Git::default() });
+    let elsewhere = vec![commit("login", "2026-01-05T10:05:00Z")];
+    facts.git = Some(Git { commits, elsewhere, ..Git::default() });
 
     let now: ZonedDateTime = "2026-01-07T12:00:00+01:00[Europe/Berlin]".parse().unwrap();
     let mut shown = Vec::new();
@@ -670,9 +686,7 @@ fn what_was_said_is_read_from_the_transcripts() {
         &[&[title("Test")][..], &copied, &other, &[agent("2026-01-03T10:01:00Z", "It works.")]].concat(),
     );
     let said = |id: &str| -> Vec<(String, String)> {
-        let sessions = world.facts("personal/app").sessions;
-        let session = sessions.iter().find(|s| s.id.as_deref() == Some(id)).unwrap();
-        let turns = world.sidestack.turns(session).unwrap();
+        let turns = world.review("personal/app", id).turns;
         turns.into_iter().map(|turn| (turn.question, turn.answer)).collect()
     };
     let turn = |question: &str, answer: &str| (question.to_owned(), answer.to_owned());
@@ -682,9 +696,173 @@ fn what_was_said_is_read_from_the_transcripts() {
     // The copy is all that is left.
     fs::remove_file(original).unwrap();
     assert_eq!(said("same"), whole);
-    let gone = world.facts("personal/app").sessions.remove(0);
-    fs::remove_file(&gone.sources[0]).unwrap();
-    assert_eq!(world.sidestack.turns(&gone).unwrap().len(), 0);
+    let facts = world.facts("personal/app");
+    fs::remove_file(&facts.sessions[0].sources[0]).unwrap();
+    let gone = world.sidestack.review(&facts, &facts.sessions[0]).unwrap();
+    assert_eq!((gone.turns.len(), gone.state, gone.cost, gone.left), (0, None, None, vec![]));
+}
+
+#[test]
+fn a_session_tells_what_is_left_for_the_user_and_what_came_out() {
+    let world = World::new();
+    let todo = "# To do\n\n## Next\n\n- [ ] Guest checkout\n- [ ] Email login\n\n## New\n\n- [ ] Old\n  Question: from \
+                before?\n";
+    let dir = world.write("Projects/personal/app/TODO.md", todo).parent().unwrap().to_owned();
+    world.write("Projects/personal/app/src/b.rs", "1");
+    let commit = |subject: &str, time: &str| {
+        run_git(&dir, &["add", "TODO.md", "src/b.rs"]);
+        let date = format!("--date=2026-01-05T{time}Z");
+        run_git(&dir, &["commit", "--allow-empty", "-m", subject, &date]);
+    };
+    run_git(&dir, &["init", "-b", "main"]);
+    commit("start", "09:00:00");
+    world.write("Projects/personal/app/src/b.rs", "2");
+    let done = todo.replace(
+        "- [ ] Guest checkout\n",
+        "- [x] Guest checkout\n  Assumed: orders are kept\n  for 30 days\n",
+    ) + "- [ ] Refunds\n  Question: how long?\n";
+    world.write("Projects/personal/app/TODO.md", &done);
+    commit("checkout", "10:10:00");
+    run_git(&dir, &["checkout", "-b", "email-login"]);
+    commit("form", "10:20:00");
+    commit("check", "10:21:00");
+    run_git(&dir, &["checkout", "main"]);
+    // Not from the session, though it changed that file, too.
+    world.write("Projects/personal/app/src/b.rs", "3");
+    commit("by hand", "10:25:00");
+    world.write("Projects/personal/app/src/b.rs", "4");
+    world.write("Projects/personal/app/src/new/a.rs", "a");
+    let noted = done.clone() + "  Assumed: only cards\n";
+    world.write("Projects/personal/app/TODO.md", &noted);
+
+    let file = |file: &str, time: &str, lines: &[&str]| world.edit("personal/app", file, time, lines);
+    let ran = |time: &str| call(time, time, "Bash", "git commit");
+    let message = "Do this ticket from TODO.md: \"Guest checkout\". Do only this one, and keep to Sidestack's \
+                   instructions for tickets.";
+    let mut lines = [
+        &[user("2026-01-05T10:00:00Z", message)][..],
+        &file("src/b.rs", "2026-01-05T10:05:00Z", &["-1", "+2"]),
+        &ran("2026-01-05T10:10:00Z"),
+        &ran("2026-01-05T10:20:00Z"),
+        &ran("2026-01-05T10:21:00Z"),
+        &file("src/new/a.rs", "2026-01-05T10:30:00Z", &["+a"]),
+        &file("TODO.md", "2026-01-05T10:31:00Z", &["   Question: how long?", "+  Assumed: only cards"]),
+        &file("../other/c.rs", "2026-01-05T10:32:00Z", &["+c"]),
+        &[user("2026-01-05T10:40:00Z", "and email?")],
+        &[agent("2026-01-05T10:41:00Z", "All done. Which tax rate applies abroad?")],
+        &[json!({"type": "cost-state", "totalCostUSD": 6.2, "hasUnknownModelCost": false})],
+    ]
+    .concat();
+    world.claude("personal/app", "one", &lines);
+    let review = world.review("personal/app", "one");
+    assert_eq!((review.state, review.cost), (Some(State::Asked), Some(6.2)));
+    let left: Vec<_> = review.left.iter().map(describe::left).collect();
+    let row = |what, about: &str, ticket: Option<&str>| {
+        (what, about.to_owned(), ticket.map(|t| format!("TODO.md: {t}")))
+    };
+    let rest = [
+        row("Answer", "how long?", Some("Refunds")),
+        row("Check", "Assumed: orders are kept for 30 days", Some("Guest checkout")),
+        row("Check", "Assumed: only cards", Some("Refunds")),
+        row("Not merged", "Branch `email-login`, 2 commits", None),
+    ];
+    let files = row("Not committed", "`src/new/a.rs`", None);
+    let question = row("Answer", "Which tax rate applies abroad?", None);
+    assert_eq!(left, [&[question][..], &rest, std::slice::from_ref(&files)].concat());
+    assert_eq!(describe::came_out(&review).as_deref(), Some("1 ticket finished, 3 commits"));
+    assert_eq!(review.tickets, ["Guest checkout"]);
+
+    // The user answers both, and the agent hasn't said what that costs.
+    world.write("Projects/personal/app/TODO.md", &(noted + "  Answer: a year\n"));
+    lines.push(user("2026-01-05T10:50:00Z", "19 %"));
+    lines.push(agent("2026-01-05T10:51:00Z", "Done."));
+    world.claude("personal/app", "one", &lines);
+    // The checked out branch isn't merged either.
+    run_git(&dir, &["checkout", "-m", "email-login"]);
+    let review = world.review("personal/app", "one");
+    assert_eq!((review.state, review.cost), (Some(State::Done), None));
+    let left: Vec<_> = review.left.iter().map(describe::left).collect();
+    assert_eq!(left, [&rest[1..], &[files]].concat());
+}
+
+#[test]
+fn a_review_of_an_omp_session_counts_all_of_its_own_work() {
+    let world = World::new();
+    let cwd = world.dir.path().join("Projects/personal/app");
+    world.write("Projects/personal/app/TODO.md", "## Next\n\n- [x] a\n- [ ] b\n");
+    let line = |time: &str, message: Value| json!({"type": "message", "timestamp": format!("2026-01-05T{time}Z"), "message": message});
+    let says = |time: &str, content: Value, cost: Value| {
+        line(
+            time,
+            json!({"role": "assistant", "content": content, "usage": {"input": 1, "cost": cost}, "stopReason": "toolUse"}),
+        )
+    };
+    let text = |text: &str| json!([{"type": "text", "text": text}]);
+    let edited = |time: &str, name: &str, is_error: bool, details: Value| {
+        line(
+            time,
+            json!({"role": "toolResult", "toolCallId": time, "toolName": name, "isError": is_error, "content": [], "details": details}),
+        )
+    };
+    let form = "<form><p>Two things</p><fieldset><legend>1. Keep <b>it</b>?</legend></fieldset><fieldset><legend>2. \
+                Why &amp; when?</legend></fieldset></form>";
+    let ask = json!([{"type": "toolCall", "id": "ask-1", "name": "ask", "arguments": {"html": form}}]);
+    let head = json!({"type": "session", "cwd": cwd, "timestamp": "2026-01-05T10:00:00Z"});
+    let ticked = " 1|## Next\n 2|\n-3|- [ ] a\n+3|- [x] a\n 4|- [ ] b";
+    let mut lines = vec![
+        head.clone(),
+        // From the session it was forked from.
+        says("09:00:00", text("Old."), json!({"total": 100})),
+        line("10:00:01", json!({"role": "user", "content": "do a"})),
+        says("10:01:00", text("On it."), json!({"total": 1.5})),
+        json!({"type": "model_usage", "timestamp": "2026-01-05T10:02:00Z", "usage": {"cost": {"total": 0.25}}}),
+        edited(
+            "10:03:00",
+            "edit",
+            false,
+            json!({"diff": "", "perFileResults": [
+            {"path": cwd.join("TODO.md"), "diff": ticked}, {"path": cwd.join("x.rs"), "diff": "+1|x"}]}),
+        ),
+        edited("10:04:00", "read", false, json!({"path": cwd.join("TODO.md"), "diff": "+1|- [x] b"})),
+        edited("10:05:00", "edit", true, json!({"path": cwd.join("TODO.md"), "diff": "+1|- [x] b"})),
+        says("10:06:00", ask, json!({"total": 1})),
+    ];
+    let folder = ".omp/agent/sessions/-Projects-personal-app";
+    let write = |file: &str, lines: &[Value]| {
+        let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+        world.write(&format!("{folder}/{file}.jsonl"), &text);
+    };
+    write("t_1", &lines);
+    write("t_1/Helper", &[head, says("10:03:30", text("Helped."), json!({"total": 0.5}))]);
+    let review = world.review("personal/app", "1");
+    assert_eq!(review.cost, Some(3.25));
+    assert_eq!(review.tickets, ["a"]);
+    assert_eq!(review.left, [Left::Question("1. Keep it ?".into()), Left::Question("2. Why & when?".into())]);
+
+    // Answered. Something without a price makes the sum wrong.
+    lines.push(edited("10:07:00", "ask", false, json!({"answers": []})));
+    lines.last_mut().unwrap()["message"]["toolCallId"] = json!("ask-1");
+    lines.push(says("10:08:00", text("Done."), Value::Null));
+    write("t_1", &lines);
+    let review = world.review("personal/app", "1");
+    assert_eq!((review.cost, &review.left[..]), (None, &[][..]));
+    assert_eq!(describe::came_out(&review).as_deref(), Some("1 ticket finished"));
+}
+
+#[test]
+fn the_times_of_a_session_name_the_day_when_it_was_not_today() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let session = |id: &str, from: &str, to: &str| {
+        world.claude("personal/app", id, &[user(from, "a"), agent(to, "b")]);
+        let sessions = world.facts("personal/app").sessions;
+        let session = sessions.iter().find(|s| s.id.as_deref() == Some(id)).unwrap();
+        describe::times(session, &"2026-01-07T12:00:00+01:00[Europe/Berlin]".parse().unwrap())
+    };
+    assert_eq!(session("a", "2026-01-07T09:02:00Z", "2026-01-07T09:20:00Z"), "10:02–10:20");
+    assert_eq!(session("b", "2026-01-06T09:02:00Z", "2026-01-06T09:20:00Z"), "Yesterday, 10:02–10:20");
+    let long = session("c", "2025-12-31T09:02:00Z", "2026-01-02T09:20:00Z");
+    assert_eq!(long, "31 December 2025, 10:02 – 2 January, 10:20");
 }
 
 #[test]
@@ -703,7 +881,7 @@ fn a_session_has_its_commits_below_what_led_to_them() {
         &[agent("2026-01-05T23:11:00Z", "Done.")],
     ];
     world.claude("personal/app", "one", &lines.concat());
-    let mut facts = world.facts("personal/app");
+    let session = world.facts("personal/app").sessions.remove(0);
     let commit = |time: &str| Commit {
         hash: time[11..16].into(),
         time: time.parse().unwrap(),
@@ -712,21 +890,20 @@ fn a_session_has_its_commits_below_what_led_to_them() {
         branch: None,
     };
     let times = ["05T23:10", "05T10:15", "05T10:06", "05T10:05"];
-    let commits = times.map(|time| commit(&format!("2026-01-{time}:00Z"))).into();
-    facts.git = Some(Git { commits, ..Git::default() });
-    let turns = world.sidestack.turns(&facts.sessions[0]).unwrap();
+    let commits = times.map(|time| commit(&format!("2026-01-{time}:00Z")));
+    let turns = world.review("personal/app", "one").turns;
     let now: ZonedDateTime = "2026-01-06T12:00:00+01:00[Europe/Berlin]".parse().unwrap();
     let hashes = |commits: &[&Commit]| -> String { commits.iter().map(|c| format!(" {}", c.hash)).collect() };
     let shown = |turns| -> Vec<String> {
         let mut shown = Vec::new();
-        for day in describe::session_days(&facts, &facts.sessions[0], turns, &now) {
-            shown.push(format!("{} {}", day.title, day.hours));
+        for day in describe::session_days(&session, turns, &commits, &now) {
+            shown.push(day.title);
             shown.extend(day.turns.iter().map(|(t, commits)| format!("{}:{}", t.question, hashes(commits))));
             shown.push(format!("before:{}", hashes(&day.commits)));
         }
         shown
     };
-    let days = ["Today 00:00–00:11", "Yesterday 11:00–00:00"];
+    let days = ["Today, 00:00–00:11", "Yesterday, 11:00–00:00"];
     let expected = [
         days[0],
         "before: 23:10",
@@ -755,8 +932,8 @@ fn commits_on_other_branches_are_known_and_keep_the_time_they_were_made() {
     run_git(&dir, &["checkout", "-b", "tickets/one"]);
     commit("on a branch", 3);
     run_git(&dir, &["checkout", "main"]);
-    let unmerged = || world.facts("personal/app").git.unwrap().unmerged;
-    assert_eq!(unmerged().len(), 1);
+    let elsewhere = || world.facts("personal/app").git.unwrap().elsewhere;
+    assert_eq!(elsewhere().len(), 1);
     // The branch still has the commit as it was before.
     run_git(&dir, &["commit", "--allow-empty", "--amend", "--no-edit"]);
     let of = |commits: &[Commit]| -> Vec<(String, String, Option<String>)> {
@@ -767,9 +944,39 @@ fn commits_on_other_branches_are_known_and_keep_the_time_they_were_made() {
     };
     let git = world.facts("personal/app").git.unwrap();
     assert_eq!(of(&git.commits), [known("rebased", 2, None), known("first", 1, None)]);
-    assert_eq!(of(&git.unmerged), [known("on a branch", 3, Some("tickets/one"))]);
+    assert_eq!(of(&git.elsewhere), [known("on a branch", 3, Some("tickets/one"))]);
+    // What counts is the main branch, not the one that is checked out.
+    commit("later", 4);
+    run_git(&dir, &["checkout", "tickets/one"]);
+    let git = world.facts("personal/app").git.unwrap();
+    let here =
+        [known("on a branch", 3, Some("tickets/one")), known("rebased", 2, None), known("first", 1, None)];
+    assert_eq!(of(&git.commits), here);
+    assert_eq!(of(&git.elsewhere), [known("later", 4, None)]);
+    run_git(&dir, &["checkout", "main"]);
     run_git(&dir, &["merge", "--no-edit", "tickets/one"]);
-    assert_eq!(unmerged().len(), 0);
+    assert_eq!(elsewhere().len(), 0);
+}
+
+#[test]
+fn the_main_branch_is_the_one_the_remote_names() {
+    let world = World::new();
+    let dir = world.write("Projects/personal/app/a.txt", "a").parent().unwrap().to_owned();
+    run_git(&dir, &["init", "-b", "develop"]);
+    run_git(&dir, &["commit", "--allow-empty", "-m", "first"]);
+    run_git(&dir, &["checkout", "-b", "main"]);
+    run_git(&dir, &["commit", "--allow-empty", "-m", "release"]);
+    let remote = world.dir.path().join("remote.git");
+    run_git(&dir, &["clone", "--bare", ".", remote.to_str().unwrap()]);
+    run_git(&remote, &["symbolic-ref", "HEAD", "refs/heads/develop"]);
+    run_git(&dir, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    let branches = || -> Vec<Option<String>> {
+        world.facts("personal/app").git.unwrap().commits.into_iter().map(|commit| commit.branch).collect()
+    };
+    assert_eq!(branches(), [None, None], "it isn't known yet");
+    run_git(&dir, &["fetch", "origin"]);
+    run_git(&dir, &["remote", "set-head", "origin", "--auto"]);
+    assert_eq!(branches(), [Some("main".into()), None]);
 }
 
 #[test]
@@ -1017,8 +1224,10 @@ fn opencode_sessions_come_from_its_database() {
     db.execute("UPDATE session_v2 SET time_updated = 2 WHERE id = 'ses_4'", []).unwrap();
     let sessions = world.facts("personal/app").sessions;
     assert_eq!((sessions.len(), sessions[0].title.as_deref()), (2, Some("Title ses_4")));
-    let turns = world.sidestack.turns(&sessions[0]).unwrap();
-    assert_eq!((&*turns[0].question, &*turns[0].answer), ("ask ses_4", "Did more.\nThen more."));
+    let review = world.review("personal/app", "ses_4");
+    let turn = &review.turns[0];
+    assert_eq!((&*turn.question, &*turn.answer), ("ask ses_4", "Did more.\nThen more."));
+    assert_eq!((review.tells_commits, review.cost), (false, None));
 
     db.execute("DELETE FROM session_v2", []).unwrap();
     let sessions = world.facts("personal/app").sessions;

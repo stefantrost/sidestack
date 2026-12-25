@@ -34,6 +34,8 @@ pub struct Message {
     pub by_user: bool,
     pub text: String,
     pub time: Option<Timestamp>,
+    /// In dollars, when the agent noted it.
+    pub cost: Option<f64>,
 }
 
 impl Database {
@@ -111,11 +113,12 @@ impl Database {
         let message = |row: &Row| {
             let content: String = row.get(1)?;
             let parts: Option<String> = row.get(3)?;
-            let own = if self.tool == Tool::Opencode { opencode_text(&content) } else { content };
+            let (own, cost) = if self.tool == Tool::Opencode { opencode(&content) } else { (content, None) };
             Ok(Message {
                 by_user: row.get::<_, String>(0)? == "user",
                 text: parts.unwrap_or(own),
                 time: Timestamp::from_millisecond(row.get(2)?).ok(),
+                cost,
             })
         };
         let mut statement = self.connection.prepare(query)?;
@@ -125,13 +128,25 @@ impl Database {
 
     /// What the session used last in `cwd` is doing, and since when. opencode only.
     pub fn state(&self, cwd: &Path) -> Result<Option<(State, Option<Timestamp>)>> {
-        let query = "SELECT id, time_busy, time_idle, idle_outcome FROM session_v2
-                     WHERE directory = ?1 AND parent_id IS NULL ORDER BY time_updated DESC LIMIT 1";
+        let which = "directory = ?1 AND parent_id IS NULL ORDER BY time_updated DESC LIMIT 1";
+        self.state_where(which, &cwd.display().to_string())
+    }
+
+    /// Like [`Database::state`], for one session.
+    pub fn state_of(&self, session: &str) -> Result<Option<State>> {
+        if self.tool != Tool::Opencode {
+            return Ok(None);
+        }
+        Ok(self.state_where("id = ?1", session)?.map(|(state, _)| state))
+    }
+
+    fn state_where(&self, which: &str, value: &str) -> Result<Option<(State, Option<Timestamp>)>> {
+        let query = format!("SELECT id, time_busy, time_idle, idle_outcome FROM session_v2 WHERE {which}");
         type Found = (String, Option<i64>, Option<i64>, Option<String>);
         let found = |row: &Row| -> rusqlite::Result<Found> {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         };
-        let found = self.connection.query_row(query, [cwd.display().to_string()], found).optional()?;
+        let found = self.connection.query_row(&query, [value], found).optional()?;
         let Some((id, busy, idle, outcome)) = found else { return Ok(None) };
         let (state, since) = match (busy, idle) {
             (Some(busy), idle) if idle.is_none_or(|idle| busy > idle) => {
@@ -195,18 +210,19 @@ impl Part {
     }
 }
 
-/// The words an opencode message holds itself, without its reasoning and tool calls.
-fn opencode_text(data: &str) -> String {
+/// The words an opencode message holds itself, without its reasoning and tool calls, and its cost.
+fn opencode(data: &str) -> (String, Option<f64>) {
     #[derive(Default, Deserialize)]
     #[serde(default)]
     struct Data {
         text: String,
         content: Vec<Part>,
+        cost: Option<f64>,
     }
     let data: Data = serde_json::from_str(data).unwrap_or_default();
     let parts = data.content.iter().filter_map(Part::words);
     let texts: Vec<&str> = Some(&*data.text).filter(|t| !t.is_empty()).into_iter().chain(parts).collect();
-    texts.join("\n")
+    (texts.join("\n"), data.cost)
 }
 
 #[cfg(test)]
