@@ -88,12 +88,8 @@ impl Sidestack {
         project::shorten(path, &self.home)
     }
 
-    pub fn projects(&self) -> Result<Vec<Project>> {
-        self.places()?.projects()
-    }
-
-    /// Creates the folder of a new project, the only thing Sidestack ever does outside its own data.
-    /// One outside the configured folders is added to the config. Returns its key too.
+    /// Creates the folder of a new project. One outside the configured folders is added to the config.
+    /// Returns its key too.
     pub fn create_project(&self, place: &Path, name: &str) -> Result<(Sidestack, String)> {
         let name = name.trim();
         project::check_name(name)?;

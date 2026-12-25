@@ -218,3 +218,7 @@ work only with some of the choices in the settings. Summaries written so far sta
 Changes decision 6. The excerpts were there for summaries, and what isn't needed shouldn't be stored. Of each session, only the
 title, folder and times are left, so that the history of a project still outlives its transcripts. An older `sessions.json`
 loses the excerpts when it is read. The user's old summaries were deleted by hand.
+
+## 43. The old terminal setting isn't accepted anymore (agent, 2026-12-25)
+Ends the last part of decision 37. Nothing has been released yet, so the user's settings file was the only one known to have
+it, and the line was taken out there. Any other file with `terminal` is refused with an error that names the setting.

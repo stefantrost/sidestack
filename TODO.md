@@ -21,7 +21,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       One project moved there, and its `tickets/` folder is frozen.
 - [ ] Check Hermes against real data, once it is installed on this Mac
       Finding its sessions and continuing them. Both are built from its documentation only. In a trial on 2026-12-24,
-      `sidestack show --facts` didn't list a session of Hermes 1.1.0, whose id began with `local-`. The cause isn't known.
+      `sidestack show` didn't list a session of Hermes 1.1.0, whose id began with `local-`. The cause isn't known.
 - [ ] Run on Linux
       Do the tickets for Linux below first, then try the app on a real desktop with GNOME.
 - [ ] Add a full-screen terminal interface on the same core

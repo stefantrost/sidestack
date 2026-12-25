@@ -3,14 +3,13 @@ use std::{env, fs, io};
 
 use anyhow::{Context, Result};
 use jiff::civil::{Time, Weekday, time};
-use serde::de::{self, IgnoredAny};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, de};
 use serde_json::Value;
 
 use crate::project::Places;
 use crate::store;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     /// Folders in which every folder is a project. A leading `~/` is the home folder.
@@ -19,9 +18,6 @@ pub struct Config {
     pub projects: Vec<String>,
     pub llm: Llm,
     pub reminder: Reminder,
-    /// Earlier versions wrote here which terminal to use. Their files must stay valid.
-    #[serde(rename = "terminal")]
-    pub(crate) _terminal: IgnoredAny,
 }
 
 /// The weekly reminder of projects left hanging, in local time.
@@ -128,18 +124,6 @@ pub struct Llm {
     pub login_shell: bool,
     /// Project data only leaves this computer when this is true.
     pub allow_remote: bool,
-}
-
-impl Default for Config {
-    fn default() -> Config {
-        Config {
-            folders: Vec::new(),
-            projects: Vec::new(),
-            llm: Llm::default(),
-            reminder: Reminder::default(),
-            _terminal: IgnoredAny,
-        }
-    }
 }
 
 impl Default for Llm {

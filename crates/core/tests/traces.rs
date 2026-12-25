@@ -90,7 +90,8 @@ fn only_visible_folders_in_the_groups_are_projects() {
     {
         world.write(&format!("Projects/{file}"), "");
     }
-    let keys: Vec<String> = world.sidestack.projects().unwrap().iter().map(Project::key).collect();
+    let mut keys: Vec<String> = world.scan().iter().map(|f| f.project.key()).collect();
+    keys.sort();
     assert_eq!(keys, ["personal/Alpha", "personal/zeta"]);
 }
 
@@ -153,7 +154,7 @@ fn projects_can_be_anywhere_the_user_says() {
     ] {
         world.sidestack.config.folders = folders.into_iter().map(String::from).collect();
         world.sidestack.config.projects = projects.into_iter().map(String::from).collect();
-        let error = world.sidestack.projects().unwrap_err().to_string();
+        let error = world.sidestack.scan().unwrap_err().to_string();
         assert!(error.contains(why), "{error}");
     }
 }
@@ -1014,8 +1015,7 @@ fn changing_a_setting_keeps_the_rest_of_the_file() {
     let world = World::new();
     let file = world.write(
         "dotfiles/config.json",
-        // Earlier versions noted a terminal.
-        r#"{"folders": ["~/mine"], "terminal": "ghostty", "llm": {"model": "m", "allow_remote": true}}"#,
+        r#"{"folders": ["~/mine"], "llm": {"model": "m", "allow_remote": true}}"#,
     );
     let link = world.dir.path().join(".config/sidestack/config.json");
     fs::create_dir_all(link.parent().unwrap()).unwrap();
@@ -1030,7 +1030,7 @@ fn changing_a_setting_keeps_the_rest_of_the_file() {
     let written: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(
         written,
-        json!({"folders": ["~/mine"], "terminal": "ghostty", "llm": {"allow_remote": true},
+        json!({"folders": ["~/mine"], "llm": {"allow_remote": true},
                "reminder": {"day": "monday", "time": "09:30"}})
     );
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
