@@ -22,7 +22,7 @@ At the first start, Sidestack asks which folders your projects are in and who sh
 [nvim](https://neovim.io), if you have it.
 
 To build it yourself, you need Xcode and Rust. `scripts/bundle.sh --install` builds the app, copies it to Applications and
-opens it. The first time, it downloads Zig into `.zig`, to build the terminal.
+opens it. It also links the command into Homebrew's folder. The first time, it downloads Zig into `.zig`, to build the terminal.
 
 ## Use
 
@@ -32,6 +32,7 @@ The command shows the most important in a terminal:
 
     sidestack list          # all projects, most recently active first
     sidestack show my-app   # one project: its state, latest commits and sessions, and plans
+    sidestack insights      # where the code of the project in this folder needs work
 
 In the window, ⌘R reads your projects again. It also does that when you switch back to it, and within seconds of a new commit
 or changed files in the project on screen.
@@ -75,6 +76,13 @@ What comes from commits is about the year before the latest one, and needs five 
 Rust, Go, Python, Swift, TypeScript, JavaScript and shell scripts. Of other languages, only the lines are counted. Tests are
 counted and then left out. Nothing leaves your computer for this.
 
+`sidestack insights` prints the same in a terminal, above all for coding agents: the worst of each list, in few words. Agents
+that Sidestack starts are told about it. Tell others in their global instructions.
+
+    sidestack insights                # the worst of each list
+    sidestack insights hotspots       # one list: size, length, complexity, hotspots, churn, fixes, coupling or focus
+    sidestack insights src/main.rs    # one file: its long functions, changes, fixes, and files that change with it
+
 ## Tickets
 
 The Plan tab lists the tickets in a project's `TODO.md`. Adding the first one creates the file:
@@ -104,8 +112,9 @@ about a part, that part becomes a ticket under New. Otherwise they park the tick
 `crates/core/src/ticket-rules.md`. opencode and Hermes get it only with "Start next ticket", and Claude Code not in sessions
 that were started elsewhere. For those, and for agents you start yourself, add rules to their global instructions.
 
-They are also told to begin the subject of each commit that fixes a bug with `fix:`, with or without a ticket. That is what
-"Past bug fixes" in the Insights tab counts, besides words such as "fix" and "bug".
+They are also told two things that don't need a ticket: to begin the subject of each commit that fixes a bug with `fix:`, and to
+ask `sidestack insights` when you want something cleaned up. "Past bug fixes" in the Insights tab counts those commits, besides
+words such as "fix" and "bug".
 
 ## Settings
 

@@ -13,11 +13,11 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use regex::Regex;
 
-use crate::code::{self, File};
+use crate::code;
 use crate::facts::Facts;
 use crate::git::{self, Commit, Touched};
 
-pub use crate::code::Function;
+pub use crate::code::{File, Function};
 
 /// The most lines of a function in each class but the last, as the Software Improvement Group has them.
 pub const LENGTHS: [usize; 3] = [15, 30, 60];
@@ -130,6 +130,25 @@ impl Coupled {
     }
 }
 
+/// One file, also when it is in none of the lists.
+#[derive(Debug, Clone)]
+pub struct Single {
+    pub file: File,
+    /// `None` for tests, and when no commit of the last year changed it.
+    pub past: Option<Past>,
+}
+
+/// What the commits of the last year did to a file.
+#[derive(Debug, Clone)]
+pub struct Past {
+    /// How often it changed, also when that is less than [`CHANGES`].
+    pub churn: Rewritten,
+    /// Newest first.
+    pub fixes: Vec<Commit>,
+    /// Its pairs, the closest first.
+    pub coupled: Vec<Coupled>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Day,
@@ -153,13 +172,20 @@ pub struct Span {
 pub fn read(facts: &Facts, zone: &TimeZone) -> Result<Insights> {
     let files = files(facts)?;
     let mut insights = measure(&files);
-    let latest = facts.git.as_ref().and_then(|git| git.commits.first());
-    if let Some(latest) = latest {
-        let since = Timestamp::from_second(latest.time.as_second() - SECONDS)?;
-        let changes = git::changes(&facts.project.path, since)?;
-        insights.history = history(&files, changes, zone);
-    }
+    insights.history = history(&files, changes(facts)?, zone);
     Ok(insights)
+}
+
+/// Reads all code too, because other files may change together with this one. `None` when there is no code
+/// at `path`, which is relative to the project.
+pub fn read_file(facts: &Facts, path: &str) -> Result<Option<Single>> {
+    Ok(single(&files(facts)?, path, changes(facts)?))
+}
+
+/// What each commit of the last year changed, newest first.
+fn changes(facts: &Facts) -> Result<Vec<(Commit, Vec<Touched>)>> {
+    let Some(latest) = facts.git.as_ref().and_then(|git| git.commits.first()) else { return Ok(Vec::new()) };
+    git::changes(&facts.project.path, Timestamp::from_second(latest.time.as_second() - SECONDS)?)
 }
 
 fn files(facts: &Facts) -> Result<Vec<File>> {
@@ -241,76 +267,136 @@ fn history(files: &[File], changes: Vec<(Commit, Vec<Touched>)>, zone: &TimeZone
     let newest = work.iter().map(|work| work.commit.authored).max()?;
     let oldest = work.iter().map(|work| work.commit.authored).min()?;
 
-    let there: HashMap<&str, &File> =
-        files.iter().filter(|file| file.lines > 0).map(|file| (&*file.path, file)).collect();
-    let there: Vec<Option<&File>> = names.iter().map(|name| there.get(&**name).copied()).collect();
-    let mut count = vec![0; names.len()];
-    let mut replaced = vec![0; names.len()];
-    let mut fixes: Vec<Vec<Commit>> = vec![Vec::new(); names.len()];
-    let mut together: HashMap<(usize, usize), usize> = HashMap::new();
-    for Work { commit, files } in &work {
-        let is_fix = is_fix(&commit.subject);
-        for (i, &(file, added, removed)) in files.iter().enumerate() {
-            count[file] += 1;
-            replaced[file] += added.min(removed) as usize;
-            if is_fix {
-                fixes[file].push(commit.clone());
-            }
-            for &(other, ..) in &files[i + 1..] {
-                *together.entry((file.min(other), file.max(other))).or_default() += 1;
-            }
-        }
-    }
-
-    let often = || there.iter().enumerate().filter_map(|(i, file)| Some((i, (*file)?, count[i])));
-    let often = || often().filter(|(.., changes)| *changes >= CHANGES);
-    let hotspots = often().flat_map(|(_, file, changes)| {
-        let long = file.functions.iter().filter(|function| function.lines > LONG);
-        long.map(move |function| ((file, function, changes), function.lines * changes))
-    });
-    let hotspots = most(hotspots).into_iter();
-    let hotspots = hotspots.map(|((file, function, changes), _)| (place(file, function), changes)).collect();
-
-    let rewritten = often().map(|(i, file, changes)| Rewritten {
-        path: file.path.clone(),
-        changes,
-        replaced: replaced[i],
-        length: file.length,
-    });
-    let mut rewritten: Vec<Rewritten> = rewritten.filter(|file| file.replaced > 0).collect();
-    rewritten.sort_by(|a, b| b.share().total_cmp(&a.share()));
-
-    let coupled = together.into_iter().filter(|(_, together)| *together >= CHANGES);
-    let coupled = coupled.filter_map(|((a, b), together)| {
-        let mut paths = [there[a]?.path.clone(), there[b]?.path.clone()];
-        paths.sort();
-        let share = 2.0 * together as f32 / (count[a] + count[b]) as f32;
-        Some(Coupled { paths, together, share })
-    });
-    let mut coupled: Vec<Coupled> = coupled.filter(|pair| pair.share >= COUPLED).collect();
-    coupled.sort_by(|a, b| {
-        (b.share.total_cmp(&a.share)).then(b.together.cmp(&a.together)).then_with(|| a.paths.cmp(&b.paths))
-    });
-
-    let fixed = there.iter().zip(fixes).filter_map(|(file, fixes)| Some((file.as_ref()?, fixes)));
-    let mut fixed: Vec<(String, Vec<Commit>)> =
-        fixed.filter(|(_, fixes)| fixes.len() > 1).map(|(file, fixes)| (file.path.clone(), fixes)).collect();
-    fixed.sort_by_key(|(_, fixes)| Reverse((fixes.len(), fixes[0].authored)));
-
     let day = |time: Timestamp| time.to_zoned_datetime(zone.clone()).date();
     let step = Step::fitting(day(oldest), day(newest));
+    let tally = Tally::new(files, &names, &work);
     Some(History {
         from: oldest,
         to: newest,
         commits: work.len(),
-        hotspots,
-        rewritten,
+        hotspots: tally.hotspots(),
+        rewritten: tally.rewritten(),
         fixes: work.iter().filter(|work| is_fix(&work.commit.subject)).count(),
-        fixed,
-        coupled,
+        coupled: tally.coupled(),
+        fixed: tally.fixed(),
         step,
         spans: spans(&work, step, day),
     })
+}
+
+fn single(files: &[File], path: &str, changes: Vec<(Commit, Vec<Touched>)>) -> Option<Single> {
+    let file = files.iter().find(|file| file.path == path)?;
+    let (names, work) = follow(changes);
+    let mut tally = Tally::new(files, &names, &work);
+    let number = tally.there.iter().position(|there| there.is_some_and(|there| there.path == path));
+    let past = number.map(|number| {
+        let mut coupled = tally.coupled();
+        coupled.retain(|pair| pair.paths.iter().any(|one| one == path));
+        let fixes = std::mem::take(&mut tally.fixes[number]);
+        Past { churn: tally.churn(number, file), fixes, coupled }
+    });
+    Some(Single { file: file.clone(), past })
+}
+
+/// What the commits did to each file, by its number.
+struct Tally<'a> {
+    /// `None` for a file that is gone or has no code: there is nothing to do about it.
+    there: Vec<Option<&'a File>>,
+    changes: Vec<usize>,
+    /// See [`Rewritten::replaced`].
+    replaced: Vec<usize>,
+    /// Newest first.
+    fixes: Vec<Vec<Commit>>,
+    /// How many commits changed both files.
+    together: HashMap<(usize, usize), usize>,
+}
+
+impl<'a> Tally<'a> {
+    fn new(files: &'a [File], names: &[String], work: &[Work]) -> Tally<'a> {
+        let there: HashMap<&str, &File> =
+            files.iter().filter(|file| file.lines > 0).map(|file| (&*file.path, file)).collect();
+        let mut tally = Tally {
+            there: names.iter().map(|name| there.get(&**name).copied()).collect(),
+            changes: vec![0; names.len()],
+            replaced: vec![0; names.len()],
+            fixes: vec![Vec::new(); names.len()],
+            together: HashMap::new(),
+        };
+        for Work { commit, files } in work {
+            let is_fix = is_fix(&commit.subject);
+            for (i, &(file, added, removed)) in files.iter().enumerate() {
+                tally.changes[file] += 1;
+                tally.replaced[file] += added.min(removed) as usize;
+                if is_fix {
+                    tally.fixes[file].push(commit.clone());
+                }
+                for &(other, ..) in &files[i + 1..] {
+                    *tally.together.entry((file.min(other), file.max(other))).or_default() += 1;
+                }
+            }
+        }
+        tally
+    }
+
+    /// The files that change often.
+    fn often(&self) -> impl Iterator<Item = (usize, &'a File)> {
+        let there = self.there.iter().enumerate().filter_map(|(i, file)| Some((i, (*file)?)));
+        there.filter(|(i, _)| self.changes[*i] >= CHANGES)
+    }
+
+    /// See [`History::hotspots`].
+    fn hotspots(&self) -> Vec<(Place, usize)> {
+        let all = self.often().flat_map(|(i, file)| {
+            let changes = self.changes[i];
+            let long = file.functions.iter().filter(|function| function.lines > LONG);
+            long.map(move |function| ((file, function, changes), function.lines * changes))
+        });
+        let worst = most(all).into_iter();
+        worst.map(|((file, function, changes), _)| (place(file, function), changes)).collect()
+    }
+
+    fn churn(&self, number: usize, file: &File) -> Rewritten {
+        Rewritten {
+            path: file.path.clone(),
+            changes: self.changes[number],
+            replaced: self.replaced[number],
+            length: file.length,
+        }
+    }
+
+    /// See [`History::rewritten`].
+    fn rewritten(&self) -> Vec<Rewritten> {
+        let all = self.often().map(|(i, file)| self.churn(i, file));
+        let mut rewritten: Vec<Rewritten> = all.filter(|file| file.replaced > 0).collect();
+        rewritten.sort_by(|a, b| b.share().total_cmp(&a.share()));
+        rewritten
+    }
+
+    /// See [`History::coupled`].
+    fn coupled(&self) -> Vec<Coupled> {
+        let pairs = self.together.iter().filter(|(_, together)| **together >= CHANGES);
+        let pairs = pairs.filter_map(|(&(a, b), &together)| {
+            let mut paths = [self.there[a]?.path.clone(), self.there[b]?.path.clone()];
+            paths.sort();
+            let share = 2.0 * together as f32 / (self.changes[a] + self.changes[b]) as f32;
+            Some(Coupled { paths, together, share })
+        });
+        let mut coupled: Vec<Coupled> = pairs.filter(|pair| pair.share >= COUPLED).collect();
+        coupled.sort_by(|a, b| {
+            let closest = b.share.total_cmp(&a.share).then(b.together.cmp(&a.together));
+            closest.then_with(|| a.paths.cmp(&b.paths))
+        });
+        coupled
+    }
+
+    /// See [`History::fixed`].
+    fn fixed(self) -> Vec<(String, Vec<Commit>)> {
+        let files = self.there.into_iter().zip(self.fixes);
+        let files = files.filter_map(|(file, fixes)| Some((file?.path.clone(), fixes)));
+        let mut fixed: Vec<(String, Vec<Commit>)> = files.filter(|(_, fixes)| fixes.len() > 1).collect();
+        fixed.sort_by_key(|(_, fixes)| Reverse((fixes.len(), fixes[0].authored)));
+        fixed
+    }
 }
 
 /// Gives each file with code a number that it keeps when it is moved, and the name it had last. Leaves out
@@ -534,11 +620,38 @@ mod tests {
             commit(5, "Another with the old name", &[("a.rs", 50, 0)]),
             commit(6, "Work", &[("src/b.rs", 5, 4)]),
         ];
-        let history = read(&files, work).unwrap();
+        let history = read(&files, work.clone()).unwrap();
         let expected = Rewritten { path: "src/b.rs".into(), changes: 5, replaced: 10, length: 125 };
-        assert_eq!(history.rewritten, [expected]);
+        assert_eq!(history.rewritten, std::slice::from_ref(&expected));
         let fixed: Vec<_> = history.fixed.iter().map(|(p, f)| (&**p, &*f[0].hash, f.len())).collect();
         assert_eq!(fixed, [("src/b.rs", "2", 2)]);
+
+        let one = |path: &str| single(&files, path, work.iter().rev().cloned().collect());
+        let past = one("src/b.rs").unwrap().past.unwrap();
+        assert_eq!((past.churn, past.fixes.len()), (expected, 2));
+        let past = one("a.rs").unwrap().past.unwrap();
+        assert_eq!((past.churn.changes, past.fixes.len()), (1, 0), "also what changes rarely");
+        assert!(one("b.rs").is_none(), "that was its name before");
+    }
+
+    #[test]
+    fn a_file_has_its_own_pairs_and_tests_have_no_past() {
+        let files = ["a.rs", "b.rs", "c.rs"].map(|path| file(path, &[]));
+        let test = File { lines: 0, tests: 9, ..file("tests/a.rs", &[]) };
+        let files = [&files[..], &[test]].concat();
+        let work: Vec<_> = (0..12)
+            .rev()
+            .map(|day| match day {
+                0..6 => commit(day, "Work", &[("a.rs", 1, 0), ("b.rs", 1, 0), ("tests/a.rs", 1, 0)]),
+                _ => commit(day, "Work", &[("b.rs", 1, 0), ("c.rs", 1, 0)]),
+            })
+            .collect();
+        let past = |path: &str| single(&files, path, work.clone()).unwrap().past;
+        let pairs = |path: &str| past(path).unwrap().coupled.into_iter().map(|p| p.paths).collect::<Vec<_>>();
+        assert_eq!(pairs("a.rs"), [["a.rs", "b.rs"]]);
+        assert_eq!(pairs("b.rs").len(), 2);
+        assert!(past("tests/a.rs").is_none());
+        assert!(single(&files, "a.rs", Vec::new()).unwrap().past.is_none(), "without git");
     }
 
     #[test]

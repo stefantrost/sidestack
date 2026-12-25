@@ -1,3 +1,4 @@
+mod insights;
 mod render;
 
 use std::io::{self, IsTerminal, Write};
@@ -14,9 +15,15 @@ Sidestack: where your side projects stand.
 Usage:
   sidestack list [--json]
   sidestack show <project> [--json]
+  sidestack insights [<list> | <path>]
 
   <project> is a name, or group/name when two projects share one.
   --json  print JSON
+
+  insights tells where the code of the project in this folder is hard to work on: the
+  worst of each list, one list in full, or what there is to know about one file. The path
+  can also be the folder of another project. It only counts, and changes nothing.
+  <list> is size, length, complexity, hotspots, churn, fixes, coupling or focus.
 ";
 
 fn main() -> ExitCode {
@@ -45,6 +52,7 @@ fn run(args: &[String]) -> Result<String> {
     }
     let allowed: &[&str] = match words[..] {
         ["list"] | ["show", _] => &["--json"],
+        ["insights"] | ["insights", _] => &[],
         [] => return Ok(USAGE.into()),
         _ => bail!("unknown command\n\n{USAGE}"),
     };
@@ -61,11 +69,14 @@ fn run(args: &[String]) -> Result<String> {
             sidestack.config_file().display()
         );
     }
-    let all = sidestack.scan()?;
     let style = render::Style {
         color: io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
         now: Timestamp::now(),
     };
+    if let ["insights", what @ ..] = &words[..] {
+        return insights::run(&sidestack, what.first().copied(), &style);
+    }
+    let all = sidestack.scan()?;
     let ["show", name] = words[..] else {
         return if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) };
     };

@@ -1,5 +1,7 @@
 //! Facts in words, shared by the command and the window.
 
+pub mod insights;
+
 use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;

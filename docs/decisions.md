@@ -334,3 +334,19 @@ nothing guesses about them.
 
 Tried with two agents in throwaway repositories whose commits look different, with and without tickets: both marked only the bug,
 not the features nor a typo.
+
+## 52. Agents read Sidestack with its command (user asked for a way, agent proposed how, user agreed, 2026-12-25)
+An agent asked to clean up by the insights had to write a program to see them. Now there is `sidestack insights`, and what
+agents need next gets a command of its own in the same way. Any agent can run a command, without being set up for it.
+
+- Text in few words, not JSON: for this project, `show` prints 0.8 KB and `show --json` 59 KB, which would all go through the
+  agent. It starts with the worst five of each list and names the command for the rest. All of it takes 3 KB.
+- The project is the one of the current folder, and functions are printed as `path:line`, which agents can open.
+- Agents learn of it from the rules that Sidestack gives them (decision 35). `scripts/bundle.sh --install` links the command
+  into Homebrew's folder, where the cask does it too. `~/.local/bin` can be a part of somebody's dotfiles.
+
+This replaces the end of decision 50, that the command doesn't use the parsers: they make it 16 MB, of 5 before.
+
+Not chosen: an MCP server, which has to be set up for each agent and describes its tools in every session, whether they are
+needed or not. It can be added on the same core. Also not a report in the project: it would be out of date, and Sidestack writes
+there only after a click.

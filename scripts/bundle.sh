@@ -1,7 +1,8 @@
 #!/bin/sh
 # Builds target/Sidestack.app, with the window and the `sidestack` command. Needs Xcode for the icon.
 # It is signed for this Mac only, unless SIGN_IDENTITY names a certificate.
-# With --install, also copies it to /Applications, closing the running copy before and opening it after.
+# With --install, also copies it to /Applications, closing the running copy before and opening it after, and links
+# the command where Homebrew would.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -48,4 +49,9 @@ if [ "${1:-}" = --install ]; then
     # `open` hands its environment to the app: a leftover SIDESTACK_DATA would change where it keeps its data.
     env -i HOME="$HOME" PATH=/usr/bin:/bin /usr/bin/open -a "$installed"
     echo "Installed and opened $installed"
+    bin=/opt/homebrew/bin
+    if [ -d "$bin" ]; then
+        ln -sf "$installed/Contents/MacOS/sidestack" "$bin/sidestack"
+        echo "Linked $bin/sidestack"
+    fi
 fi

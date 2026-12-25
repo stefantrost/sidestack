@@ -147,7 +147,7 @@ pub fn collect(
     Ok(facts)
 }
 
-fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> Facts {
+pub(crate) fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> Facts {
     let dir = project.path.clone();
     let session = sessions.first().map(|s| s.ended);
     let mut facts = Facts {

@@ -23,6 +23,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   "Project" in the menu bar (decision 48). Tested end to end, but nobody has seen that menu open on a Mac yet, nor tried its keys.
 - Since 2026-12-25, a tab Insights shows where work on the code is hard (decision 49, milestone 13). It is a first version. The user
   says it looks great, but not yet which parts tell them something.
+- Since 2026-12-25, `sidestack insights` prints the same for agents, who are told about it in their rules (decision 52). No agent
+  was seen to use it because of those rules yet.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates and reopens it.
 - The user tried the menus, the top bar icon, the settings and clicking a notification in the installed app:
@@ -456,17 +458,19 @@ After this, the user knows which code of a project is worth cleaning up before g
 - [x] A tab Insights, also in the View menu with ⌘I: size, function length, complexity, hotspots, relative churn, past bug fixes,
       change coupling and focus
 - [x] A click opens the function or file in nvim, for a pair both side by side
+- [x] `sidestack insights` for agents: the worst of each list, one list, or one file
 - [ ] The user finds the page useful, and says which parts to keep
 
 Done when: the user cleaned something up because of this page.
 
 Pointers: `crates/core/src/code.rs` reads files, `changes` in `git.rs` reads what each commit did, `insights.rs` puts both together.
 `app/src/insights.rs` draws the page. It is read when the tab opens, and again after each scan while it is shown.
+`crates/cli/src/insights.rs` prints it. The sentences of both are in `crates/core/src/describe/insights.rs`.
 
 Found out (2026-12-25), on the user's projects:
 
 - Reading takes 0.05 to 0.5 s, the longest with 260 files. `git log --numstat` is most of it with a long history: 0.4 s for 1900
-  commits. So nothing is stored.
+  commits. So nothing is stored. `sidestack insights` takes 0.4 s here, half of it for the project's facts.
 - `cursor.depth()` of tree-sitter counts anew at each call. With code nested 20,000 deep, that took 14 s.
 - The user's own commits hardly say "fix": 2 of 119 in one project, none here. For those projects, "Past bug fixes" is empty until
   agents have marked some (decision 51).

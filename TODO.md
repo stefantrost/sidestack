@@ -104,6 +104,9 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [ ] Reach the Project menu on Linux
       Continue, New Session, nvim, Terminal and the repository page are only in the menu bar, which GNOME doesn't show. Rune can
       draw one in the window: `native_menu_bar` in `rune_kit`. Its keys use Ctrl there, which the terminal needs.
+- [ ] Don't count the changes of a deleted file for another one that got its name
+      In the insights: delete `b.rs`, then move `a.rs` to `b.rs`. Relative churn lists the new one with the old one's changes.
+      In `Tally::new` in `crates/core/src/insights.rs`, only the first number with a name is the file that is there now.
 
 ## To try
 

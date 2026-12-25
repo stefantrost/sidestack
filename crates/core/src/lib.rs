@@ -37,7 +37,7 @@ pub use agents::Agent;
 pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
-use insights::Insights;
+use insights::{Insights, Single};
 pub use project::{Places, Project};
 use review::Review;
 use sessions::Session;
@@ -150,6 +150,18 @@ impl Sidestack {
         facts::collect(places.projects()?, sessions, &places, Timestamp::now())
     }
 
+    /// Facts for the project that `path` is in, with links resolved. Quicker than [`Sidestack::scan`]: it looks
+    /// for no sessions.
+    pub fn facts_at(&self, path: &Path) -> Result<Facts> {
+        let path = path.canonicalize().with_context(|| format!("can't open {}", path.display()))?;
+        let projects = self.places()?.resolved().projects()?;
+        let project = projects.into_iter().find(|project| path.starts_with(&project.path));
+        let project = project.with_context(|| {
+            format!("{} is in none of the projects that `sidestack list` shows", path.display())
+        })?;
+        Ok(facts::read(project, Vec::new(), Timestamp::now()))
+    }
+
     /// What came of a session, which is one of `facts`, and what is left of it.
     pub fn review(&self, facts: &Facts, session: &Session) -> Result<Review> {
         review::read(&self.home, facts, session)
@@ -158,6 +170,11 @@ impl Sidestack {
     /// What a project's code and its history tell about where work is hard.
     pub fn insights(&self, facts: &Facts) -> Result<Insights> {
         insights::read(facts, &TimeZone::system())
+    }
+
+    /// The same about one file, by its path in the project. `None` when there is no code in it.
+    pub fn file_insights(&self, facts: &Facts, path: &str) -> Result<Option<Single>> {
+        insights::read_file(facts, path)
     }
 
     /// Coding agents running in the projects, those that need the user first.

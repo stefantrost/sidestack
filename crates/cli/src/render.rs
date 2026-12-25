@@ -16,7 +16,7 @@ impl Style {
         if self.color { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_owned() }
     }
 
-    fn bold(&self, text: &str) -> String {
+    pub fn bold(&self, text: &str) -> String {
         self.paint("1", text)
     }
 
@@ -71,7 +71,7 @@ pub fn show(facts: &Facts, style: &Style) -> String {
     out
 }
 
-fn heading(out: &mut String, title: &str, style: &Style) {
+pub fn heading(out: &mut String, title: &str, style: &Style) {
     let _ = writeln!(out, "\n{}", style.bold(&title.to_uppercase()));
 }
 

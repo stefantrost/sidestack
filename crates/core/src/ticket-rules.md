@@ -1,8 +1,8 @@
 # How to do tickets
 
 These instructions come from Sidestack, the app that started you. They are for tickets: tasks from `TODO.md` in the
-project's top folder. Where other instructions for tickets differ, these count. Only the part "Commits that fix a bug" is also
-for work without a ticket. They don't change how you do anything else.
+project's top folder. Where other instructions for tickets differ, these count. Only the parts "Commits that fix a bug" and
+"Where the code needs work" are also for work without a ticket. They don't change how you do anything else.
 
 ## Which one
 
@@ -23,6 +23,13 @@ for work without a ticket. They don't change how you do anything else.
   project, also when its other commits look different: Sidestack counts them to show where bugs come back.
 - A bug is something in the program that worked wrong before you started. Typos, formatting, a failing build and your own
   mistakes from the same work are none.
+
+## Where the code needs work
+
+- When you are asked what to clean up, or to refactor something, run `sidestack insights` in the project's folder. It lists
+  long and complex functions, those in files that change often, files that change together, and where bugs were fixed.
+- `sidestack insights PATH` tells the same about one file, and `sidestack --help` what else there is. If the command isn't
+  installed, go on without it.
 
 ## Questions only the user can answer
 

@@ -1,0 +1,191 @@
+//! What each part of the insights comes to, in a sentence.
+
+use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+
+use super::count;
+use crate::insights::{BULK, CHANGES, COMPLEXITIES, Coupled, History, Insights, LONG, Rewritten, Step};
+
+pub fn size(read: &Insights) -> String {
+    let tests = match read.tests {
+        0 => String::new(),
+        tests => format!(" and {} of tests", lines(tests)),
+    };
+    format!("{} of code{tests}, in {}.", lines(read.lines), files(read.files))
+}
+
+pub fn length(read: &Insights) -> String {
+    match share_above(&read.lengths) {
+        Some(share) => format!("{share} is in long ones, with more than {LONG} lines."),
+        None => format!("No function has more than {LONG} lines."),
+    }
+}
+
+pub fn complexity(read: &Insights) -> String {
+    let limit = COMPLEXITIES[1];
+    match share_above(&read.complexities) {
+        Some(share) => format!("{share} is in complex ones, with a complexity above {limit}."),
+        None => format!("No function has a complexity above {limit}."),
+    }
+}
+
+/// How much is in the upper two classes.
+fn share_above(classes: &[usize; 4]) -> Option<String> {
+    let share = percent(classes[2] + classes[3], classes.iter().sum())?;
+    Some(format!("{share} of the code in functions"))
+}
+
+/// The history, or a note why it tells nothing yet.
+pub fn history(read: &Insights) -> Result<&History, String> {
+    let commits = match &read.history {
+        Some(history) if history.commits >= CHANGES => return Ok(history),
+        history => history.as_ref().map_or(0, |history| history.commits),
+    };
+    let so_far = match commits {
+        0 => "is none".into(),
+        1 => "is 1".into(),
+        n => format!("are {n}"),
+    };
+    Err(format!(
+        "What the history tells shows here after {CHANGES} commits that change code. So far, there {so_far}."
+    ))
+}
+
+/// What the history is about.
+pub fn period(history: &History) -> String {
+    let (from, to) = (day(history.from), day(history.to));
+    let when = match from == to {
+        true => format!("on {}", date(from)),
+        false => format!("between {} and {}", date(from), date(to)),
+    };
+    let commits = count(history.commits, "commit");
+    format!(
+        "From here on, it is about {commits} {when}. Those that change more than {BULK} files are left out."
+    )
+}
+
+pub fn hotspots(history: &History) -> String {
+    match &history.hotspots[..] {
+        [] => format!("No long function is in a file that changed {CHANGES} times or more."),
+        [(worst, _), ..] => {
+            format!("Making {} in {} simpler would help most.", worst.function.name, split(&worst.path).1)
+        }
+    }
+}
+
+pub fn churn(rewritten: &[Rewritten]) -> String {
+    match (rewritten, rewritten.iter().filter(|file| file.share() >= 1.0).count()) {
+        ([], _) => format!("No file that changed {CHANGES} times or more had lines replaced."),
+        (_, 0) => "No file was rewritten as a whole.".into(),
+        (_, 1) => "1 file had more lines replaced than it has now.".into(),
+        (_, n) => format!("{n} files had more lines replaced than they have now."),
+    }
+}
+
+pub fn fixes(history: &History) -> String {
+    let fix = |n: usize| if n == 1 { "1 commit fixes".into() } else { format!("{} commits fix", number(n)) };
+    let were = |n: usize| if n == 1 { "1 file was".into() } else { format!("{n} files were") };
+    match (history.fixes, history.fixed.len()) {
+        (0, _) => "No commit says that it fixes a bug.".into(),
+        (n, 0) => format!("{} a bug, and no file was part of more than one.", fix(n)),
+        (n, files) => format!("{} a bug. {} part of more than one.", fix(n), were(files)),
+    }
+}
+
+pub fn coupling(coupled: &[Coupled]) -> String {
+    match (coupled.len(), coupled.iter().filter(|pair| pair.is_apart()).count()) {
+        (0, _) => "No two files often change together.".into(),
+        (1, 0) => "1 pair of files often changes together. Both are in the same folder.".into(),
+        (1, _) => "1 pair of files often changes together, in different folders.".into(),
+        (n, 0) => format!("{n} pairs of files often change together, each in the same folder."),
+        (n, apart) => {
+            format!("{n} pairs of files often change together, {apart} of them in different folders.")
+        }
+    }
+}
+
+pub fn focus(history: &History) -> String {
+    let Some((latest, usual)) = history.latest_and_usual() else {
+        return "There is too little to compare with yet.".into();
+    };
+    let compared = match latest.spread {
+        now if now > usual * 1.5 => "More scattered than usual",
+        now if now * 1.5 < usual => "More focused than usual",
+        _ => "As focused as usual",
+    };
+    format!(
+        "{compared}: {}, work was spread over about {}, usually over {}.",
+        spell(latest.from, history.step),
+        files(latest.spread.round() as usize),
+        usual.round()
+    )
+}
+
+/// The folder and the name of a file.
+pub fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+/// `None` for nothing. What is less than one still shows as something.
+pub fn percent(part: usize, all: usize) -> Option<String> {
+    let percent = 100.0 * part as f32 / all.max(1) as f32;
+    (part > 0).then(|| if percent < 1.0 { "<1 %".into() } else { format!("{percent:.0} %") })
+}
+
+/// With a comma between thousands.
+pub fn number(number: usize) -> String {
+    let digits = number.to_string();
+    let mut grouped = String::new();
+    for (i, digit) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+pub fn lines(count: usize) -> String {
+    format!("{} line{}", number(count), if count == 1 { "" } else { "s" })
+}
+
+pub fn files(count: usize) -> String {
+    format!("{} file{}", number(count), if count == 1 { "" } else { "s" })
+}
+
+pub fn times(count: usize) -> String {
+    if count == 1 { "once".into() } else { format!("{count} times") }
+}
+
+pub fn day(time: Timestamp) -> Date {
+    time.to_zoned_datetime(TimeZone::system()).date()
+}
+
+pub fn date(date: Date) -> String {
+    date.strftime("%-d %b %Y").to_string()
+}
+
+/// The time that begins with this day, within a sentence.
+pub fn spell(from: Date, step: Step) -> String {
+    match step {
+        Step::Day => from.strftime("on %-d %b").to_string(),
+        Step::Week => from.strftime("in the week from %-d %b").to_string(),
+        Step::Month => from.strftime("in %B %Y").to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_are_easy_to_read() {
+        let numbers = [0, 999, 1000, 12_345, 1_234_567].map(number);
+        assert_eq!(numbers, ["0", "999", "1,000", "12,345", "1,234,567"]);
+        assert_eq!(
+            [(0, 9), (1, 900), (1, 3), (3, 3)].map(|(part, all)| percent(part, all).unwrap_or_default()),
+            ["", "<1 %", "33 %", "100 %"]
+        );
+    }
+}
