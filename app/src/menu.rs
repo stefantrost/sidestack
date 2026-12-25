@@ -5,6 +5,7 @@ use sidestack_core::Status;
 use sidestack_core::sessions::Tool;
 
 use crate::state::App;
+use crate::tabs::Tab;
 
 const PROJECT: &str = "Project";
 const VIEW: &str = "View";
@@ -14,6 +15,8 @@ const VIEW: &str = "View";
 pub struct Shown {
     /// Whether there is a project to open something in.
     opens: bool,
+    /// Whether that may have code.
+    has_code: bool,
     /// See [`App::way_back`].
     way_back: Option<String>,
     tools: Vec<Tool>,
@@ -28,6 +31,7 @@ impl Shown {
         };
         Shown {
             opens: true,
+            has_code: facts.status != Status::Empty,
             way_back: s.way_back(),
             tools: s.tools.clone(),
             has_page: facts.git.as_ref().is_some_and(|git| git.page.is_some()),
@@ -40,6 +44,8 @@ pub fn items(shown: &Shown) -> Vec<MenuItem<App>> {
     let refresh = with_key(MenuItem::new("Refresh", |s: &mut App, _| s.scan()).menu(VIEW), "mod+r");
     let split = MenuItem::new("Show or Hide Terminal", |s: &mut App, _| s.toggle_split(s.split.side));
     let split = with_key(split.menu(VIEW), "mod+j");
+    let insights = opening("insights", "Code Insights", "mod+i", |s| s.show_tab(Tab::Insights));
+    let insights = insights.menu(VIEW).enabled(shown.has_code);
 
     let way_back = shown.way_back.as_deref().unwrap_or("Continue");
     let resume = opening("resume", way_back, "mod+enter", App::resume).enabled(shown.way_back.is_some());
@@ -59,6 +65,7 @@ pub fn items(shown: &Shown) -> Vec<MenuItem<App>> {
         settings,
         refresh,
         split,
+        insights,
         resume,
         new.enabled(shown.opens && !shown.tools.is_empty()),
         MenuItem::separator().menu(PROJECT),
@@ -68,7 +75,7 @@ pub fn items(shown: &Shown) -> Vec<MenuItem<App>> {
     ]
 }
 
-/// An item that opens something in the terminal, for which the window has to be there.
+/// An item that opens something in the window, which has to be there.
 fn opening(id: &str, title: &str, key: &str, open: fn(&mut App)) -> MenuItem<App> {
     let open = move |s: &mut App, _: &mut Tx| {
         s.show_window();

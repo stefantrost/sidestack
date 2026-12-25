@@ -21,6 +21,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   Sonnet 5.6 write one. Tried with stand-ins only, so nobody has seen yet how good one is.
 - Since 2026-12-25, the top bar holds the project's name, its tabs and icons for where it stands, and the buttons are in a menu
   "Project" in the menu bar (decision 48). Tested end to end, but nobody has seen that menu open on a Mac yet, nor tried its keys.
+- Since 2026-12-25, a tab Insights shows where work on the code is hard (decision 49, milestone 13). It is a first version: the user
+  hasn't seen it yet.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates and reopens it.
 - The user tried the menus, the top bar icon, the settings and clicking a notification in the installed app:
@@ -445,6 +447,31 @@ Found out (2026-12-25):
 - In zsh, `exec` of a missing program ends the shell, so its message is gone. Hence `nvim ideas.md && exit`.
 - What Homebrew installs is in quarantine: macOS holds back an unsigned command from there without a word in the terminal.
 - To see the first start, give the app an empty `HOME`. `sandbox-exec` hides programs, but then `ps` doesn't run either.
+
+## Milestone 13: code insights (first version)
+
+After this, the user knows which code of a project is worth cleaning up before going on.
+
+- [x] A tab Insights, also in the View menu with ⌘I: size, function length, complexity, hotspots, relative churn, past bug fixes,
+      change coupling and focus
+- [x] A click opens the function or file in nvim, for a pair both side by side
+- [ ] The user finds the page useful, and says which parts to keep
+
+Done when: the user cleaned something up because of this page.
+
+Pointers: `crates/core/src/code.rs` reads files, `changes` in `git.rs` reads what each commit did, `insights.rs` puts both together.
+`app/src/insights.rs` draws the page. It is read when the tab opens, and again after each scan while it is shown.
+
+Found out (2026-12-25), on the user's projects:
+
+- Reading takes 0.05 to 0.5 s, the longest with 260 files. `git log --numstat` is most of it with a long history: 0.4 s for 1900
+  commits. So nothing is stored.
+- `cursor.depth()` of tree-sitter counts anew at each call. With code nested 20,000 deep, that took 14 s.
+- The user's own commits hardly say "fix": 2 of 119 in one project, none here. For those projects, "Past bug fixes" is empty.
+- `tree-sitter-typescript` is published without its license, so `scripts/licenses` has it. `scripts/notices.sh` stops when a new
+  package lacks one, too.
+- To render a project from a closed group in the list, give the app its own `SIDESTACK_DATA`. With `TMUX_TMPDIR` too, the window
+  has no split.
 
 ## Known problems
 

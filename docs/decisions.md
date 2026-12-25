@@ -294,3 +294,34 @@ The user chose from proposals:
 
 Agent's choices: what is only on this computer has the color of a warning, as the menu of the icon in the system's top bar lists
 it. That a plan is frozen has no icon, because the Plan tab says it. In a small window the name goes first, then the tabs scroll.
+
+## 49. Insights are ranked lists with a bar behind each line (user chose what to show, agent how, 2026-12-25)
+The user asked for lines of code, function length, complexity, hotspots, relative churn, past bug fixes, change coupling and
+change entropy, and had no idea yet how to show them. All are on one page. Each part says first what it comes to, in a sentence.
+
+- Lists, not a map of circles or rectangles as CodeScene has: people compare lengths side by side better than areas (Cleveland
+  and McGill), a list also has room for the names, and a click on a line leads to the code. A map helps with thousands of files.
+- Function length and complexity: one bar of four classes, because a few very long functions disappear in an average. The limits
+  are those of the Software Improvement Group: 15, 30 and 60 lines, and a complexity of 5, 10 and 25.
+- Hotspots: lines of the function times the changes of its file, for functions above 30 lines, as the user defined them.
+- Relative churn: lines replaced, compared to the file's size now. Of each commit, that is the smaller of added and removed. The
+  study it comes from (Nagappan and Ball, 2005) counts all changed lines. Tried on real projects, that put every file of a young
+  one at about 1.4 times its size, only because it had been written since.
+- Past bug fixes: a dot for each on a line of time, which shows whether bugs come back or all came in one week. A fix is told by
+  words in the commit's subject. That misses those that don't say so, and the page says how it counts.
+- Change coupling: pairs, not a graph. The limits are Code Maat's: together at least 5 times and in 30 % of their changes. Pairs in
+  different folders have a color, because one doesn't expect those.
+- Change entropy: as a number of files, two to the power of the entropy. "Spread over about 9 files" says something, "3.2 bits"
+  doesn't. Compared with what is usual in the project, because there is no limit for good or bad (Hassan, 2009).
+
+History is the year before the latest commit, so that a project left alone still has some. Commits that change more than 30 files
+are left out, as a new formatting would hide everything else. Tests are only counted: long ones are normal.
+
+## 50. Functions are read with tree-sitter (agent, 2026-12-25)
+Its parsers know where a function ends and what is a decision, also in code that doesn't compile. The languages are those of the
+user's projects. They make the app 11 MB larger, of 56 before, most of it for Swift and TypeScript. The command doesn't use them
+and stays as it is. To count another language takes one line in `LANGUAGES` in `code.rs`, to read its functions also a parser and
+its kinds of nodes.
+
+Not chosen: Lizard, which knows more languages but has to be installed, and an own reader that counts braces, which gets strings,
+templates and macros wrong.

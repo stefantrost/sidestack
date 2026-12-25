@@ -60,6 +60,21 @@ A click on a commit shows what it changed. Unchanged lines are folded and open w
 the previous file, `j` and `k` to the next and the previous change. While the terminal is next to it, that gets all keys.
 **Open in nvim** opens a file as it is now, not as it was in the commit.
 
+## Insights
+
+The Insights tab (⌘I) shows where work on the code is hard. Each list starts with the worst, and a click opens the file in nvim:
+
+- **Size**, **Function length** and **Complexity**: lines of code, and how much of it is in long or complex functions
+- **Hotspots**: long functions in files that change often
+- **Relative churn**: files whose lines are replaced again and again, for their size
+- **Past bug fixes**: files that were part of more than one fix, with a dot for each
+- **Change coupling**: files that change together, above all those in different folders
+- **Focus**: whether work went into a few files or many, by day, week or month
+
+What comes from commits is about the year before the latest one, and needs five commits that change code. Functions are read in
+Rust, Go, Python, Swift, TypeScript, JavaScript and shell scripts. Of other languages, only the lines are counted. Tests are
+counted and then left out. Nothing leaves your computer for this.
+
 ## Tickets
 
 The Plan tab lists the tickets in a project's `TODO.md`. Adding the first one creates the file:

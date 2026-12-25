@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use sidestack_core::arrangement::Section;
 use sidestack_core::config::Provider;
 use sidestack_core::git::Commit;
+use sidestack_core::insights::Insights;
 use sidestack_core::project::suggest_name;
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::review::Review;
@@ -38,7 +39,7 @@ use crate::outside::Outside;
 use crate::split::{self, Side, Split};
 use crate::tabs::{self, Tab};
 use crate::terminal::{self, Screen, Size};
-use crate::{menu, placement, settings, tray};
+use crate::{insights, menu, placement, settings, tray};
 
 /// Stands for the ideas where a terminal needs the key of a project.
 const IDEAS: &str = "sidestack/ideas";
@@ -73,6 +74,11 @@ pub enum News {
     Reviewed {
         request: u32,
         review: Result<Review>,
+    },
+    /// What the project's code tells, by the number of the request.
+    Measured {
+        request: u32,
+        read: Result<Box<Insights>>,
     },
     /// What a commit changed, by its hash.
     Shown {
@@ -131,7 +137,9 @@ pub struct App {
     pub tab: Tab,
     /// The session shown in the History tab in place of the list.
     pub details: Option<Details>,
-    /// How often a session was read.
+    /// What the project's code tells, since that tab was first opened.
+    pub insights: Option<insights::Page>,
+    /// How often a session or the code was read.
     requests: u32,
     /// The commit shown in place of the page.
     pub commit: Option<Opened>,
@@ -265,6 +273,7 @@ impl App {
             deleted: None,
             tab: Tab::default(),
             details: None,
+            insights: None,
             requests: 0,
             commit: None,
             diff: DiffState::default(),
@@ -743,6 +752,19 @@ impl App {
         });
     }
 
+    /// Reads what the code of the project shown tells. Until that is done, the page stays as it is.
+    fn read_insights(&mut self) {
+        let (Some(sidestack), Some(facts)) = (self.sidestack.clone(), self.project().cloned()) else {
+            return;
+        };
+        self.requests += 1;
+        let request = self.requests;
+        self.insights.get_or_insert_default().request = request;
+        self.background("read the code", move || {
+            Some(News::Measured { request, read: sidestack.insights(&facts).map(Box::new) })
+        });
+    }
+
     /// Shows what a commit changed. `from` is the key of what was clicked.
     pub fn show_commit(&mut self, commit: Commit, from: String) {
         let Some(facts) = self.project() else { return };
@@ -799,6 +821,17 @@ impl App {
     pub fn edit_file(&mut self, path: &str) {
         // A name with a plus in front would be a command for nvim.
         self.open(Some(format!("nvim -- {}", quote(path))));
+    }
+
+    /// Edits a file of the project from this line on.
+    pub fn edit_line(&mut self, path: &str, line: usize) {
+        self.open(Some(format!("nvim +{line} -- {}", quote(path))));
+    }
+
+    /// Edits two files of the project side by side.
+    pub fn edit_both(&mut self, paths: &[String; 2]) {
+        let [one, other] = paths.each_ref().map(|path| quote(path));
+        self.open(Some(format!("nvim -O -- {one} {other}")));
     }
 
     pub fn tickets(&self) -> impl Iterator<Item = &Ticket> {
@@ -1086,6 +1119,9 @@ impl App {
     fn open_tab(&mut self, tab: Tab) {
         (self.tab, self.details) = (tab, None);
         self.close_commit();
+        if self.tab == Tab::Insights {
+            self.read_insights();
+        }
     }
 
     /// Forgets what was going on in the Plan tab. A field that is gone can't tell that it lost the keys.
@@ -1299,6 +1335,7 @@ impl App {
 
     fn leave_page(&mut self) {
         (self.selected, self.ideas_shown) = (None, false);
+        self.insights = None;
         self.open_tab(Tab::default());
         self.whole_plans.clear();
         self.leave_tickets();
@@ -1458,6 +1495,11 @@ impl App {
                         details.review = Some(review.map_err(|e| format!("{e:#}")));
                     }
                 }
+                News::Measured { request, read } => {
+                    if let Some(page) = self.insights.as_mut().filter(|page| page.request == request) {
+                        page.read = Some(read.map(|read| *read).map_err(|e| format!("{e:#}")));
+                    }
+                }
                 News::Shown { hash, shown } => {
                     let terminal_is_shown = self.terminal_is_shown();
                     if let Some(opened) = self.commit.as_mut().filter(|opened| opened.commit.hash == hash) {
@@ -1543,11 +1585,15 @@ impl App {
             self.select_first();
         }
         self.read_details();
+        if self.tab == Tab::Insights {
+            self.read_insights();
+        }
     }
 
     fn select_first(&mut self) {
         let first = self.projects.iter().flatten().next();
         self.selected = first.map(|f| f.project.key());
+        self.insights = None;
         self.open_tab(Tab::default());
         self.leave_terminal();
     }

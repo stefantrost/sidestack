@@ -4,12 +4,14 @@
 
 pub mod agents;
 pub mod arrangement;
+mod code;
 pub mod config;
 mod databases;
 pub mod describe;
 pub mod docs;
 pub mod facts;
 pub mod git;
+pub mod insights;
 pub mod llm;
 pub mod project;
 mod readme;
@@ -28,12 +30,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use serde_json::{Value, json};
 
 pub use agents::Agent;
 pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
+use insights::Insights;
 pub use project::{Places, Project};
 use review::Review;
 use sessions::Session;
@@ -149,6 +153,11 @@ impl Sidestack {
     /// What came of a session, which is one of `facts`, and what is left of it.
     pub fn review(&self, facts: &Facts, session: &Session) -> Result<Review> {
         review::read(&self.home, facts, session)
+    }
+
+    /// What a project's code and its history tell about where work is hard.
+    pub fn insights(&self, facts: &Facts) -> Result<Insights> {
+        insights::read(facts, &TimeZone::system())
     }
 
     /// Coding agents running in the projects, those that need the user first.

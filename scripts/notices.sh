@@ -32,6 +32,9 @@ jq -r '.packages[] | select(.source) | "\(.name) v\(.version)\t\(.source)\t\(.ma
         folder=$(dirname "$manifest")
         {
             licenses "$folder"
+            # From the repository of one that is published without its license.
+            missing=scripts/licenses/${name% v*}
+            [ ! -f "$missing" ] || echo "$missing"
             # One repository with many crates has its license at the top.
             case $source in
             git+*) licenses "$(git -C "$folder" rev-parse --show-toplevel)" -maxdepth 1 ;;

@@ -128,6 +128,21 @@ pub fn since(dir: &Path, git: &Git, time: Timestamp) -> Result<Vec<Commit>> {
 }
 
 impl Commit {
+    /// Reads what `git log` prints as `%h%x1f%ct%x1f%at%x1f%s`.
+    fn parse(line: &str) -> Result<Commit> {
+        let parts: Vec<&str> = line.splitn(4, '\u{1f}').collect();
+        let [hash, time, authored, subject] = parts[..] else {
+            bail!("unexpected `git log` output");
+        };
+        Ok(Commit {
+            hash: hash.into(),
+            time: parse_time(time)?,
+            authored: parse_time(authored)?,
+            subject: text::clean(subject),
+            branch: None,
+        })
+    }
+
     /// What stays the same when it is rebased, which leaves the old one on its branch.
     fn made(&self) -> (Timestamp, String) {
         (self.authored, self.subject.clone())
@@ -166,21 +181,52 @@ fn merged(refs: &[Ref], remote: Option<&str>) -> Vec<String> {
 /// The commits that `which` leads to, without merges.
 fn commits(dir: &Path, which: &[&str]) -> Result<Vec<Commit>> {
     let log = ["log", "--no-merges", "--format=%h%x1f%ct%x1f%at%x1f%s"];
-    let log = run(dir, &[&log[..], which].concat())?;
-    let commit = |line: &str| {
-        let parts: Vec<&str> = line.splitn(4, '\u{1f}').collect();
-        let [hash, time, authored, subject] = parts[..] else {
-            bail!("unexpected `git log` output");
-        };
-        Ok(Commit {
-            hash: hash.into(),
-            time: parse_time(time)?,
-            authored: parse_time(authored)?,
-            subject: text::clean(subject),
-            branch: None,
-        })
+    run(dir, &[&log[..], which].concat())?.lines().map(Commit::parse).collect()
+}
+
+/// A file that a commit changed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Touched {
+    pub path: String,
+    /// Its path before, when the commit moved it.
+    pub from: Option<String>,
+    /// Lines added and removed. None for a file that isn't text.
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// What each commit on HEAD changed that was made at `time` or later, without merges. Newest first.
+pub fn changes(dir: &Path, time: Timestamp) -> Result<Vec<(Commit, Vec<Touched>)>> {
+    let since = format!("--since=@{}", time.as_second() - 1);
+    let form = ["log", "--no-merges", "--numstat", "-z", "--find-renames", "--no-ext-diff", "--no-textconv"];
+    let log = run(dir, &[&form[..], &["--format=%x1e%h%x1f%ct%x1f%at%x1f%s", &since, "HEAD"]].concat())?;
+    let change = |part: &str| {
+        let mut parts = part.split('\0');
+        let commit = Commit::parse(parts.next().unwrap_or_default())?;
+        let mut files = Vec::new();
+        while let Some(part) = parts.next() {
+            let mut numbers = part.trim_start_matches('\n').splitn(3, '\t');
+            let (Some(added), Some(removed), Some(path)) = (numbers.next(), numbers.next(), numbers.next())
+            else {
+                continue;
+            };
+            // Both paths of a file that was moved are parts of their own.
+            let (from, path) = match path {
+                "" => (parts.next(), parts.next().context("unexpected `git log` output")?),
+                path => (None, path),
+            };
+            // A dash stands for what isn't text.
+            let lines = |number: &str| number.parse().unwrap_or(0);
+            files.push(Touched {
+                path: path.into(),
+                from: from.map(str::to_owned),
+                added: lines(added),
+                removed: lines(removed),
+            });
+        }
+        Ok((commit, files))
     };
-    log.lines().map(commit).collect()
+    log.split('\u{1e}').skip(1).map(change).collect()
 }
 
 /// Notes the branch of those that aren't merged.

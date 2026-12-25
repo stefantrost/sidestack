@@ -14,7 +14,7 @@ use crate::sessions::Session;
 
 const ACTIVE_DAYS: i64 = 14;
 const COOLING_DAYS: i64 = 60;
-/// Folder levels searched for the newest file when there is no git history.
+/// Folder levels searched for files when there is no git.
 const WALK_DEPTH: usize = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -55,6 +55,26 @@ pub struct Facts {
 impl Facts {
     pub fn readme(&self) -> Option<&Doc> {
         self.docs.iter().find(|doc| doc.is_readme())
+    }
+
+    /// The project's own files, those nearest its top folder first. No links, because they may lead out of
+    /// it.
+    pub(crate) fn files(&self) -> Result<Vec<PathBuf>> {
+        let dir = &self.project.path;
+        let mut files = match self.git {
+            Some(_) => git::files(dir)?,
+            None => {
+                let mut found = Vec::new();
+                walk(dir, Path::new(""), WALK_DEPTH, &mut found);
+                found
+            }
+        };
+        files.retain(|path| {
+            !path.iter().any(|part| is_noise(&part.to_string_lossy()))
+                && fs::symlink_metadata(dir.join(path)).is_ok_and(|file| file.is_file())
+        });
+        files.sort_by_cached_key(|path| (path.iter().count(), path.clone()));
+        Ok(files)
     }
 
     /// Whether a doc or plan was changed, added or removed since, or git has something new. Cheap enough to
@@ -197,6 +217,18 @@ pub fn status(last: Timestamp, now: Timestamp) -> Status {
 
 fn modified(path: &Path) -> Option<Timestamp> {
     Timestamp::try_from(fs::symlink_metadata(path).ok()?.modified().ok()?).ok()
+}
+
+fn walk(dir: &Path, below: &Path, depth: usize, found: &mut Vec<PathBuf>) {
+    for entry in fs::read_dir(dir.join(below)).into_iter().flatten().flatten() {
+        let path = below.join(entry.file_name());
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_file() {
+            found.push(path);
+        } else if kind.is_dir() && depth > 0 && !is_noise(&entry.file_name().to_string_lossy()) {
+            walk(dir, &path, depth - 1, found);
+        }
+    }
 }
 
 fn newest_file(dir: &Path, depth: usize) -> Option<Timestamp> {

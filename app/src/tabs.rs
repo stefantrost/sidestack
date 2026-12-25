@@ -16,7 +16,7 @@ use sidestack_core::{Facts, Status, text as plain};
 
 use crate::state::App;
 use crate::view::{button, markdown, paragraph, section, small};
-use crate::{details, tickets};
+use crate::{details, insights, tickets};
 
 /// Uncommitted files listed before the rest is only counted.
 const FILES: usize = 20;
@@ -28,6 +28,8 @@ pub enum Tab {
     Readme,
     History,
     Plan,
+    /// What the code tells about where work is hard.
+    Insights,
     /// Programs running in tmux.
     Terminal,
     /// Another document, by path.
@@ -40,6 +42,7 @@ impl Tab {
             Tab::Readme => "README",
             Tab::History => "History",
             Tab::Plan => "Plan",
+            Tab::Insights => "Insights",
             Tab::Terminal => "Terminal",
             Tab::Doc(path) => path,
         }
@@ -50,6 +53,7 @@ impl Tab {
             Tab::Readme => "readme",
             Tab::History => "history",
             Tab::Plan => "plan",
+            Tab::Insights => "insights",
             Tab::Terminal => "terminal",
             Tab::Doc(path) => path,
         }
@@ -64,6 +68,8 @@ fn of(s: &App, facts: &Facts) -> Vec<Tab> {
     tabs.extend((git || !facts.sessions.is_empty()).then_some(Tab::History));
     // Also without a plan: that is where the first ticket is added.
     tabs.extend((facts.status != Status::Gone).then_some(Tab::Plan));
+    // Whether there is code is only known once it was read.
+    tabs.extend((!matches!(facts.status, Status::Gone | Status::Empty)).then_some(Tab::Insights));
     let others = facts.docs.iter().filter(|doc| !doc.is_readme());
     tabs.extend(others.map(|doc| Tab::Doc(doc.path.clone())));
     tabs
@@ -116,6 +122,7 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
             let tickets = (!frozen).then(|| tickets::view(s, facts, k).key("ticket-view"));
             col().gap(36.0).children(tickets).children(plans)
         }
+        Tab::Insights => insights::page(s, k),
         Tab::Doc(path) => {
             let doc = facts.docs.iter().find(|doc| doc.path == *path);
             col().children(doc.map(|doc| document(&doc.text, path, k).key("doc")))

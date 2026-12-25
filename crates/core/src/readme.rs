@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 
@@ -12,9 +12,9 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::config::Llm;
-use crate::docs::{self, Doc, is_noise};
+use crate::docs::{self, Doc};
 use crate::facts::Facts;
-use crate::{git, llm, text};
+use crate::{llm, text};
 
 const FILE: &str = "README.md";
 /// Paths of files the LLM gets to see.
@@ -25,8 +25,6 @@ const ALL_CHARS: usize = 60_000;
 /// Files of one kind it gets from a folder before any others: there may be dozens of migrations.
 const ALIKE: usize = 3;
 const COMMITS: usize = 20;
-/// Folder levels searched for files without git.
-const DEPTH: usize = 6;
 
 const SYSTEM: &str = "\
 You write the README.md of a software project, for its developer who comes back to it after weeks, and for \
@@ -50,7 +48,7 @@ pub fn write(llm: &Llm, facts: &Facts) -> Result<()> {
     if let Some(doc) = docs::main_docs(dir)?.into_iter().find(Doc::is_readme) {
         bail!("there is a {} already", doc.path);
     }
-    let files = files(facts)?;
+    let files = facts.files()?;
     ensure!(!files.is_empty(), "the project has no files to describe yet");
     let schema = json!({
         "type": "object",
@@ -71,37 +69,6 @@ pub fn write(llm: &Llm, facts: &Facts) -> Result<()> {
         .open(&file)
         .with_context(|| format!("can't create {}", file.display()))?;
     new.write_all(format!("{readme}\n").as_bytes()).with_context(|| format!("can't write {}", file.display()))
-}
-
-/// The project's own files, those nearest its top folder first. No links, because they may lead out of it.
-fn files(facts: &Facts) -> Result<Vec<PathBuf>> {
-    let dir = &facts.project.path;
-    let mut files = match facts.git {
-        Some(_) => git::files(dir)?,
-        None => {
-            let mut found = Vec::new();
-            walk(dir, Path::new(""), DEPTH, &mut found);
-            found
-        }
-    };
-    files.retain(|path| {
-        !path.iter().any(|part| is_noise(&part.to_string_lossy()))
-            && fs::symlink_metadata(dir.join(path)).is_ok_and(|file| file.is_file())
-    });
-    files.sort_by_cached_key(|path| (path.iter().count(), path.clone()));
-    Ok(files)
-}
-
-fn walk(dir: &Path, below: &Path, depth: usize, found: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(dir.join(below)).into_iter().flatten().flatten() {
-        let path = below.join(entry.file_name());
-        let Ok(kind) = entry.file_type() else { continue };
-        if kind.is_file() {
-            found.push(path);
-        } else if kind.is_dir() && depth > 0 && !is_noise(&entry.file_name().to_string_lossy()) {
-            walk(dir, &path, depth - 1, found);
-        }
-    }
 }
 
 /// Everything the LLM gets to see.

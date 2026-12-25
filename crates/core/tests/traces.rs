@@ -399,6 +399,60 @@ fn reading_a_repository_leaves_its_index_alone() {
 }
 
 #[test]
+fn insights_come_from_the_projects_own_code_and_its_commits() {
+    let world = World::new();
+    let dir = world.dir.path().join("Projects/personal/app");
+    let long = |mark: &str| format!("fn long() {{\n{}}}\n", format!("    a({mark});\n").repeat(40));
+    world.write("Projects/personal/app/ä b.rs", &long("0"));
+    world.write("Projects/personal/app/vendor/c.rs", "fn c() {}\n");
+    world.write("Projects/personal/app/tests/d.rs", "fn d() {}\n");
+    world.write("Projects/personal/app/data.py", &format!("# {}\n", "x".repeat(2 << 20)));
+    fs::write(dir.join("e.rs"), b"fn e() {} // \xff\n").unwrap();
+    let outside = world.write("secret.rs", "fn secret() {}\n");
+    std::os::unix::fs::symlink(outside, dir.join("link.rs")).unwrap();
+    let read = || world.sidestack.insights(&world.facts("personal/app")).unwrap();
+
+    let without_git = read();
+    assert_eq!((without_git.files, without_git.lines, without_git.tests), (2, 42, 1));
+    assert!(without_git.history.is_none());
+    run_git(&dir, &["init", "-qb", "main"]);
+    assert!(read().history.is_none(), "there is no commit yet");
+
+    // Settings that change what git prints.
+    run_git(&dir, &["config", "diff.renames", "false"]);
+    run_git(&dir, &["config", "log.showSignature", "true"]);
+    let commit = |subject: &str| {
+        run_git(&dir, &["add", "."]);
+        run_git(&dir, &["commit", "-qm", subject]);
+    };
+    commit("First");
+    for i in 1..=3 {
+        world.write("Projects/personal/app/ä b.rs", &long(&i.to_string()));
+        commit("Fix the count");
+    }
+    fs::create_dir(dir.join("src")).unwrap();
+    run_git(&dir, &["mv", "ä b.rs", "src/b.rs"]);
+    commit("Move it");
+    let insights = read();
+    assert_eq!((insights.files, insights.lines, insights.tests), (2, 42, 1));
+    assert_eq!(insights.lengths, [0, 0, 42, 0]);
+    let history = insights.history.unwrap();
+    assert_eq!((history.commits, history.fixes, history.spans.len()), (5, 3, 1));
+    let [(place, changes)] = &history.hotspots[..] else { panic!("{:?}", history.hotspots) };
+    assert_eq!((&*place.path, &*place.function.name, *changes), ("src/b.rs", "long", 5));
+    let [file] = &history.rewritten[..] else { panic!("{:?}", history.rewritten) };
+    assert_eq!((file.replaced, file.length), (120, 42));
+    let [(path, fixes)] = &history.fixed[..] else { panic!("{:?}", history.fixed) };
+    assert_eq!((&**path, fixes.len()), ("src/b.rs", 3));
+
+    // A later commit that has nothing to do with code doesn't hide the rest.
+    world.write("Projects/personal/app/README.md", "# App");
+    commit("Describe it");
+    run_git(&dir, &["commit", "-qm", "Nothing", "--allow-empty"]);
+    assert_eq!(read().history.unwrap().commits, 5);
+}
+
+#[test]
 fn a_project_inside_another_repository_has_no_git_of_its_own() {
     let world = World::new();
     world.write("Projects/personal/app/a.txt", "a");

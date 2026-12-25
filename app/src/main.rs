@@ -1,6 +1,7 @@
 mod commit;
 mod details;
 mod ideas;
+mod insights;
 mod menu;
 mod new_project;
 mod outside;
@@ -1050,6 +1051,68 @@ mod tests {
         window.until("the missing plan", |s| s.project().is_some_and(|f| f.plans.is_empty()));
         assert!(window.rt.find("new-ticket").is_some(), "there is a place for the first ticket");
         assert!(window.offers("open-terminal").is_some());
+    }
+
+    #[test]
+    fn insights_show_where_work_is_hard_and_follow_the_code() {
+        let mut window = Window::open(REPLY, RECORD);
+        let alpha = window.home.path().join("Projects/playground/alpha");
+        let git = |args: &[&str]| {
+            let identity =
+                ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            let out = Command::new("git").args(identity).args(args).current_dir(&alpha).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        let is_read = |s: &App| s.insights.as_ref().is_some_and(|page| page.read.is_some());
+        window.click("personal/zeta");
+        window.pick("insights");
+        window.until("a project without code", is_read);
+        assert!(window.shows("There is no code here"));
+
+        // Two files that always change together, in different folders.
+        fs::create_dir_all(alpha.join("core")).unwrap();
+        fs::create_dir_all(alpha.join("it's")).unwrap();
+        git(&["init", "-qb", "main"]);
+        let change = |mark: &str| {
+            let long = format!("// Doc\nfn long() {{\n{}}}\n", format!("    a({mark});\n").repeat(70));
+            let short = |i: usize| format!("fn short{i}() {{ {mark} }}\n");
+            fs::write(alpha.join("core/a.rs"), long).unwrap();
+            fs::write(alpha.join("it's/b.rs"), (0..7).map(short).collect::<String>()).unwrap();
+            git(&["add", "."]);
+            git(&["commit", "-qm", "Fix the count"]);
+        };
+        change("0");
+        window.click("playground/alpha");
+        assert!(window.rt.state.insights.is_none(), "that was the other project's");
+        window.rt.state.scan();
+        window.until("the repository", |s| s.project().is_some_and(|facts| facts.git.is_some()));
+        window.click("tab-insights");
+        window.until("the code", is_read);
+        assert!(window.shows("79 lines of code, in 2 files.") && window.shows("So far, there is 1."));
+        assert!(window.rt.find("hotspots-0").is_none());
+
+        // The page follows, and stays as it is meanwhile.
+        window.click("more-longest");
+        (1..5).for_each(|i| change(&i.to_string()));
+        window.rt.state.scan();
+        window.wait("the hotspot", |w| w.rt.find("insight-Hotspots").is_some());
+        assert!(window.shows("Making long in a.rs simpler would help most."));
+        assert!(window.shows("5 commits fix a bug. 2 files were part of more than one."));
+        assert!(window.shows("1 pair of files often changes together, in different folders."));
+        assert!(window.rt.find("longest-7").is_some(), "the whole list was asked for");
+
+        let folder = || "Projects/playground/alpha".to_owned();
+        let opened = window.opens("a hotspot", |window| window.scroll_and_click("hotspots-0"));
+        assert_eq!(opened, (folder(), Some("nvim +2 -- 'core/a.rs'".into())));
+        window.click("tab-insights");
+        assert!(window.rt.find("insight-Hotspots").is_some(), "it is there at once");
+        let opened = window.opens("a pair", |window| window.scroll_and_click("coupled-0"));
+        assert_eq!(opened, (folder(), Some(r"nvim -O -- 'core/a.rs' 'it'\''s/b.rs'".into())));
+        window.click("tab-insights");
+        let opened = window.opens("a file", |window| window.scroll_and_click("fixed-0"));
+        assert!(opened.1.is_some_and(|command| command.starts_with("nvim -- ")));
+        window.click("ideas");
+        assert_eq!(window.offers("insights"), None);
     }
 
     #[test]

@@ -91,6 +91,15 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       Needs the commands and their results from the transcript, which `read` in `crates/core/src/sessions.rs` goes through.
       To find out first: how to tell that a command is a check, and that it failed, in each agent's transcripts. Files changed
       by commands aren't known, so "not run since" must not claim more than that.
+- [ ] Tell bug fixes also without the word "fix" in the subject
+      Most of the user's commits don't have it, so "Past bug fixes" in the Insights tab stays empty there. Other signs could be a
+      ticket that says so, or lines that were changed again days after they were written.
+      Question: should agents mark a fix in the commit's subject, as with `fix:`? That would be exact, but only from then on.
+- [ ] Count how often each function changed, not only its file
+      For hotspots in the Insights tab: in a file with one busy function, all long ones look hot now. `git log -L` tells, but it
+      runs once for each function. `edit_line` in `app/src/state.rs` opens them.
+- [ ] Open the commit of a bug fix with a click on its dot in the Insights tab
+      `shows_commit` in `app/src/state.rs` only knows the History tab, and the way back leads there.
 - [ ] Reach the Project menu on Linux
       Continue, New Session, nvim, Terminal and the repository page are only in the menu bar, which GNOME doesn't show. Rune can
       draw one in the window: `native_menu_bar` in `rune_kit`. Its keys use Ctrl there, which the terminal needs.
@@ -100,6 +109,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 Only the user can do these.
 
 - [ ] The tabs of a project, above all Plan: is anything missing or in the way?
+- [ ] The Insights tab: which parts tell you something, and which can go?
 - [ ] The top bar: are the icons clear without pointing at them?
 - [ ] The Project menu in the menu bar and its keys: ⌘↩, ⌘E, ⌘T and ⇧⌘R. Also with the window closed, which should come back
 - [ ] The terminal with a real agent for a day, and through an update of Sidestack
