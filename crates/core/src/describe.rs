@@ -1,14 +1,18 @@
 //! Facts in words, shared by the command and the window.
 
 use std::borrow::Borrow;
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
 
-use jiff::Timestamp;
+use jiff::civil::Date;
+use jiff::tz::TimeZone;
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 use crate::agents::{Agent, State};
 use crate::docs::Plan;
 use crate::facts::{Facts, Status};
-use crate::git::{Commit, Git};
-use crate::sessions::{Session, Tool};
+use crate::git::{COMMITS, Commit, Git};
+use crate::sessions::{Period, Session, Tool};
 
 impl Tool {
     pub fn label(self) -> &'static str {
@@ -171,36 +175,139 @@ pub fn history(facts: &Facts, now: Timestamp) -> Vec<(&'static str, Vec<String>)
     lists
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum Event<'a> {
-    Session(&'a Session),
-    Commit(&'a Commit),
+/// A day of a project's history. Everything in it is newest first.
+#[derive(Debug, Default)]
+pub struct Day<'a> {
+    pub title: String,
+    pub stints: Vec<Stint<'a>>,
+    /// Commits for which no session was found.
+    pub others: Vec<&'a Commit>,
 }
 
-/// Sessions and commits by how long ago they were, newest first. Sessions lead each group: a day may
-/// have dozens of commits.
-pub fn timeline(facts: &Facts, now: Timestamp) -> Vec<(String, Vec<Event<'_>>)> {
-    let sessions = facts.sessions.iter().map(|s| (s.ended, Event::Session(s)));
-    let commits = facts.git.iter().flat_map(|g| &g.commits).map(|c| (c.time, Event::Commit(c)));
-    let mut events: Vec<_> = sessions.chain(commits).collect();
-    events.sort_by_key(|(time, _)| std::cmp::Reverse(*time));
-    let day = |time: Timestamp| {
-        if now.as_second() - time.as_second() < 86_400 {
-            "Last 24 hours".to_owned()
-        } else {
-            ago(Some(time), now)
-        }
-    };
-    let mut days: Vec<(String, Vec<Event>)> = Vec::new();
-    for (time, event) in events {
-        let day = day(time);
-        match days.last_mut() {
-            Some((last, events)) if *last == day => events.push(event),
-            _ => days.push((day, vec![event])),
+/// What happened in a session on one day.
+#[derive(Debug)]
+pub struct Stint<'a> {
+    pub session: &'a Session,
+    pub commits: Vec<&'a Commit>,
+    /// Whether nothing happened in it on a later day.
+    pub is_latest: bool,
+    /// Whether a session above it was worked in at the same time.
+    is_parallel: bool,
+    periods: Vec<Period>,
+    hours: String,
+}
+
+impl<'a> Day<'a> {
+    fn stint(&mut self, session: &'a Session) -> &mut Stint<'a> {
+        let known = self.stints.iter().position(|stint| std::ptr::eq(stint.session, session));
+        let at = known.unwrap_or_else(|| {
+            self.stints.push(Stint {
+                session,
+                commits: Vec::new(),
+                is_latest: false,
+                is_parallel: false,
+                periods: Vec::new(),
+                hours: String::new(),
+            });
+            self.stints.len() - 1
+        });
+        &mut self.stints[at]
+    }
+}
+
+impl Stint<'_> {
+    /// The agent, and when it was at work.
+    pub fn about(&self) -> String {
+        let parallel = self.is_parallel.then_some("at the same time");
+        let parts = [self.session.tool.label(), &self.hours].into_iter().chain(parallel);
+        parts.filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" · ")
+    }
+
+    fn overlaps(&self, other: &Stint) -> bool {
+        // Shorter than a minute, it is no more than going from one to the other.
+        let long = |a: &Period, b: &Period| {
+            a.to.min(b.to).duration_since(a.from.max(b.from)) >= SignedDuration::from_mins(1)
+        };
+        self.periods.iter().any(|a| other.periods.iter().any(|b| long(a, b)))
+    }
+}
+
+/// The latest commits below the sessions that made them, by day, newest first. A session is there on
+/// each day it was worked in.
+pub fn timeline<'a>(facts: &'a Facts, now: &ZonedDateTime) -> Vec<Day<'a>> {
+    let zone = now.time_zone();
+    let mut days: BTreeMap<Date, Day> = BTreeMap::new();
+    for session in &facts.sessions {
+        for (date, period) in session.active.iter().flat_map(|period| by_day(*period, zone)) {
+            days.entry(date).or_default().stint(session).periods.push(period);
         }
     }
-    for (_, events) in &mut days {
-        events.sort_by_key(|event| matches!(event, Event::Commit(_)));
+    let mut commits: Vec<&Commit> =
+        facts.git.iter().flat_map(|git| git.commits.iter().chain(&git.unmerged)).collect();
+    commits.sort_by_key(|commit| Reverse(commit.authored));
+    commits.truncate(COMMITS);
+    for commit in commits {
+        let day = days.entry(commit.authored.to_zoned_datetime(zone.clone()).date()).or_default();
+        let mut makers = facts.sessions.iter().filter(|s| s.may_have_committed(commit.authored));
+        match (makers.next(), makers.next()) {
+            (Some(session), None) => day.stint(session).commits.push(commit),
+            // With two that fit, either could be wrong.
+            _ => day.others.push(commit),
+        }
     }
-    days
+
+    let mut seen: Vec<*const Session> = Vec::new();
+    let days = days.into_iter().rev().map(|(date, mut day)| {
+        day.title = day_title(date, now.date());
+        day.stints.sort_by_key(|stint| Reverse(stint.periods.iter().map(|period| period.to).max()));
+        for i in 0..day.stints.len() {
+            let (above, rest) = day.stints.split_at_mut(i);
+            let stint = &mut rest[0];
+            stint.is_parallel = above.iter().any(|other| other.overlaps(stint));
+            stint.is_latest = !seen.contains(&std::ptr::from_ref(stint.session));
+            seen.push(stint.session);
+            stint.hours = hours(&stint.periods, zone);
+        }
+        day
+    });
+    days.collect()
+}
+
+/// `period` in parts that each are within one day.
+fn by_day(period: Period, zone: &TimeZone) -> Vec<(Date, Period)> {
+    let mut parts = Vec::new();
+    let mut from = period.from;
+    loop {
+        let start = from.to_zoned_datetime(zone.clone());
+        let midnight = start.tomorrow().and_then(|next| next.start_of_day()).map(|next| next.timestamp());
+        match midnight {
+            Ok(midnight) if midnight < period.to => {
+                parts.push((start.date(), Period { from, to: midnight }));
+                from = midnight;
+            }
+            _ => {
+                parts.push((start.date(), Period { from, to: period.to }));
+                return parts;
+            }
+        }
+    }
+}
+
+fn day_title(date: Date, today: Date) -> String {
+    if date == today {
+        return "Today".into();
+    }
+    if today.yesterday().is_ok_and(|yesterday| yesterday == date) {
+        return "Yesterday".into();
+    }
+    let format = if date.year() == today.year() { "%A, %-d %B" } else { "%A, %-d %B %Y" };
+    date.strftime(format).to_string()
+}
+
+/// From the first to the last of `periods`, which are in order.
+fn hours(periods: &[Period], zone: &TimeZone) -> String {
+    let (Some(first), Some(last)) = (periods.first(), periods.last()) else { return String::new() };
+    let hour = |time: Timestamp| time.to_zoned_datetime(zone.clone()).strftime("%H:%M").to_string();
+    let (from, to) = (hour(first.from), hour(last.to));
+    if from == to { from } else { format!("{from}–{to}") }
 }

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -33,13 +34,19 @@ pub struct Git {
     pub last_commit: Option<Timestamp>,
     /// Latest commits on HEAD, without merges.
     pub commits: Vec<Commit>,
+    /// Latest commits that are only on other local branches, without merges.
+    pub unmerged: Vec<Commit>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Commit {
     pub hash: String,
     pub time: Timestamp,
+    /// When it was first made. Amending and rebasing change only `time`.
+    pub authored: Timestamp,
     pub subject: String,
+    /// The branch it is on, when HEAD doesn't have it.
+    pub branch: Option<String>,
 }
 
 /// Git facts of the repository rooted at `dir`, or `None` when it has none of its own.
@@ -69,19 +76,36 @@ pub fn read(dir: &Path) -> Result<Option<Git>> {
     git.last_commit = heads.lines().next().map(parse_time).transpose()?;
     let unpushed = run(dir, &["rev-list", "--count", "--branches", "--not", "--remotes"])?;
     git.unpushed = unpushed.trim().parse().context("unexpected `git rev-list` output")?;
-    let log = run(dir, &["log", "--no-merges", "-n", &COMMITS.to_string(), "--format=%h%x1f%ct%x1f%s"])?;
-    for line in log.lines() {
-        let mut parts = line.splitn(3, '\u{1f}');
-        let (Some(hash), Some(time), Some(subject)) = (parts.next(), parts.next(), parts.next()) else {
-            bail!("unexpected `git log` output");
-        };
-        git.commits.push(Commit {
-            hash: hash.into(),
-            time: parse_time(time)?,
-            subject: text::clean(subject),
-        });
+    git.commits = commits(dir, &["HEAD"])?;
+    if git.branches > 1 || git.branch.is_none() {
+        git.unmerged = commits(dir, &["--branches", "--not", "HEAD"])?;
+        // Rebasing leaves the old ones on their branch.
+        let made = |commit: &Commit| (commit.authored, commit.subject.clone());
+        let merged: HashSet<_> = git.commits.iter().map(made).collect();
+        git.unmerged.retain(|commit| !merged.contains(&made(commit)));
     }
     Ok(Some(git))
+}
+
+/// The latest commits that `which` leads to, without merges.
+fn commits(dir: &Path, which: &[&str]) -> Result<Vec<Commit>> {
+    let count = COMMITS.to_string();
+    let log = ["log", "--no-merges", "-n", &count, "--format=%h%x1f%ct%x1f%at%x1f%S%x1f%s"];
+    let log = run(dir, &[&log[..], which].concat())?;
+    let commit = |line: &str| {
+        let parts: Vec<&str> = line.splitn(5, '\u{1f}').collect();
+        let [hash, time, authored, branch, subject] = parts[..] else {
+            bail!("unexpected `git log` output");
+        };
+        Ok(Commit {
+            hash: hash.into(),
+            time: parse_time(time)?,
+            authored: parse_time(authored)?,
+            subject: text::clean(subject),
+            branch: (branch != "HEAD").then(|| text::clean(branch)),
+        })
+    };
+    log.lines().map(commit).collect()
 }
 
 /// When `path` was last committed, and how many commits came after that. `None` when it never was.

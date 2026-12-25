@@ -1,11 +1,11 @@
 //! The tabs of a project's page. A tab is only there when it has something to show.
 
+use jiff::tz::TimeZone;
 use rune::{El, Tx, col, el, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MissingImage, SegmentedControl, Spinner};
-use sidestack_core::describe::{Event, age, timeline};
+use sidestack_core::describe::{Stint, age, timeline};
 use sidestack_core::docs::{Part, Plan};
-use sidestack_core::git::COMMITS;
-use sidestack_core::sessions::Session;
+use sidestack_core::git::{COMMITS, Commit};
 use sidestack_core::{Facts, Status, text as plain};
 
 use crate::state::App;
@@ -212,29 +212,33 @@ fn history(s: &App, facts: &Facts, k: &Kit) -> El {
         body = body.child(section("Uncommitted", files, k).key("uncommitted"));
     }
     let open = s.open_sessions();
-    for (day, events) in timeline(facts, s.now) {
-        let rows = events.into_iter().map(|event| match event {
-            Event::Session(session) => {
-                let running = open.iter().any(|o| std::ptr::eq(*o, session));
-                self::session(session, running, k)
-            }
-            Event::Commit(commit) => {
-                let subject = paragraph(&commit.subject, k.c.text_muted, k);
-                line(subject, k.c.border_muted, k).child(small(&commit.hash, k))
-            }
+    for day in timeline(facts, &s.now.to_zoned_datetime(TimeZone::system())) {
+        let stints = day.stints.iter().map(|stint| {
+            let running = open.iter().any(|o| std::ptr::eq(*o, stint.session));
+            self::stint(stint, running, k)
         });
-        body = body.child(col().w_full().gap(8.0).child(small(&day, k)).children(rows).key(day));
+        let others = (!day.others.is_empty()).then(|| {
+            // Without any session, there was none to look for.
+            let title = (!facts.sessions.is_empty()).then(|| small("No session found", k));
+            col().w_full().gap(6.0).children(title).children(day.others.iter().map(|c| commit(c, k)))
+        });
+        let rows = col().w_full().gap(14.0).children(stints).children(others);
+        body = body.child(section(&day.title, vec![rows], k).key(day.title));
     }
-    if facts.git.as_ref().is_some_and(|g| g.commits.len() == COMMITS) {
+    if facts.git.as_ref().is_some_and(|g| g.commits.len() + g.unmerged.len() >= COMMITS) {
         body = body.child(small(&format!("Older commits than the latest {COMMITS} are not listed."), k));
     }
     body
 }
 
-fn session(session: &Session, running: bool, k: &Kit) -> El {
+/// A session with the commits it made that day.
+fn stint(stint: &Stint, running: bool, k: &Kit) -> El {
+    let session = stint.session;
     let title = paragraph(session.base_title().unwrap_or("untitled"), k.c.text_base, k);
-    let line = line(title, k.c.text_base, k).child(small(session.tool.label(), k));
-    match (&session.id, session.resume()) {
+    let title = col().gap(2.0).child(title).child(small(&stint.about(), k));
+    let line = line(title, k.c.text_base, k);
+    let line = match (&session.id, session.resume()) {
+        _ if !stint.is_latest => line,
         _ if running => line.child(small("open now", k)),
         (Some(id), Some(command)) => {
             let (dir, tool) = (session.cwd.clone(), session.tool);
@@ -246,7 +250,17 @@ fn session(session: &Session, running: bool, k: &Kit) -> El {
             line.child(button.key(format!("continue-{id}")))
         }
         _ => line.child(small("deleted", k)),
-    }
+    };
+    col().w_full().gap(6.0).child(line).children(stint.commits.iter().map(|c| commit(c, k)))
+}
+
+fn commit(commit: &Commit, k: &Kit) -> El {
+    let branch = commit.branch.as_ref().map(|branch| small(&format!("not merged, on {branch}"), k));
+    let subject = paragraph(&commit.subject, k.c.text_muted, k);
+    let subject = col().grow(1.0).min_w(0.0).gap(2.0).child(subject).children(branch);
+    // All as wide, so that the subjects line up.
+    let hash = small(&commit.hash, k).w(56.0);
+    row().w_full().items_center().gap(10.0).pl(20.0).child(hash).child(subject)
 }
 
 /// A dot, `content` and room for more at the end.

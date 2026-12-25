@@ -40,6 +40,9 @@ It is a new file that isn't committed, so you can change it first.
 
 A click on a link in a document or plan opens it: a page in the browser, a file of the project in nvim or in its tab.
 
+The History tab shows for each day which agent sessions you worked in and the commits they made. Other commits are under "No
+session found": yours, a script's, or those an agent made in a way Sidestack can't see.
+
 ## Tickets
 
 The Plan tab lists the tickets in a project's `TODO.md`. Adding the first one creates the file:
@@ -112,8 +115,9 @@ Asking for a README then sends the names of the project's files, how each one st
 that git ignores and hidden ones stay on your computer. What looks like a password or key is removed first, but that can miss
 some.
 
-Sidestack keeps the title, folder and times of each session in `~/Library/Application Support/sidestack`
-(`~/.local/share/sidestack` on Linux), because agents delete old sessions. It keeps nothing that was said in them.
+Sidestack keeps the title and folder of each session, and when it was worked in and may have made commits, in
+`~/Library/Application Support/sidestack` (`~/.local/share/sidestack` on Linux), because agents delete old sessions. It keeps
+nothing that was said in them.
 
 ## More
 

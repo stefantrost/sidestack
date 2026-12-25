@@ -12,7 +12,7 @@ use crate::agents::State;
 
 const TAIL: u64 = 1 << 16;
 /// Tools agents ask the user with.
-const ASKING: [&str; 2] = ["ask", "AskUserQuestion"];
+pub const ASKING: [&str; 2] = ["ask", "AskUserQuestion"];
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

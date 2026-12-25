@@ -77,6 +77,13 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       Each session's last requests and last message were kept for summaries. Now only `sidestack show --json` has them.
       Question: may they go? What agents have deleted since is only there, in `sessions.json` in the data folder.
       Answer: yes, and the old summaries too.
+- [ ] Show in History which session probably made a commit that none is found for
+      By the files: a session changed the same ones shortly before. Only a guess, so it says "probably". In a trial on
+      2026-12-25, this found 9 more of 36, but only 6 of 14 whose session was known (decision 44).
+      Question: may Sidestack store which files a session changed, and when? Decision 42 allows only title, folder and times.
+- [ ] Find the commits of opencode, Hermes and subagents in History
+      Only the calls in transcripts of Claude Code, omp and pi are read, so the others' commits have no session. What a
+      subagent does while its session waits for it is found.
 
 ## To try
 

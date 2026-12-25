@@ -12,10 +12,10 @@ use serde_json::{Value, json};
 use sidestack_core::agents::{self, Agent, State};
 use sidestack_core::arrangement::{Arrangement, Section};
 use sidestack_core::config::{Day, Provider, Reminder};
-use sidestack_core::describe::{Event, timeline};
+use sidestack_core::describe::timeline;
 use sidestack_core::git::{Commit, Git};
 use sidestack_core::reminder::{self, Log};
-use sidestack_core::sessions::Tool;
+use sidestack_core::sessions::{Session, Tool};
 use sidestack_core::{Config, Facts, Project, Sidestack, Status, describe, docs, facts, git, project};
 use tempfile::TempDir;
 
@@ -74,6 +74,17 @@ fn user(time: &str, text: &str) -> Value {
 
 fn agent(time: &str, text: &str) -> Value {
     json!({"type": "assistant", "timestamp": time, "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}})
+}
+
+/// An agent calls a tool of this name, and has its result at `until`.
+fn call(time: &str, until: &str, name: &str, input: &str) -> [Value; 2] {
+    let id = format!("{name} {time}");
+    let result = json!([{"type": "tool_result", "tool_use_id": id, "content": "ok"}]);
+    [
+        json!({"type": "assistant", "timestamp": time, "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": id, "name": name, "input": {"text": input}}]}}),
+        json!({"type": "user", "timestamp": until, "message": {"role": "user", "content": result}}),
+    ]
 }
 
 fn run_git(dir: &Path, args: &[&str]) {
@@ -507,31 +518,163 @@ fn documents_that_only_lead_to_another_are_left_out() {
 }
 
 #[test]
-fn the_timeline_groups_by_age_with_sessions_first() {
+fn the_timeline_shows_commits_below_the_session_that_made_them() {
     let world = World::new();
     world.write("Projects/personal/app/a.txt", "a");
-    let line = |time: &str| [user(time, "build it"), agent(time, "Built.")];
-    world.claude("personal/app", "old", &line("2026-01-01T10:00:00Z"));
-    world.claude("personal/app", "new", &line("2026-01-05T10:00:00Z"));
+    let login = [
+        &[user("2026-01-05T10:00:00Z", "add login")][..],
+        &call("2026-01-05T10:04:00.2Z", "2026-01-05T10:04:01Z", "Bash", "git commit -m both"),
+        &call("2026-01-05T10:05:00.7Z", "2026-01-05T10:05:02Z", "Bash", "git commit -m login"),
+        &[agent("2026-01-05T10:06:00Z", "Done.")],
+        // In Berlin, midnight is in between.
+        &[user("2026-01-06T22:50:00Z", "more"), agent("2026-01-06T23:10:00Z", "Done.")],
+    ];
+    world.claude("personal/app", "login", &login.concat());
+    let tax = [
+        &[user("2026-01-05T10:02:00Z", "add tax")][..],
+        &call("2026-01-05T10:04:00.4Z", "2026-01-05T10:04:01Z", "Bash", "git commit -m both"),
+        &call("2026-01-05T10:07:00Z", "2026-01-05T10:20:00Z", "AskUserQuestion", "Shall I commit?"),
+        &call("2026-01-05T10:21:00Z", "2026-01-05T10:21:01Z", "Bash", "./release --commit"),
+        &call("2026-01-05T10:21:30Z", "2026-01-05T10:21:40Z", "Bash", "cargo test"),
+        &[agent("2026-01-05T10:22:00Z", "Done.")],
+    ];
+    world.claude("personal/app", "tax", &tax.concat());
     let mut facts = world.facts("personal/app");
     let commit = |hash: &str, time: &str| Commit {
         hash: hash.into(),
-        time: time.parse().unwrap(),
+        time: "2026-01-07T09:00:00Z".parse().unwrap(),
+        authored: time.parse().unwrap(),
         subject: String::new(),
+        branch: None,
     };
-    let commits = vec![commit("later", "2026-01-05T11:00:00Z"), commit("today", "2026-01-09T12:00:00Z")];
-    facts.git = Some(Git { commits, ..Git::default() });
-    let days = timeline(&facts, "2026-01-09T13:00:00Z".parse().unwrap());
-    let name = |event: &Event| match event {
-        Event::Session(s) => s.id.clone().unwrap(),
-        Event::Commit(c) => c.hash.clone(),
+    let commits = vec![
+        commit("by-hand", "2026-01-05T10:21:35Z"),
+        commit("tax", "2026-01-05T10:21:00Z"),
+        commit("while-asked", "2026-01-05T10:10:00Z"),
+        commit("both", "2026-01-05T10:04:00Z"),
+        commit("old", "2025-12-31T10:00:00Z"),
+    ];
+    let unmerged = vec![commit("login", "2026-01-05T10:05:00Z")];
+    facts.git = Some(Git { commits, unmerged, ..Git::default() });
+
+    let now: ZonedDateTime = "2026-01-07T12:00:00+01:00[Europe/Berlin]".parse().unwrap();
+    let mut shown = Vec::new();
+    let hashes = |commits: &[&Commit]| -> String { commits.iter().map(|c| format!(" {}", c.hash)).collect() };
+    for day in timeline(&facts, &now) {
+        shown.push(day.title);
+        for stint in &day.stints {
+            let latest = if stint.is_latest { ", latest" } else { "" };
+            let id = stint.session.id.as_deref().unwrap();
+            shown.push(format!("{id}: {}{latest}:{}", stint.about(), hashes(&stint.commits)));
+        }
+        shown.push(format!("none:{}", hashes(&day.others)));
+    }
+    assert_eq!(
+        shown,
+        [
+            "Today",
+            "login: Claude Code · 00:00–00:10, latest:",
+            "none:",
+            "Yesterday",
+            "login: Claude Code · 23:50–00:00:",
+            "none:",
+            "Monday, 5 January",
+            "tax: Claude Code · 11:02–11:22, latest: tax",
+            "login: Claude Code · 11:00–11:06 · at the same time: login",
+            "none: by-hand while-asked both",
+            "Wednesday, 31 December 2025",
+            "none: old",
+        ]
+    );
+}
+
+#[test]
+fn a_fork_has_only_its_own_work() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let title = |t: &str| json!({"type": "custom-title", "customTitle": t});
+    let commit = |day: u8| {
+        let at = |time: &str| format!("2026-01-0{day}T{time}Z");
+        let [asks, answered] = call(&at("10:00:00"), &at("10:00:05"), "Bash", "git commit");
+        [user(&at("09:59:00"), "commit it"), asks, answered, agent(&at("10:01:00"), "Done.")]
     };
-    let days = days.iter().map(|(day, events)| {
-        let names: Vec<String> = events.iter().map(name).collect();
-        format!("{day}: {}", names.join(", "))
+    let copied = commit(1).map(|mut line| {
+        line["forkedFrom"] = json!({"sessionId": "first"});
+        line
     });
-    let days: Vec<String> = days.collect();
-    assert_eq!(days, ["Last 24 hours: today", "4 days ago: new, later", "8 days ago: old"]);
+    world.claude("personal/app", "first", &[&[title("Plan")][..], &commit(1)].concat());
+    let renamed = [&[title("Build")][..], &copied, &commit(2)].concat();
+    world.claude("personal/app", "renamed", &renamed);
+    // Shown as one with the first, so it has the work of both.
+    world.claude("personal/app", "same", &[&[title("Plan (fork)")][..], &copied, &commit(3)].concat());
+
+    // omp doesn't mark what it copies, but it is older than the session.
+    let omp = |began: &str, days: &[u8]| {
+        let cwd = world.dir.path().join("Projects/personal/app");
+        let head = json!({"type": "session", "cwd": cwd, "title": began, "timestamp": began});
+        let message =
+            |time: String, message: Value| json!({"type": "message", "timestamp": time, "message": message});
+        let mut lines = vec![head];
+        for day in days {
+            let at = |time: &str| format!("2026-01-0{day}T{time}Z");
+            let run = json!({"type": "toolCall", "id": at(""), "name": "bash", "arguments": {"command": "git commit"}});
+            lines.extend([
+                message(at("09:59:00"), json!({"role": "user", "content": "commit it"})),
+                message(at("10:00:00"), json!({"role": "assistant", "content": [run]})),
+                message(at("10:00:05"), json!({"role": "toolResult", "toolCallId": at(""), "content": []})),
+                message(
+                    at("10:01:00"),
+                    json!({"role": "assistant", "content": [{"type": "text", "text": "Done."}]}),
+                ),
+            ]);
+        }
+        lines.iter().map(|line| format!("{line}\n")).collect::<String>()
+    };
+    let folder = ".omp/agent/sessions/-Projects-personal-app";
+    world.write(&format!("{folder}/a_omp1.jsonl"), &omp("2026-01-04T09:00:00Z", &[4]));
+    world.write(&format!("{folder}/b_omp2.jsonl"), &omp("2026-01-05T09:00:00Z", &[4, 5]));
+
+    let sessions = world.facts("personal/app").sessions;
+    let made = |session: &Session| -> Vec<u8> {
+        let on = |day: &u8| format!("2026-01-0{day}T10:00:03Z").parse().unwrap();
+        (1..=5).filter(|day| session.may_have_committed(on(day))).collect()
+    };
+    let mut found: Vec<_> =
+        sessions.iter().map(|s| (s.id.as_deref().unwrap(), made(s), s.active.len())).collect();
+    found.sort();
+    let own = [("omp1", vec![4], 1), ("omp2", vec![5], 1), ("renamed", vec![2], 1), ("same", vec![1, 3], 2)];
+    assert_eq!(found, own);
+}
+
+#[test]
+fn commits_on_other_branches_are_known_and_keep_the_time_they_were_made() {
+    let world = World::new();
+    let dir = world.write("Projects/personal/app/a.txt", "a").parent().unwrap().to_owned();
+    let commit = |subject: &str, day: u8| {
+        let date = format!("--date=2026-01-0{day}T10:00:00Z");
+        run_git(&dir, &["commit", "--allow-empty", "-m", subject, &date]);
+    };
+    run_git(&dir, &["init", "-b", "main"]);
+    commit("first", 1);
+    commit("rebased", 2);
+    run_git(&dir, &["checkout", "-b", "tickets/one"]);
+    commit("on a branch", 3);
+    run_git(&dir, &["checkout", "main"]);
+    let unmerged = || world.facts("personal/app").git.unwrap().unmerged;
+    assert_eq!(unmerged().len(), 1);
+    // The branch still has the commit as it was before.
+    run_git(&dir, &["commit", "--allow-empty", "--amend", "--no-edit"]);
+    let of = |commits: &[Commit]| -> Vec<(String, String, Option<String>)> {
+        commits.iter().map(|c| (c.subject.clone(), c.authored.to_string(), c.branch.clone())).collect()
+    };
+    let known = |subject: &str, day: u8, branch: Option<&str>| {
+        (subject.to_owned(), format!("2026-01-0{day}T10:00:00Z"), branch.map(str::to_owned))
+    };
+    let git = world.facts("personal/app").git.unwrap();
+    assert_eq!(of(&git.commits), [known("rebased", 2, None), known("first", 1, None)]);
+    assert_eq!(of(&git.unmerged), [known("on a branch", 3, Some("tickets/one"))]);
+    run_git(&dir, &["merge", "--no-edit", "tickets/one"]);
+    assert_eq!(unmerged().len(), 0);
 }
 
 #[test]

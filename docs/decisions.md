@@ -222,3 +222,20 @@ loses the excerpts when it is read. The user's old summaries were deleted by han
 ## 43. The old terminal setting isn't accepted anymore (agent, 2026-12-25)
 Ends the last part of decision 37. Nothing has been released yet, so the user's settings file was the only one known to have
 it, and the line was taken out there. Any other file with `terminal` is refused with an error that names the setting.
+
+## 44. History puts commits below the session that made them (user, 2026-12-25)
+A commit belongs to a session when the agent was running a tool call that mentions "commit" at the second the commit was first
+made. That time survives amending and rebasing, the hash doesn't. When two sessions fit or none does, it says "No session
+found" instead of guessing. Of the calls, only the times are stored, as decision 42 asks.
+
+Tried on real transcripts: all 57 commits of this project had exactly one session. In another project 14 of 50 did, and no
+commit call was running for the other 36. Going by when a session was active would have given 22 of those to one.
+
+Not chosen:
+
+- A Git hook that notes the session, for agents that Sidestack starts. It is exact, but finds nothing more so far, and only new
+  commits. It would help when two agents commit in the same second. Git 2.54 takes one from the environment
+  (`hook.NAME.command`) and still runs the project's own.
+- A mark in the commit message: Sidestack doesn't write to projects (decision 2).
+- Bars or lanes for sessions at the same time. They hardly ever are, so words are enough.
+- Letting the user correct a match: no upkeep (decision 1).
