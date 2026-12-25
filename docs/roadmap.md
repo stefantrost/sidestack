@@ -383,7 +383,8 @@ Pointers: `crates/core/src/todo.rs` reads and changes the file, `app/src/tickets
 Found out:
 
 - The rule is in `~/.claude/CLAUDE.md`, which opencode reads too when it has none of its own, and in
-  `~/.omp/agent/AGENTS.md`, because omp reads no other tool's file. pi and Hermes don't have it.
+  `~/.omp/agent/AGENTS.md`, because omp reads no other tool's file. pi and Hermes don't have it. Since 2026-12-25, both files also
+  ask for `fix:` (decision 51), except where a project has written rules for commit messages: they count for all projects.
 - `claude`, `omp` and `pi` take the first message as an argument, opencode with `--prompt`, Hermes with `chat -q`. Claude
   Code, opencode and Hermes 1.1.0 send it at once and stay open, seen with a stand-in LLM. For omp and pi, their help says
   so. Hermes from before September 2026 answers and ends.
