@@ -52,6 +52,9 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 
 - The Ideas page is a prototype, installed for the user to judge: see milestone 11.
 
+- Milestone 12, installing on other Macs, is built except for what needs the user's certificate from Apple. No version is
+  released yet, so what `README.md` says about installing doesn't work so far.
+
 **Next:** the first ticket under Next in `TODO.md`. When there is none, ask the user. What only the user can try is under
 "To try" there: ask how it went, and tick what works.
 
@@ -390,6 +393,29 @@ tmux session of its own, `sidestack/ideas`.
 
 Not done, as it is a prototype: a change to the file shows only when the page is opened or the window comes to the front, the
 file's place can't be chosen, and the top bar icon has no "New idea…".
+
+## Milestone 12: install on other Macs
+
+After this, anybody with a Mac can install Sidestack with Homebrew or from a disk image, and find their way at the first start.
+
+- [x] The MIT license, and the licenses of everything built in
+- [x] The first start asks for folders and who writes summaries, and says which programs are missing
+- [x] The app brings the `sidestack` command
+- [x] One script builds the disk image, a workflow publishes it for a tag, and a cask installs it
+- [ ] Signed and checked by Apple: needs the user's certificate
+- [ ] A first release, installed from GitHub on a Mac that never had Sidestack
+
+Done when: somebody else has installed it and sees their projects.
+
+Pointers: `docs/releasing.md`, `scripts/release.sh`, `app/src/welcome.rs`.
+
+Found out (2026-12-25):
+
+- Without Apple's developer tools, a Mac's `git` opens a window at every call that offers to install them. `xcode-select -p`
+  tells without one.
+- In zsh, `exec` of a missing program ends the shell, so its message is gone. Hence `nvim ideas.md && exit`.
+- What Homebrew installs is in quarantine: macOS holds back an unsigned command from there without a word in the terminal.
+- To see the first start, give the app an empty `HOME`. `sandbox-exec` hides programs, but then `ps` doesn't run either.
 
 ## Known problems
 

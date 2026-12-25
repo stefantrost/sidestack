@@ -1,27 +1,36 @@
 #!/bin/sh
-# Builds target/Sidestack.app, signed for this Mac only. Needs Xcode for the icon.
+# Builds target/Sidestack.app, with the window and the `sidestack` command. Needs Xcode for the icon.
+# It is signed for this Mac only, unless SIGN_IDENTITY names a certificate.
 # With --install, also copies it to /Applications, closing the running copy before and opening it after.
 set -eu
 cd "$(dirname "$0")/.."
 
 installed=/Applications/Sidestack.app
-running() { pgrep -qf "^$installed/Contents/MacOS/"; }
+running() { pgrep -qf "^$installed/Contents/MacOS/sidestack-app"; }
 
 scripts/zig.sh
-cargo build --release -p sidestack-app
+cargo build --release --locked -p sidestack-app -p sidestack
 version=$(cargo pkgid -p sidestack-app | sed 's/.*[#@]//')
 
 app=target/Sidestack.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp target/release/sidestack-app "$app/Contents/MacOS/"
+cp target/release/sidestack-app target/release/sidestack "$app/Contents/MacOS/"
 sed "s/VERSION/$version/" app/macos/Info.plist > "$app/Contents/Info.plist"
+scripts/notices.sh > "$app/Contents/Resources/Licenses.txt"
 # actool reports errors on stdout, as a property list.
 xcrun actool app/macos/Sidestack.icon --compile "$app/Contents/Resources" --app-icon Sidestack \
     --platform macosx --minimum-deployment-target 13.0 \
     --output-partial-info-plist target/icon.plist > target/icon.log || { cat target/icon.log; exit 1; }
 [ -f "$app/Contents/Resources/Sidestack.icns" ] || { cat target/icon.log; exit 1; }
-codesign --force --sign - "$app"
+
+# The hardened runtime, which Apple asks for, is always on, so that what it forbids shows here first.
+identity=${SIGN_IDENTITY:--}
+[ "$identity" = - ] && time=--timestamp=none || time=--timestamp
+sign() { codesign --force --options runtime $time --sign "$identity" "$@"; }
+sign --identifier de.techscene.sidestack.command "$app/Contents/MacOS/sidestack"
+sign "$app"
+codesign --verify --strict --deep "$app"
 echo "Built $app"
 
 if [ "${1:-}" = --install ]; then

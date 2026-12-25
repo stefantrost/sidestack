@@ -34,26 +34,26 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [ ] Answer a ticket's question in the Plan tab, without opening the file
 - [ ] Scroll to the heading when a link in a README leads to one, as in a table of contents
       Those links are plain text now, because Rune's Markdown has nothing to scroll to at a heading.
-- [ ] Add the MIT license
+- [x] Add the MIT license
       `LICENSE`, and `license` in each `Cargo.toml`. Packages also need the notices of what is in them: Rune, Ghostty's engine,
       the fonts and the other crates.
-- [ ] Ask for a folder on the first start
+- [x] Ask for a folder on the first start
       The default folders in `crates/core/src/config.rs` are the user's own, so anybody else only sees "No projects found."
       The user's config has no `folders`: write those three into it before changing the default, or their projects disappear.
-- [ ] Let the user choose on the first start who writes summaries: Claude, a local model or nobody
+- [x] Let the user choose on the first start who writes summaries: Claude, a local model or nobody
       The default is a model at `localhost:1234`, which hardly anybody has. Nothing may leave the computer without a choice.
-- [ ] Say so when git or nvim isn't installed
+- [x] Say so when git or nvim isn't installed
       `tmux.rs` does it for tmux. nvim is typed into a shell without looking for it first.
-- [ ] Put the `sidestack` command into the Mac app
+- [x] Put the `sidestack` command into the Mac app
       `scripts/bundle.sh` only packs the window. Homebrew can link the command from inside the bundle.
 - [ ] Sign the Mac app with a Developer ID, notarize it and pack it as a `.dmg`
-      Needs the hardened runtime. Sign the command first, then the bundle. Apple silicon only.
-      Question: is there a "Developer ID Application" certificate on this Mac? It needs the Apple Developer Program, which
-      only the user can join.
+      `scripts/release.sh` does all of it. Tried with `--trial`, so without a certificate and without Apple's check.
+      Question: are the five secrets from `docs/releasing.md` on GitHub? Only the user can get them from Apple.
 - [ ] Build releases with GitHub Actions from a tag
-      There are no tags yet, and the version is still 0.1.0. Start with the signed `.dmg`. The icon needs Xcode.
+      The workflow is written but has never run. Needs the secrets, and the user's word before the first tag is pushed.
 - [ ] Install on a Mac with Homebrew, from a tap of our own
-      The app, the command and tmux. Needs a release first.
+      `Casks/sidestack.rb` in this repository. It installed a trial `.dmg` from a local copy of the tap on 2026-12-25. Try it
+      from GitHub once there is a release.
 - [ ] Build and test on Linux
       `scripts/zig.sh` only knows Macs with Apple silicon, and `app/tests/e2e.rs` only runs on macOS. Rune's own tests install
       `mesa-vulkan-drivers libvulkan1 libxkbcommon-dev libwayland-dev` first.
@@ -68,7 +68,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       It isn't always installed. `folders` in `crates/core/src/terminals.rs` can read `/proc/PID/cwd` there.
 - [ ] Make icons and wording fit Linux
       The tray icon is black, also on a dark panel. The app icon is only there for Macs. `icon_font` in
-      `app/src/terminal/mod.rs` only looks in a Mac's folders. Some texts name ⌘, System Settings or `brew`.
+      `app/src/terminal/mod.rs` only looks in a Mac's folders. Some texts name ⌘, System Settings, `brew` or `xcode-select`.
 - [ ] Pack a `.deb` with `cargo-deb`
       The window, the command, a desktop entry named like the app's id, and the icon. It must name git, tmux and the libraries
       Rune loads while it runs, which no tool finds by itself: Vulkan, Wayland, xcb and xkbcommon. Build it on the oldest

@@ -6,16 +6,33 @@ current state, what happened last and what's next, each with its sources.
 It uses git, READMEs and plans, and sessions from Claude Code, omp, pi, opencode and Hermes. It only reads them, except for
 `TODO.md`, where you can keep tickets.
 
+## Install
+
+On a Mac with Apple silicon and macOS 13 or later, with [Homebrew](https://brew.sh):
+
+    brew tap stefantrost/sidestack https://github.com/stefantrost/sidestack
+    brew install --cask stefantrost/sidestack/sidestack
+
+That also installs the `sidestack` command and tmux, which the app needs. `brew upgrade` updates it.
+
+Or download the `.dmg` from the [releases](https://github.com/stefantrost/sidestack/releases) and drag Sidestack to
+Applications. Then install tmux yourself. The command is in the app: `Sidestack.app/Contents/MacOS/sidestack`.
+
+At the first start, Sidestack asks which folders your projects are in and who should write summaries. Files open in
+[nvim](https://neovim.io), if you have it.
+
+To build it yourself, you need Xcode and Rust. `scripts/bundle.sh --install` builds the app, copies it to Applications and
+opens it. The first time, it downloads Zig into `.zig`, to build the terminal.
+
 ## Use
 
-    cargo run --release -- list                  # all projects, most recently active first
-    cargo run --release -- show my-app           # one project, with a summary
-    cargo run --release -- show my-app --facts   # the same without the LLM
-    cargo run --release -p sidestack-app         # the window; run scripts/zig.sh once before
-
-`scripts/bundle.sh --install` builds the window as a Mac app, copies it to Applications and opens it. It needs Xcode, and
-downloads Zig into `.zig` the first time, to build the terminal.
 The app keeps an icon in the top bar when its window is closed. Quit it from there or with ⌘Q.
+
+The command shows the same in a terminal:
+
+    sidestack list                  # all projects, most recently active first
+    sidestack show my-app           # one project, with a summary
+    sidestack show my-app --facts   # the same without the LLM
 
 In the window, ⌘R reads your projects again. It also does that when you switch back to it.
 
@@ -56,10 +73,10 @@ In the app, ⌘, opens the settings. They are kept in `~/.config/sidestack/confi
 edit by hand; the app reads it when it starts. These are the defaults:
 
     {
-      "folders": ["~/Projects/personal", "~/Projects/playground", "~/Projects/techscene"],
+      "folders": [],
       "projects": [],
       "llm": {
-        "provider": "openai",
+        "provider": "none",
         "base_url": "http://localhost:1234/v1",
         "model": "qwen/qwen3.6-35b-a3b",
         "reasoning_effort": "none",
@@ -84,6 +101,9 @@ group or right-click them. Projects without a group are listed by the folder the
 
 **+** above the list adds a group or creates a new project: an empty folder with the name and in the place you choose.
 
+Nobody writes summaries until you choose someone in the settings. `"provider": "openai"` is a model on your computer, at
+`base_url`, for example in LM Studio.
+
 To have Claude write the summaries with your Claude
 Code login (never with an API key), set `"provider": "claude-code"`, `"model": "claude-sonnet-5-6"` and `"allow_remote": true`.
 Summaries then send session excerpts, commit messages, names of uncommitted files, plans and docs to
@@ -98,3 +118,7 @@ Sidestack keeps summaries and short session excerpts in `~/Library/Application S
 - [Roadmap](docs/roadmap.md): goal, current state and how each part was built
 - [Decisions](docs/decisions.md): what was decided and why
 - [AGENTS.md](AGENTS.md): how to work on the code
+- [Releasing](docs/releasing.md): how a new version gets to other Macs
+
+Sidestack is under the [MIT license](LICENSE). The licenses of what is built into the app are in
+`Sidestack.app/Contents/Resources/Licenses.txt`.

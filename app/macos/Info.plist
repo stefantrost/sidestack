@@ -28,5 +28,7 @@
   <string>13.0</string>
   <key>NSHighResolutionCapable</key>
   <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>© 2026 Stefan Trost. MIT license.</string>
 </dict>
 </plist>

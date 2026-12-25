@@ -38,7 +38,7 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 - `crates/core`: everything Sidestack knows and does. No UI, no Rune. Wording shared by both front ends is in `describe.rs`.
 - `crates/cli`: the `sidestack` command. Prints what the core returns.
 - `app`: the window, built with Rune. `state.rs` runs slow work in the background; `view.rs`, `sidebar.rs` and `tabs.rs` draw.
-  `app/macos` and `scripts/bundle.sh` make it a Mac app. `terminal/` is the terminal tab, on Ghostty's engine.
+  `app/macos` and `scripts/bundle.sh` make it a Mac app, `docs/releasing.md` publishes it. `terminal/` is the terminal tab.
 - `crates/core/tests/traces.rs`: tests on real files, repositories and stand-in LLMs. Copy from it for new ones.
 - `app/tests/e2e.rs`: starts the real app without a screen, clicks, and checks which commands it runs.
 
@@ -56,4 +56,4 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 - `sidestack show` without `--facts`, and the summary buttons in the app, send the user's data to Claude and
   use up their limit. For testing, use `--facts` or a stand-in LLM as the tests do.
 - Changing login items or notifications.
-- Pushing, adding a remote, or updating Rune.
+- Pushing, also a tag, which publishes a release. Adding a remote, or updating Rune.

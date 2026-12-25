@@ -1,0 +1,54 @@
+# Builds, signs and publishes the version that a tag like v0.2.0 names. See docs/releasing.md.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compare the tag with the version
+        run: |
+          version=$(cargo pkgid -p sidestack-app | sed 's/.*[#@]//')
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "Cargo.toml says $version."; exit 1; }
+          echo "version=$version" >> "$GITHUB_ENV"
+      - name: Unpack the certificate and the key
+        env:
+          CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+        run: |
+          keychain=$RUNNER_TEMP/release.keychain-db
+          password=$(uuidgen)
+          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          echo "$NOTARY_KEY" > "$RUNNER_TEMP/notary.p8"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -P "$CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+      - name: Build
+        env:
+          SIGN_IDENTITY: Developer ID Application
+          NOTARY_KEY: ${{ runner.temp }}/notary.p8
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: scripts/release.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "target/Sidestack-$version.dmg" --verify-tag --generate-notes
+      - name: Tell Homebrew
+        run: |
+          sum=$(shasum -a 256 "target/Sidestack-$version.dmg" | cut -d ' ' -f 1)
+          git fetch origin main
+          git switch --force-create main origin/main
+          scripts/cask.sh "$version" "$sum"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit --message "Offer version $version with Homebrew" Casks/sidestack.rb
+          git push origin main

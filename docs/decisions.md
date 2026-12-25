@@ -188,3 +188,19 @@ asked for after every update.
 Agents are still found in any terminal by process (decision 16), so that none is started twice, but only those in tmux can be
 shown. Tern isn't asked for its list anymore, so agents in its own chat, which have no terminal, are missing. Config files
 from before may still name a terminal: it is ignored, because refusing it would keep the app from starting.
+
+## 38. Nothing is set until the first start asks (user agreed, 2026-12-25)
+Changes the defaults in decisions 8 and 26. Three folders of the user's and a local model that hardly anybody runs made no
+sense for others. Now no folder is read and nobody writes summaries until the user says so. With nobody, stored summaries are
+hidden, because they would only get older. The page for it is made of the same parts as the settings, and is back when the last
+folder is removed.
+
+## 39. Our own scripts also make the release (agent, 2026-12-25)
+Decision 12 left this open. `rune bundle` can sign and pack for a Mac too, but has no place for a second program such as the
+`sidestack` command, and would be one more tool to build. `scripts/release.sh` needs little more than Apple's own tools. Local
+builds run under the same restrictions as signed ones, so that what they forbid shows early.
+
+## 40. The Homebrew cask is in this repository (agent, 2026-12-25)
+Homebrew's own list wants apps that are widely known. A repository `homebrew-tap` would save users one line, but the release
+workflow would need a key for it. Here it needs none, and the version in the cask is changed with a commit to `main`. Updates
+come with `brew upgrade`; Sidestack doesn't look for them itself.
