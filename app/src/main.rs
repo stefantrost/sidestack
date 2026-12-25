@@ -109,47 +109,52 @@ fn main() {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
     use std::{fs, thread};
 
+    use anyhow::Result;
     use rune::{Env, Key, Mods, Runtime, TrayItem};
     use serde_json::{Value, json};
-    use sidestack_core::agents::{Agent, Place, State};
+    use sidestack_core::Config;
+    use sidestack_core::agents::{Agent, State};
     use sidestack_core::config::{Day, Provider};
     use sidestack_core::sessions::Tool;
-    use sidestack_core::{Config, Terminal};
     use tempfile::TempDir;
     use terminal::Screen;
 
-    /// What the windows of all tests opened: terminal, folder and command.
-    static OPENED: Mutex<Vec<(Terminal, PathBuf, Option<String>)>> = Mutex::new(Vec::new());
+    /// What the windows of all tests opened: session, folder and command.
+    static OPENED: Mutex<Vec<(String, PathBuf, Option<String>)>> = Mutex::new(Vec::new());
+
+    /// Notes what was opened, under a session of its own.
+    fn record(dir: &Path, command: Option<&str>) -> Result<String> {
+        let mut all = OPENED.lock().unwrap();
+        let session = format!("session {}", all.len());
+        all.push((session.clone(), dir.to_owned(), command.map(str::to_owned)));
+        Ok(session)
+    }
 
     /// An agent runs in alpha while the data folder has a file `agent`.
     const RECORD: Outside = Outside {
-        terminals: || Terminal::ALL.to_vec(),
         tools: || vec![Tool::Omp, Tool::Hermes],
-        open: |terminal, _, dir, command| {
-            OPENED.lock().unwrap().push((terminal, dir.to_owned(), command.map(str::to_owned)));
-            Ok(None)
-        },
+        open: |_, dir, command| record(dir, command),
+        // The user's own tmux stays out of this.
+        attach: |_| vec!["/bin/cat".into()],
         agents: |sidestack| {
             let agent = Agent {
                 project: "playground/alpha".into(),
-                tool: Some(Tool::Claude),
+                tool: Tool::Claude,
                 state: State::Waiting,
                 since: None,
                 cwd: sidestack.data().into(),
-                place: Place::Tern(7),
+                pid: 7,
+                tty: "ttys007".into(),
             };
             Ok(sidestack.data().join("agent").exists().then_some(agent).into_iter().collect())
         },
-        go_to: |agent, terminal| {
-            OPENED.lock().unwrap().push((terminal, agent.cwd.clone(), Some("go to".into())));
-            Ok(None)
-        },
+        go_to: |agent| record(&agent.cwd, Some("go to")),
         programs: Vec::new,
         browse: |_| Ok(()),
         notify: None,
@@ -237,7 +242,7 @@ mod tests {
         }
 
         /// Chooses from a menu, up to its end: while it fades out, the page can't be read.
-        fn choose_and_open(&mut self, menu: &str, item: &str) -> (Terminal, String, Option<String>) {
+        fn choose_and_open(&mut self, menu: &str, item: &str) -> (String, Option<String>) {
             self.click(&format!("{menu}-trigger"));
             let opened = self.click_and_open(item);
             for _ in 0..60 {
@@ -248,11 +253,11 @@ mod tests {
         }
 
         /// What this window opened, with folders below its home.
-        fn opened(&self) -> Vec<(Terminal, String, Option<String>)> {
+        fn opened(&self) -> Vec<(String, String, Option<String>)> {
             let all = OPENED.lock().unwrap();
-            let here = all.iter().filter_map(|(terminal, dir, command)| {
+            let here = all.iter().filter_map(|(session, dir, command)| {
                 let dir = dir.strip_prefix(self.home.path()).ok()?;
-                Some((*terminal, dir.to_str()?.to_owned(), command.clone()))
+                Some((session.clone(), dir.to_str()?.to_owned(), command.clone()))
             });
             here.collect()
         }
@@ -262,7 +267,8 @@ mod tests {
             Some(format!("{command} {flag} '{}'", self.home.path().join("data/ticket-rules.md").display()))
         }
 
-        fn click_and_open(&mut self, key: &str) -> (Terminal, String, Option<String>) {
+        /// The folder and command that a click opened, once the window shows them in its terminal.
+        fn click_and_open(&mut self, key: &str) -> (String, Option<String>) {
             let before = self.opened().len();
             self.click(key);
             let start = Instant::now();
@@ -270,7 +276,9 @@ mod tests {
                 assert!(start.elapsed() < Duration::from_secs(20), "{key} opened nothing");
                 thread::sleep(Duration::from_millis(5));
             }
-            self.opened().pop().unwrap()
+            let (session, folder, command) = self.opened().pop().unwrap();
+            self.until("its terminal", |s| s.screen.as_ref().is_some_and(|screen| screen.session == session));
+            (folder, command)
         }
 
         /// Lets menus and fields appear or fade.
@@ -379,7 +387,7 @@ mod tests {
         assert!(window.rt.state.error.is_none());
         let opened = window.click_and_open("docs/a%20guide.md#start");
         let nvim = Some("nvim -- 'docs/a guide.md'".into());
-        assert_eq!(opened, (Terminal::Tern, "Projects/playground/alpha".into(), nvim));
+        assert_eq!(opened, ("Projects/playground/alpha".into(), nvim));
         assert_eq!(*PAGES.lock().unwrap(), ["https://a.dev/1", "https://a.dev/2"]);
     }
 
@@ -438,15 +446,13 @@ mod tests {
     }
 
     #[test]
-    fn projects_open_in_the_chosen_terminal() {
+    fn a_shell_and_nvim_open_in_the_terminal_tab() {
         let mut window = Window::open(REPLY, RECORD);
         window.click("personal/zeta");
         let zeta = || "Projects/personal/zeta".to_owned();
-        assert_eq!(window.click_and_open("open-terminal"), (Terminal::Tern, zeta(), None));
-        window.click(&format!("{}-trigger", view::TERMINAL));
-        window.click(&format!("{}-option-Ghostty", view::TERMINAL));
-        assert_eq!(saved(&window)["terminal"], "ghostty");
-        assert_eq!(window.click_and_open("edit"), (Terminal::Ghostty, zeta(), Some("nvim .".into())));
+        assert_eq!(window.click_and_open("open-terminal"), (zeta(), None));
+        assert!(window.rt.state.tab == tabs::Tab::Terminal);
+        assert_eq!(window.click_and_open("edit"), (zeta(), Some("nvim .".into())));
         assert!(window.rt.find("browse").is_none(), "without a remote there is no page");
     }
 
@@ -456,10 +462,10 @@ mod tests {
         window.click("playground/alpha");
         let alpha = || "Projects/playground/alpha".to_owned();
         assert!(window.shows("Start omp") && window.rt.find("tab-history").is_none());
-        let omp = (Terminal::Tern, alpha(), window.with_rules("omp", "--append-system-prompt"));
+        let omp = (alpha(), window.with_rules("omp", "--append-system-prompt"));
         assert_eq!(window.click_and_open("resume"), omp);
         assert_eq!(window.choose_and_open("new-session", "new-omp"), omp);
-        let hermes = (Terminal::Tern, alpha(), Some("hermes".into()));
+        let hermes = (alpha(), Some("hermes".into()));
         assert_eq!(window.choose_and_open("new-session", "new-hermes"), hermes);
 
         let home = window.home.path().to_owned();
@@ -477,7 +483,7 @@ mod tests {
         window.until("the session", |s| s.project().is_some_and(|f| !f.sessions.is_empty()));
         assert!(window.shows("Continue in Claude Code"));
         let resume = window.with_rules("claude --resume 11aa-22", "--append-system-prompt-file");
-        let resume = (Terminal::Tern, alpha() + "/sub", resume);
+        let resume = (alpha() + "/sub", resume);
         assert_eq!(window.click_and_open("resume"), resume);
 
         fs::create_dir_all(home.join("data")).unwrap();
@@ -485,7 +491,7 @@ mod tests {
         window.rt.state.scan();
         window.until("the agent", |s| !s.agents.is_empty());
         assert!(window.shows("Go to Claude Code"));
-        assert_eq!(window.click_and_open("resume"), (Terminal::Tern, "data".into(), Some("go to".into())));
+        assert_eq!(window.click_and_open("resume"), ("data".into(), Some("go to".into())));
         // The agent runs in another folder, so the session isn't the one it has open.
         window.click("tab-history");
         assert_eq!(window.click_and_open("continue-11aa-22"), resume);
@@ -534,25 +540,25 @@ mod tests {
     #[test]
     fn a_question_is_marked_until_the_user_goes_on_in_another_session() {
         let agents = |_: &Sidestack| {
-            let agent = |state, pane| Agent {
+            let agent = |state, pid| Agent {
                 project: "playground/alpha".into(),
-                tool: Some(Tool::Omp),
+                tool: Tool::Omp,
                 state,
                 since: Some("2026-01-01T10:00:00Z".parse().unwrap()),
                 cwd: "/".into(),
-                place: Place::Tern(pane),
+                pid,
+                tty: format!("ttys00{pid}"),
             };
             Ok(vec![agent(State::Asked, 1), agent(State::Working, 2)])
         };
-        let go_to = |agent: &Agent, terminal| {
-            let Place::Tern(pane) = agent.place else { unreachable!() };
-            OPENED.lock().unwrap().push((terminal, agent.cwd.clone(), Some(format!("asked {pane}"))));
-            Ok(None)
-        };
-        let mut window = Window::open(REPLY, Outside { agents, go_to, ..RECORD });
-        let went_to = |pane: u32| {
+        let go_to = |agent: &Agent| record(&agent.cwd, Some(&format!("asked {}", agent.pid)));
+        // Something else each time, so that every look asks for the agents: these keep no notes to read.
+        static PROGRAM: AtomicUsize = AtomicUsize::new(0);
+        let programs = || vec![("main".into(), PROGRAM.fetch_add(1, Ordering::SeqCst).to_string())];
+        let mut window = Window::open(REPLY, Outside { agents, go_to, programs, ..RECORD });
+        let went_to = |pid: u32| {
             let all = OPENED.lock().unwrap();
-            all.iter().any(|(.., command)| *command == Some(format!("asked {pane}")))
+            all.iter().any(|(.., command)| *command == Some(format!("asked {pid}")))
         };
         window.click("playground/alpha");
         window.until("the agents", |s| s.agents.len() == 2);
@@ -891,10 +897,9 @@ mod tests {
         window.press(Key::Escape);
         assert!(window.rt.state.editing.is_none() && text().contains("- [ ] Maps\n"));
 
-        assert_eq!(
-            window.click_and_open("edit-ideas"),
-            (Terminal::Tern, "data".into(), Some("nvim ideas.md".into()))
-        );
+        assert_eq!(window.click_and_open("edit-ideas"), ("data".into(), Some("exec nvim ideas.md".into())));
+        assert!(window.rt.find("tick-Chess").is_none(), "nvim takes the place of the list");
+        window.click("edit-ideas");
         // A scan leaves the page as it is.
         window.rt.state.scan();
         window.until("the last look to end", |s| !s.is_looking());
@@ -932,7 +937,7 @@ mod tests {
             window.shows("does the first ticket that isn't waiting for you")
                 && window.shows("Waiting for you.")
         );
-        let (_, folder, command) = window.click_and_open("start-ticket");
+        let (folder, command) = window.click_and_open("start-ticket");
         assert_eq!(folder, "Projects/playground/alpha");
         let command = command.unwrap();
         assert!(
@@ -944,12 +949,15 @@ mod tests {
             "{command}"
         );
         fs::write(alpha.join("TODO.md"), list.replace("how?", "how?\n  Answer: so.")).unwrap();
-        let (.., command) = window.click_and_open("start-ticket");
+        window.click("tab-plan");
+        let (_, command) = window.click_and_open("start-ticket");
         assert!(command.unwrap().contains("\"parked\""), "it was answered");
+        window.click("tab-plan");
         window.settle();
-        assert!(!window.shows("aiting for you"));
-        let opened = window.click_and_open("edit-TODO.md");
-        assert_eq!(opened.2.as_deref(), Some("nvim -- 'TODO.md'"));
+        assert!(window.shows("parked") && !window.shows("aiting for you"));
+        let (_, command) = window.click_and_open("edit-TODO.md");
+        assert_eq!(command.as_deref(), Some("nvim -- 'TODO.md'"));
+        window.click("tab-plan");
 
         fs::create_dir_all(window.home.path().join("data")).unwrap();
         fs::write(window.home.path().join("data/agent"), "").unwrap();
@@ -997,7 +1005,7 @@ mod tests {
     #[test]
     fn a_terminal_that_does_not_open_is_reported() {
         let mut window =
-            Window::open(REPLY, Outside { open: |_, _, _, _| Err(anyhow::anyhow!("no such app")), ..RECORD });
+            Window::open(REPLY, Outside { open: |_, _, _| Err(anyhow::anyhow!("no such app")), ..RECORD });
         window.click("open-terminal");
         window.until("the error", |s| s.error.is_some());
         assert!(window.shows("no such app"));

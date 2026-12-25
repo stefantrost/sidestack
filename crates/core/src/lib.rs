@@ -35,7 +35,6 @@ pub use config::Config;
 pub use facts::{Facts, Status};
 pub use project::{Places, Project};
 pub use summary::{Briefing, Stored};
-pub use terminals::Terminal;
 use todo::{Change, Ticket};
 
 #[derive(Clone)]

@@ -40,44 +40,30 @@ pub enum State {
 pub struct Agent {
     /// Key of the project it runs in.
     pub project: String,
-    /// `None` for an agent Sidestack doesn't know.
-    pub tool: Option<Tool>,
+    pub tool: Tool,
     pub state: State,
     /// When it got into this state.
     pub since: Option<Timestamp>,
     pub cwd: PathBuf,
-    pub place: Place,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Place {
-    /// A block in Tern, by id.
-    Tern(u64),
-    Process {
-        pid: u32,
-        /// Without `/dev/`.
-        tty: String,
-    },
+    pub pid: u32,
+    /// The terminal it runs in, without `/dev/`.
+    pub tty: String,
 }
 
 /// Agents in the user's projects, those that need the user first.
 pub fn find(home: &Path, places: &Places) -> Result<Vec<Agent>> {
-    let processes = Processes::read()?;
-    let blocks = terminals::tern_agents();
-    let found = processes.agents(&blocks.iter().map(|b| b.pid).collect::<Vec<_>>());
+    let found = Processes::read()?.agents();
     let folders = terminals::folders(&found.iter().map(|(pid, ..)| *pid).collect::<Vec<_>>());
     let state = |tool, pid, tty: &str, cwd: &Path| doing(home, tool, pid, tty, cwd);
-    Ok(combine(places, blocks, found, &folders, state))
+    Ok(combine(places, found, &folders, state))
 }
 
 /// What `agents` are doing by now. Starts no program, unlike [`find`], but can't tell who came or
-/// went. Those in Tern stay as they were, because only Tern knows.
+/// went.
 pub fn look(home: &Path, mut agents: Vec<Agent>) -> Vec<Agent> {
     for agent in &mut agents {
-        if let (Place::Process { pid, tty }, Some(tool)) = (&agent.place, agent.tool) {
-            let doing = doing(home, tool, *pid, tty, &agent.cwd);
-            (agent.state, agent.since) = doing.unwrap_or((State::Unknown, None));
-        }
+        let doing = doing(home, agent.tool, agent.pid, &agent.tty, &agent.cwd);
+        (agent.state, agent.since) = doing.unwrap_or((State::Unknown, None));
     }
     sort(&mut agents);
     agents
@@ -105,7 +91,7 @@ fn sort(agents: &mut [Agent]) {
 /// What an agent is doing, and since when.
 type Doing = (State, Option<Timestamp>);
 
-/// What an agent outside of Tern's own chat is doing, from the notes it keeps.
+/// What an agent is doing, from the notes it keeps.
 fn doing(home: &Path, tool: Tool, pid: u32, tty: &str, cwd: &Path) -> Option<Doing> {
     match tool {
         Tool::Claude => claude(home, pid, cwd),
@@ -146,61 +132,6 @@ fn after(transcript: &Path) -> Doing {
     }
 }
 
-/// What Tern says about an agent in one of its blocks.
-#[derive(Debug, Deserialize)]
-pub struct Block {
-    pane: u64,
-    /// The program the block was opened with, often a shell the agent was started from.
-    #[serde(default)]
-    pid: Option<u32>,
-    cwd: PathBuf,
-    #[serde(default)]
-    state: Option<String>,
-    #[serde(default)]
-    omp_session_file: Option<PathBuf>,
-    #[serde(default)]
-    last_message: Option<String>,
-    #[serde(default)]
-    agent_command: Option<String>,
-    #[serde(default)]
-    command: Option<String>,
-    #[serde(default)]
-    running: Option<Running>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Running {
-    line: String,
-}
-
-impl Block {
-    fn tool(&self) -> Option<Tool> {
-        if self.omp_session_file.is_some() {
-            return Some(Tool::Omp);
-        }
-        let lines = [&self.agent_command, &self.command].into_iter().flatten();
-        lines.chain(self.running.as_ref().map(|r| &r.line)).find_map(|line| terminals::agent(line))
-    }
-
-    /// `None` when the agent is gone.
-    fn doing(&self) -> Option<Doing> {
-        let state = match self.state.as_deref() {
-            Some("exited") => return None,
-            Some("working") => State::Working,
-            Some("waiting_input") => State::Waiting,
-            Some("idle") => {
-                return Some(match (&self.omp_session_file, self.last_message.as_deref()) {
-                    (Some(transcript), _) => after(transcript),
-                    (None, None | Some("")) => (State::Idle, None),
-                    (None, Some(message)) => (turns::finished(message), None),
-                });
-            }
-            _ => State::Unknown,
-        };
-        Some((state, None))
-    }
-}
-
 /// Claude Code's undocumented note on a session that is running. Anything unexpected in it means
 /// that the state isn't known.
 #[derive(Debug, Default, Deserialize)]
@@ -226,24 +157,17 @@ impl ClaudeSession {
 /// `state` is asked only about agents in `places`.
 fn combine(
     places: &Places,
-    blocks: Vec<Block>,
     processes: Vec<(u32, String, Tool)>,
     folders: &BTreeMap<u32, PathBuf>,
     state: impl Fn(Tool, u32, &str, &Path) -> Option<Doing>,
 ) -> Vec<Agent> {
-    let in_tern = blocks.into_iter().filter_map(|block| {
-        let project = places.project(&block.cwd)?.key();
-        let (state, since) = block.doing()?;
-        let tool = block.tool();
-        Some(Agent { project, tool, state, since, cwd: block.cwd, place: Place::Tern(block.pane) })
-    });
-    let elsewhere = processes.into_iter().filter_map(|(pid, tty, tool)| {
+    let agents = processes.into_iter().filter_map(|(pid, tty, tool)| {
         let cwd = folders.get(&pid)?.clone();
         let project = places.project(&cwd)?.key();
         let (state, since) = state(tool, pid, &tty, &cwd).unwrap_or((State::Unknown, None));
-        Some(Agent { project, tool: Some(tool), state, since, cwd, place: Place::Process { pid, tty } })
+        Some(Agent { project, tool, state, since, cwd, pid, tty })
     });
-    let mut agents: Vec<Agent> = in_tern.chain(elsewhere).collect();
+    let mut agents: Vec<Agent> = agents.collect();
     sort(&mut agents);
     agents
 }
@@ -252,7 +176,7 @@ fn combine(
 mod tests {
     use super::*;
     use crate::Config;
-    use serde_json::{Value, json};
+    use serde_json::json;
 
     fn places() -> Places {
         let config = Config { folders: vec!["~/Projects/personal".into()], ..Config::default() };
@@ -261,37 +185,30 @@ mod tests {
 
     #[test]
     fn agents_in_the_projects_are_listed_with_those_that_need_the_user_first() {
-        let blocks = json!([
-            {"pane": 1, "pid": 10, "cwd": "/home/me/Projects/personal/a", "state": "idle",
-             "omp_session_file": "/x.jsonl", "last_message": "Done."},
-            {"pane": 2, "pid": 11, "cwd": "/home/me/Projects/personal/a/sub", "state": "waiting_input",
-             "agent_command": null, "running": {"line": "claude --model haiku", "ms": 3}},
-            {"pane": 3, "pid": 12, "cwd": "/home/me/Projects/work/b", "state": "working"},
-            {"pane": 4, "pid": 13, "cwd": "/home/me/Projects/personal/a", "state": "exited"},
-        ]);
         let processes = vec![
             (20, "ttys001".to_owned(), Tool::Claude),
             (21, "ttys002".to_owned(), Tool::Claude),
             (22, "ttys003".to_owned(), Tool::Omp),
+            (23, "ttys004".to_owned(), Tool::Claude),
         ];
-        let folders = [(20, "personal/c"), (21, "work/b"), (22, "personal")];
+        let folders = [(20, "personal/c"), (21, "work/b"), (22, "personal"), (23, "personal/a/sub")];
         let folders = folders.map(|(pid, dir)| (pid, Path::new("/home/me/Projects").join(dir))).into();
         let state = |_, pid, _: &str, _: &Path| {
-            assert_eq!(pid, 20, "nothing is read about sessions of other projects");
-            let note = json!({"status": "busy", "statusUpdatedAt": 1_797_953_727_023_i64});
+            let status = match pid {
+                20 => "busy",
+                23 => "waiting",
+                _ => panic!("nothing is read about sessions of other projects"),
+            };
+            let note = json!({"status": status, "statusUpdatedAt": 1_797_953_727_023_i64});
             serde_json::from_value(note).ok().map(|note: ClaudeSession| note.state())
         };
-        let agents = combine(&places(), serde_json::from_value(blocks).unwrap(), processes, &folders, state);
+        let agents = combine(&places(), processes, &folders, state);
         let seen: Vec<_> = agents.iter().map(|a| (a.project.as_str(), a.tool, a.state)).collect();
         assert_eq!(
             seen,
-            [
-                ("personal/a", Some(Tool::Claude), State::Waiting),
-                ("personal/c", Some(Tool::Claude), State::Working),
-                ("personal/a", Some(Tool::Omp), State::Idle),
-            ]
+            [("personal/a", Tool::Claude, State::Waiting), ("personal/c", Tool::Claude, State::Working)]
         );
-        assert_eq!(agents[1].place, Place::Process { pid: 20, tty: "ttys001".into() });
+        assert_eq!((agents[1].pid, agents[1].tty.as_str()), (20, "ttys001"));
         assert!(agents[1].since.is_some());
     }
 
@@ -303,7 +220,7 @@ mod tests {
         }
         let folders = BTreeMap::from([(1, "/home/me/Projects/personal/a".into())]);
         let agent = vec![(1, "ttys001".into(), Tool::Claude)];
-        let agents = combine(&places(), Vec::new(), agent, &folders, |_, _, _, _| None);
+        let agents = combine(&places(), agent, &folders, |_, _, _, _| None);
         assert_eq!(agents[0].state, State::Unknown);
     }
 
@@ -338,14 +255,5 @@ mod tests {
         };
         assert_eq!(omp(cwd), Some(State::Done));
         assert_eq!(omp(Path::new("/home/me/Projects/work/b")), None, "it is from another folder");
-
-        let block = |more: Value| {
-            let mut block = json!({"pane": 1, "cwd": cwd, "state": "idle"});
-            block.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-            serde_json::from_value::<Block>(block).unwrap().doing().unwrap().0
-        };
-        assert_eq!(block(json!({"omp_session_file": transcript, "last_message": "Old?"})), State::Done);
-        assert_eq!(block(json!({"last_message": "Shall I?"})), State::Asked);
-        assert_eq!(block(json!({"last_message": ""})), State::Idle);
     }
 }

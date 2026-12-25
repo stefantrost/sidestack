@@ -16,7 +16,6 @@ use rune::{
     Color, Cx, Drag, El, Family, GridRow, Key, KeyEvent, Live, Mods, Phase, RetainedRegion, TextStyle, Tx,
     Waker, WheelEvent, el, grid,
 };
-use sidestack_core::tmux;
 
 use crate::state::App;
 use ghostty::Ghostty;
@@ -244,10 +243,6 @@ pub struct Screen {
 }
 
 impl Screen {
-    pub fn start(session: &str, dir: &Path, size: Size, dark: bool, waker: Waker) -> Result<Screen> {
-        Screen::run(&tmux::attach(session), session, dir, size, dark, waker)
-    }
-
     /// Shows what `command` prints as the screen of `session`.
     pub fn run(
         command: &[String],

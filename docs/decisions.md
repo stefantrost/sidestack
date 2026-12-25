@@ -179,3 +179,12 @@ Most links in the user's own documents lead to files, not to the web. Those open
 their tab when they have one. Not with the system's `open`: it starts apps and scripts, and a README can come from anybody.
 For the same reason, a link can't leave the project's folder, not even through a link in the file system, and one to another
 app, such as `other:app`, is plain text. Pages and mail addresses go to `open`, which hands them to the browser or mail program.
+
+## 37. Everything opens in Sidestack's own terminal (user, 2026-12-25)
+The user works in it and didn't use the links to Tern and Ghostty anymore. So nvim, shells and agents always open there, in
+tmux, and there is nothing to choose. That also takes out what only worked on a Mac, and the permission for Ghostty that macOS
+asked for after every update.
+
+Agents are still found in any terminal by process (decision 16), so that none is started twice, but only those in tmux can be
+shown. Tern isn't asked for its list anymore, so agents in its own chat, which have no terminal, are missing. Config files
+from before may still name a terminal: it is ignored, because refusing it would keep the app from starting.

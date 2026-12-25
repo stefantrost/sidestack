@@ -32,9 +32,8 @@ pub fn page(s: &App, top: El, k: &Kit) -> El {
     let about = col().grow(1.0).min_w(0.0).gap(6.0);
     let about = about.child(small(&s.ideas_file(), k).selectable(true));
     let about = about.child(paragraph(hint, k.c.text_muted, k));
-    let switch = s.terminal().map(|_| button(label, ButtonVariant::Outline).on_press(press).build(k));
-    let switch = switch.map(|switch| switch.key("edit-ideas"));
-    let about = row().w_full().items_center().gap(10.0).child(about).children(switch);
+    let switch = button(label, ButtonVariant::Outline).on_press(press).build(k).key("edit-ideas");
+    let about = row().w_full().items_center().gap(10.0).child(about).child(switch);
     let top = top.child(about.key("about"));
     if edits {
         return col().key("ideas-file").w_full().h_full().child(top.pb(12.0)).child(terminal::view(s));

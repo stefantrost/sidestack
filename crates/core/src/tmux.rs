@@ -41,7 +41,7 @@ pub fn open(project: &str, dir: &Path, command: Option<&str>) -> Result<String> 
     if find("tmux").is_none() {
         bail!(
             "Sidestack runs programs in tmux, so that they go on when it is closed, and tmux isn't \
-             installed. Install it, for example with `brew install tmux`, or choose another terminal."
+             installed. Install it, for example with `brew install tmux`."
         );
     }
     let session = session(project);
@@ -68,9 +68,8 @@ pub fn open(project: &str, dir: &Path, command: Option<&str>) -> Result<String> 
 }
 
 pub(crate) struct Pane {
-    pub id: String,
-    pub window: String,
-    pub session: String,
+    id: String,
+    window: String,
     pub session_name: String,
 }
 
@@ -78,34 +77,20 @@ impl Pane {
     /// `None` when the terminal isn't tmux's, or tmux isn't running.
     pub fn at(tty: &str) -> Option<Pane> {
         // No tabs: tmux replaces them when the environment names no UTF-8 language, as in the Dock's.
-        let format = "#{pane_tty} #{pane_id} #{window_id} #{session_id} #{session_name}";
+        let format = "#{pane_tty} #{pane_id} #{window_id} #{session_name}";
         let panes = tmux(&["list-panes", "-a", "-F", format]).ok()?;
         let mut fields = panes
             .lines()
-            .map(|l| l.splitn(5, ' '))
+            .map(|l| l.splitn(4, ' '))
             .find_map(|mut fields| (fields.next()?.strip_prefix("/dev/")? == tty).then_some(fields))?;
         let mut next = || fields.next().map(str::to_owned);
-        Some(Pane { id: next()?, window: next()?, session: next()?, session_name: next()? })
+        Some(Pane { id: next()?, window: next()?, session_name: next()? })
     }
 
     /// Makes it the one its session shows.
     pub fn select(&self) -> Result<()> {
         tmux(&["select-window", "-t", &self.window])?;
         tmux(&["select-pane", "-t", &self.id]).map(drop)
-    }
-
-    /// Process and terminal of each client that shows its session, the one used last first.
-    pub fn clients(&self) -> Result<Vec<(u32, String)>> {
-        let format = "#{client_activity} #{client_pid} #{client_tty}";
-        let clients = tmux(&["list-clients", "-t", &self.session, "-F", format])?;
-        let client = |line: &str| {
-            let mut fields = line.split(' ');
-            let (used, pid) = (fields.next()?.parse::<u64>().ok()?, fields.next()?.parse().ok()?);
-            Some((used, pid, fields.next()?.strip_prefix("/dev/")?.to_owned()))
-        };
-        let mut clients: Vec<_> = clients.lines().filter_map(client).collect();
-        clients.sort_by_key(|(used, ..)| std::cmp::Reverse(*used));
-        Ok(clients.into_iter().map(|(_, pid, tty)| (pid, tty)).collect())
     }
 }
 

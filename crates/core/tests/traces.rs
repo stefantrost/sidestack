@@ -9,7 +9,7 @@ use std::thread;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde_json::{Value, json};
-use sidestack_core::agents::{self, Agent, Place, State};
+use sidestack_core::agents::{self, Agent, State};
 use sidestack_core::arrangement::{Arrangement, Section};
 use sidestack_core::config::{Day, Provider, Reminder};
 use sidestack_core::describe::{Event, timeline};
@@ -566,11 +566,12 @@ fn a_question_is_settled_once_the_user_wrote_to_another_session() {
     world.write("Projects/personal/app/a.txt", "a");
     let agent_in = |state| Agent {
         project: "personal/app".into(),
-        tool: Some(Tool::Claude),
+        tool: Tool::Claude,
         state,
         since: Some("2026-01-01T10:00:00Z".parse().unwrap()),
         cwd: world.dir.path().join("Projects/personal/app"),
-        place: Place::Tern(1),
+        pid: 1,
+        tty: "ttys001".into(),
     };
     let states = || {
         let mut agents = vec![agent_in(State::Waiting), agent_in(State::Asked), agent_in(State::Working)];
@@ -972,7 +973,8 @@ fn changing_a_setting_keeps_the_rest_of_the_file() {
     let world = World::new();
     let file = world.write(
         "dotfiles/config.json",
-        r#"{"folders": ["~/mine"], "llm": {"model": "m", "allow_remote": true}}"#,
+        // Earlier versions noted a terminal.
+        r#"{"folders": ["~/mine"], "terminal": "ghostty", "llm": {"model": "m", "allow_remote": true}}"#,
     );
     let link = world.dir.path().join(".config/sidestack/config.json");
     fs::create_dir_all(link.parent().unwrap()).unwrap();
@@ -987,7 +989,8 @@ fn changing_a_setting_keeps_the_rest_of_the_file() {
     let written: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(
         written,
-        json!({"folders": ["~/mine"], "llm": {"allow_remote": true}, "reminder": {"day": "monday", "time": "09:30"}})
+        json!({"folders": ["~/mine"], "terminal": "ghostty", "llm": {"allow_remote": true},
+               "reminder": {"day": "monday", "time": "09:30"}})
     );
     assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
 

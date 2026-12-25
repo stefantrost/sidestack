@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use jiff::{Timestamp, ZonedDateTime};
 use rune::login_item::{self, LoginItemError, LoginItemStatus};
 use rune::{
@@ -25,7 +25,7 @@ use sidestack_core::sessions::{Session, Tool};
 use sidestack_core::terminals::quote;
 use sidestack_core::todo::{self, Change, Ticket};
 use sidestack_core::{
-    Agent, Arrangement, Briefing, Config, Facts, Sidestack, Status, Stored, Terminal, agents, docs, tmux,
+    Agent, Arrangement, Briefing, Config, Facts, Sidestack, Status, Stored, agents, docs, tmux,
 };
 
 use crate::ideas::Editing;
@@ -163,8 +163,6 @@ pub struct App {
     created: Option<String>,
     /// Key of a project to scroll to in the list.
     reveal: Option<String>,
-    /// The terminals installed.
-    pub terminals: Vec<Terminal>,
     /// The coding agents installed, looked up with every scan.
     pub tools: Vec<Tool>,
     pub settings_problem: Option<String>,
@@ -262,7 +260,6 @@ impl App {
             new_project: None,
             created: None,
             reveal: None,
-            terminals: (outside.terminals)(),
             tools: Vec::new(),
             settings_problem: None,
             reminder_answer: None,
@@ -592,25 +589,13 @@ impl App {
         self.agents.iter().filter(|a| self.selected.as_ref() == Some(&a.project))
     }
 
-    /// Where projects open: the user's choice while it is installed.
-    pub fn terminal(&self) -> Option<Terminal> {
-        let chosen = self.config().and_then(|c| c.terminal).filter(|t| self.terminals.contains(t));
-        chosen.or(self.terminals.first().copied())
-    }
-
-    pub fn choose_terminal(&mut self, terminal: Terminal) {
-        self.change_settings(json!({"terminal": terminal}));
-        // Asked for in the main window, so that's where a problem shows.
-        self.error = self.settings_problem.take();
-    }
-
     /// Sessions of the project shown that seem to be running: continuing one would open it twice.
     pub fn open_sessions(&self) -> Vec<&Session> {
         let mut open: Vec<&Session> = Vec::new();
         for agent in self.agents_here() {
             // An agent's newest session in its folder is most likely the one it has open.
             let sessions = self.project().into_iter().flat_map(|f| &f.sessions);
-            let mut own = sessions.filter(|s| Some(s.tool) == agent.tool && s.cwd == agent.cwd);
+            let mut own = sessions.filter(|s| s.tool == agent.tool && s.cwd == agent.cwd);
             open.extend(own.find(|s| !open.iter().any(|o| std::ptr::eq(*o, *s))));
         }
         open
@@ -618,9 +603,7 @@ impl App {
 
     /// Goes to the project's running agent, continues its last session or starts a new one.
     pub fn resume(&mut self) {
-        let (Some(terminal), Some(sidestack), Some(facts)) =
-            (self.terminal(), self.sidestack.clone(), self.project().cloned())
-        else {
+        let (Some(sidestack), Some(facts)) = (self.sidestack.clone(), self.project().cloned()) else {
             return;
         };
         let start = self.tools.first().copied();
@@ -630,12 +613,12 @@ impl App {
             let mut running = agents(&sidestack)?;
             agents::settle(&mut running, std::slice::from_ref(&facts));
             if let Some(agent) = running.iter().find(|a| a.project == key) {
-                return go_to(agent, terminal);
+                return go_to(agent);
             }
             let last = facts.sessions.first().and_then(|s| Some((&s.cwd, s.tool, s.resume()?)));
             let start = || start.map(|tool| (&facts.project.path, tool, tool.command().into()));
-            let Some((dir, tool, command)) = last.or_else(start) else { return Ok(None) };
-            open(terminal, key, dir, Some(&tool.with_rules(&command, &sidestack.ticket_rules()?)))
+            let (dir, tool, command) = last.or_else(start).context("no coding agent is installed")?;
+            open(key, dir, Some(&tool.with_rules(&command, &sidestack.ticket_rules()?)))
         });
     }
 
@@ -657,21 +640,21 @@ impl App {
         dir: PathBuf,
         command: impl FnOnce(&Path) -> String + Send + 'static,
     ) {
-        let (Some(terminal), Some(sidestack)) = (self.terminal(), self.sidestack.clone()) else { return };
+        let Some(sidestack) = self.sidestack.clone() else { return };
         let open = self.outside.open;
         self.show_in_terminal(failure, move |key| {
-            open(terminal, key, &dir, Some(&command(&sidestack.ticket_rules()?)))
+            open(key, &dir, Some(&command(&sidestack.ticket_rules()?)))
         });
     }
 
     pub fn edit(&mut self) {
-        self.open(self.terminal(), Some("nvim .".into()));
+        self.open(Some("nvim .".into()));
     }
 
     /// Edits a file of the project, by its path in there.
     pub fn edit_file(&mut self, path: &str) {
         // A name with a plus in front would be a command for nvim.
-        self.open(self.terminal(), Some(format!("nvim -- {}", quote(path))));
+        self.open(Some(format!("nvim -- {}", quote(path))));
     }
 
     pub fn tickets(&self) -> impl Iterator<Item = &Ticket> {
@@ -822,8 +805,7 @@ impl App {
         let ticket = next.find(|t| !t.is_waiting())?;
         let last = self.project()?.sessions.first().map(|session| session.tool);
         let last = last.filter(|tool| self.tools.contains(tool));
-        let tool = last.or(self.tools.first().copied())?;
-        self.terminal().map(|_| (ticket, tool))
+        Some((ticket, last.or(self.tools.first().copied())?))
     }
 
     pub fn start_ticket(&mut self) {
@@ -835,14 +817,14 @@ impl App {
     }
 
     pub fn open_terminal(&mut self) {
-        self.open(self.terminal(), None);
+        self.open(None);
     }
 
-    fn open(&mut self, terminal: Option<Terminal>, command: Option<String>) {
-        let (Some(terminal), Some(facts)) = (terminal, self.project().cloned()) else { return };
+    fn open(&mut self, command: Option<String>) {
+        let Some(facts) = self.project().cloned() else { return };
         let open = self.outside.open;
         self.show_in_terminal("Can't open a terminal", move |key| {
-            open(terminal, key, &facts.project.path, command.as_deref())
+            open(key, &facts.project.path, command.as_deref())
         });
     }
 
@@ -851,17 +833,19 @@ impl App {
         if self.ideas_shown { Some(IDEAS) } else { self.selected.as_deref() }
     }
 
-    /// Runs `work` with the key of what is shown, and shows the tmux session it returns, if any.
+    /// Runs `work` with the key of what is shown, and shows the tmux session it returns.
     fn show_in_terminal(
         &mut self,
         failure: &'static str,
-        work: impl FnOnce(&str) -> Result<Option<String>> + Send + 'static,
+        work: impl FnOnce(&str) -> Result<String> + Send + 'static,
     ) {
         let Some(project) = self.place().map(str::to_owned) else { return };
         self.error = None;
-        self.background("run this", move || match work(&project) {
-            Ok(session) => session.map(|session| News::Session { project, session }),
-            Err(e) => Some(News::Failed(format!("{failure}: {e:#}"))),
+        self.background("run this", move || {
+            Some(match work(&project) {
+                Ok(session) => News::Session { project, session },
+                Err(e) => News::Failed(format!("{failure}: {e:#}")),
+            })
         });
     }
 
@@ -887,20 +871,17 @@ impl App {
     }
 
     pub fn edit_ideas(&mut self) {
-        let (Some(terminal), Some(sidestack)) = (self.terminal(), &self.sidestack) else { return };
+        let Some(sidestack) = &self.sidestack else { return };
         let Outside { open, programs, .. } = self.outside;
         let (dir, file) = (sidestack.data().to_owned(), todo::IDEAS.file);
         self.show_in_terminal("Can't open a terminal", move |key| {
-            if terminal != Terminal::Sidestack {
-                return open(terminal, key, &dir, Some(&format!("nvim {file}")));
-            }
             // It may be open since the page was left.
             let session = tmux::session(key);
             if programs().iter().any(|(open, _)| *open == session) {
-                return Ok(Some(session));
+                return Ok(session);
             }
             // Takes the place of the shell, so that the list is back when it ends.
-            open(terminal, key, &dir, Some(&format!("exec nvim {file}")))
+            open(key, &dir, Some(&format!("exec nvim {file}")))
         });
     }
 
@@ -926,7 +907,7 @@ impl App {
         if self.session().is_some() {
             self.focus_terminal = true;
         } else {
-            self.open(Some(Terminal::Sidestack), None);
+            self.open(None);
         }
     }
 
@@ -967,7 +948,8 @@ impl App {
             return;
         }
         let home = std::env::home_dir().unwrap_or("/".into());
-        match Screen::start(&session, &home, size, self.dark.get(), waker) {
+        let command = (self.outside.attach)(&session);
+        match Screen::run(&command, &session, &home, size, self.dark.get(), waker) {
             Ok(screen) => {
                 self.screen = Some(screen);
                 self.focus_terminal = true;

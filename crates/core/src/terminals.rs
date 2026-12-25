@@ -1,139 +1,30 @@
-//! Opens projects in the user's terminals and goes to agents running there.
+//! Finds agents in terminals, goes to them, and finds the commands to call.
 
 use std::collections::{BTreeMap, HashMap};
+use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
-use std::{env, thread};
 
-use anyhow::{Context, Result, anyhow, bail};
-use serde::{Deserialize, Serialize};
+use anyhow::{Context, Result, bail};
 
-use crate::agents::{Agent, Block, Place};
+use crate::agents::Agent;
 use crate::sessions::Tool;
 use crate::{text, tmux};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Terminal {
-    Tern,
-    Ghostty,
-    /// The tab in Sidestack's own window.
-    Sidestack,
-}
-
-impl Terminal {
-    pub const ALL: [Terminal; 3] = [Terminal::Tern, Terminal::Ghostty, Terminal::Sidestack];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Terminal::Tern => "Tern",
-            Terminal::Ghostty => "Ghostty",
-            Terminal::Sidestack => "Sidestack",
-        }
-    }
-
-    fn app(self) -> Option<PathBuf> {
-        let name = format!("{}.app", self.label());
-        let home = env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"));
-        // The user's own copy first, which also lets tests stand in for the real one.
-        let folders = [home, Some(PathBuf::from("/Applications"))];
-        folders.into_iter().flatten().map(|dir| dir.join(&name)).find(|app| app.exists())
-    }
-
-    pub fn is_installed(self) -> bool {
-        self == Terminal::Sidestack || self.app().is_some()
-    }
-
-    /// Starts the terminal, or brings it to the front.
-    fn activate(self) -> Result<()> {
-        run(Command::new("open").args(["-a", self.label()])).map(drop)
-    }
-}
-
-/// The tmux session that Sidestack has to show itself. `None` when another terminal shows what was asked for.
-pub type ToShow = Option<String>;
-
-/// Opens a tab in `dir` and types `command` there, so that the shell stays when it ends.
-pub fn open(terminal: Terminal, project: &str, dir: &Path, command: Option<&str>) -> Result<ToShow> {
-    match (terminal, command) {
-        (Terminal::Sidestack, _) => return tmux::open(project, dir, command).map(Some),
-        (Terminal::Tern, _) => {
-            #[derive(Deserialize)]
-            struct Opened {
-                block: u64,
-            }
-            terminal.activate()?;
-            let new = || {
-                tern(
-                    ["new", "tab", "--json", "--cwd"].map(AsRef::as_ref).into_iter().chain([dir.as_os_str()]),
-                )
-            };
-            // Tern needs a moment when it wasn't running.
-            let mut opened = new();
-            for _ in 0..20 {
-                if opened.is_ok() {
-                    break;
-                }
-                thread::sleep(Duration::from_millis(250));
-                opened = new();
-            }
-            let Opened { block } =
-                serde_json::from_str(&opened?).context("Tern's answer has an unknown format")?;
-            // A tab opened from outside isn't shown by itself.
-            tern(["focus", &block.to_string()])?;
-            if let Some(command) = command {
-                tern(["run", &block.to_string(), command])?;
-            }
-        }
-        // Needs no permission, unlike the script.
-        (Terminal::Ghostty, None) => {
-            run(Command::new("open").args(["-a", terminal.label()]).arg(dir))?;
-        }
-        (Terminal::Ghostty, Some(command)) => {
-            ghostty(OPEN_IN_GHOSTTY, [dir.as_os_str(), command.as_ref()])?;
-        }
-    }
-    Ok(None)
-}
-
-/// Shows the tab `agent` runs in. A tmux session can be shown anywhere, so one that `terminal`
-/// doesn't show yet gets a new tab there.
-pub fn go_to(agent: &Agent, terminal: Terminal) -> Result<ToShow> {
-    let (mut pid, mut tty) = match &agent.place {
-        Place::Tern(block) => return show_block(*block).map(|()| None),
-        Place::Process { pid, tty } => (*pid, tty.clone()),
-    };
-    let processes = Processes::read()?;
-    if processes.0.get(&pid).is_none_or(|p| p.tty != tty) {
+/// Brings `agent` to the front of its tmux session, which it returns. One outside of tmux can't be shown.
+pub fn go_to(agent: &Agent) -> Result<String> {
+    let Agent { pid, tty, .. } = agent;
+    if Processes::read()?.0.get(pid).is_none_or(|p| p.tty != *tty) {
         bail!("The agent has just ended.");
     }
-    if let Some(pane) = tmux::Pane::at(&tty) {
-        pane.select()?;
-        if terminal == Terminal::Sidestack {
-            return Ok(Some(pane.session_name));
-        }
-        let shown = pane.clients()?;
-        let Some(client) = shown.into_iter().find(|(pid, _)| processes.app(*pid) == Some(terminal.label()))
-        else {
-            let attach = format!("tmux attach -t {}", quote(&format!("={}", pane.session_name)));
-            return open(terminal, &agent.project, &agent.cwd, Some(&attach));
-        };
-        (pid, tty) = client;
-    }
-    match processes.app(pid) {
-        Some("Tern") => {
-            let block = tern_block(&processes.above(pid))?;
-            show_block(block.context("Tern doesn't list the tab this agent runs in.")?)?;
-        }
-        Some("Ghostty") => match ghostty(SHOW_IN_GHOSTTY, [format!("/dev/{tty}")])?.trim() {
-            "shown" => {}
-            _ => bail!("Ghostty doesn't list the tab this agent runs in ({tty})."),
-        },
-        Some(app) => bail!("It runs in {app} ({tty}). Sidestack can't switch to tabs there."),
-        None => bail!("It runs on {tty}, but not in a terminal Sidestack knows."),
-    }
-    Ok(None)
+    let Some(pane) = tmux::Pane::at(tty) else {
+        bail!(
+            "It runs in another terminal ({tty}) without tmux, so it can't be shown here. Quit it there, \
+             then continue it here."
+        );
+    };
+    pane.select()?;
+    Ok(pane.session_name)
 }
 
 /// Every process with its parent, terminal and command line.
@@ -178,9 +69,8 @@ impl Processes {
         chain
     }
 
-    /// Agents in a terminal: process, terminal and tool. Leaves out those started by another agent
-    /// and those below `known`.
-    pub fn agents(&self, known: &[Option<u32>]) -> Vec<(u32, String, Tool)> {
+    /// Agents in a terminal: process, terminal and tool. Leaves out those started by another agent.
+    pub fn agents(&self) -> Vec<(u32, String, Tool)> {
         let tool = |pid: &u32| {
             let process = self.0.get(pid).filter(|p| !p.tty.starts_with('?'))?;
             agent(&process.line).map(|tool| (process, tool))
@@ -190,28 +80,12 @@ impl Processes {
             .keys()
             .filter_map(|pid| {
                 let (process, found) = tool(pid)?;
-                let above = self.above(*pid);
-                let nested = above[1..].iter().any(|p| tool(p).is_some());
-                let listed = above.iter().any(|p| known.contains(&Some(*p)));
-                (!nested && !listed).then(|| (*pid, process.tty.clone(), found))
+                let nested = self.above(*pid)[1..].iter().any(|p| tool(p).is_some());
+                (!nested).then(|| (*pid, process.tty.clone(), found))
             })
             .collect();
         agents.sort_by_key(|(pid, ..)| *pid);
         agents
-    }
-
-    /// Name of the Mac app `pid` was started from.
-    fn app(&self, pid: u32) -> Option<&str> {
-        self.above(pid).into_iter().find_map(|pid| {
-            let Process { tty, line, .. } = self.0.get(&pid)?;
-            // The process that keeps Tern's tabs doesn't give its path.
-            if line == "tern daemon" {
-                return Some(Terminal::Tern.label());
-            }
-            // Programs in a terminal can be apps too, such as Python.
-            let (path, _) = line.split_once(".app/Contents/MacOS/").filter(|_| tty.starts_with('?'))?;
-            path.rsplit('/').next()
-        })
     }
 }
 
@@ -256,91 +130,6 @@ pub fn folders(pids: &[u32]) -> BTreeMap<u32, PathBuf> {
         }
     }
     folders
-}
-
-/// Agents Tern lists. Empty when it isn't installed or no window is open.
-pub fn tern_agents() -> Vec<Block> {
-    let list = tern(["agents", "--all-windows", "--json"]).ok();
-    list.and_then(|list| serde_json::from_str(&list).ok()).unwrap_or_default()
-}
-
-fn show_block(block: u64) -> Result<()> {
-    tern(["focus", &block.to_string()])?;
-    Terminal::Tern.activate()
-}
-
-/// The block whose program is one of `pids`.
-fn tern_block(pids: &[u32]) -> Result<Option<u64>> {
-    #[derive(Deserialize)]
-    struct All {
-        panes: Vec<Pane>,
-    }
-    #[derive(Deserialize)]
-    struct Pane {
-        pane: u64,
-    }
-    #[derive(Deserialize)]
-    struct Program {
-        child: Option<Child>,
-    }
-    #[derive(Deserialize)]
-    struct Child {
-        pid: u32,
-    }
-    let All { panes } = serde_json::from_str(&tern(["inspect", "--json"])?)?;
-    Ok(panes.into_iter().map(|p| p.pane).find(|pane| {
-        // A block whose program ended has none to compare.
-        let program = tern(["process", &pane.to_string(), "--json"]).ok();
-        let program = program.and_then(|p| serde_json::from_str::<Program>(&p).ok());
-        program.and_then(|p| p.child).is_some_and(|child| pids.contains(&child.pid))
-    }))
-}
-
-fn tern<S: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = S>) -> Result<String> {
-    let app = Terminal::Tern.app().context("Tern is not installed")?;
-    run(Command::new(app.join("Contents/MacOS/tern")).args(args))
-}
-
-/// Comes to the front last. A new tab takes Ghostty's window to the desktop shown, so activating it
-/// first would switch to the desktop the window is about to leave.
-const OPEN_IN_GHOSTTY: &str = r#"on run argv
-	tell application "Ghostty"
-		set setup to new surface configuration
-		set initial working directory of setup to item 1 of argv
-		set initial input of setup to (item 2 of argv) & linefeed
-		if (count of windows) is 0 then
-			new window with configuration setup
-		else
-			new tab in front window with configuration setup
-		end if
-		activate
-	end tell
-end run"#;
-
-const SHOW_IN_GHOSTTY: &str = r#"on run argv
-	tell application "Ghostty"
-		repeat with shell in terminals
-			if tty of shell is item 1 of argv then
-				focus shell
-				activate
-				return "shown"
-			end if
-		end repeat
-	end tell
-	return "missing"
-end run"#;
-
-fn ghostty<S: AsRef<std::ffi::OsStr>>(script: &str, args: impl IntoIterator<Item = S>) -> Result<String> {
-    run(Command::new("osascript").args(["-e", script]).args(args)).map_err(|e| {
-        if e.to_string().contains("-1743") {
-            anyhow!(
-                "macOS doesn't let Sidestack control Ghostty. Allow it in System Settings under \
-                 Privacy & Security, Automation."
-            )
-        } else {
-            e
-        }
-    })
 }
 
 /// The path of a command, or its name when it can't be found.
@@ -405,19 +194,14 @@ mod tests {
 
     #[test]
     fn agents_are_told_from_other_programs() {
-        let processes = Processes::parse(LIST);
-        let agents = [(54096, "ttys010".into(), Tool::Claude), (76286, "ttys062".into(), Tool::Omp)];
-        let others = [
+        let agents = [
+            (54096, "ttys010".into(), Tool::Claude),
+            (76286, "ttys062".into(), Tool::Omp),
             (80001, "ttys000".into(), Tool::Pi),
             (80002, "ttys001".into(), Tool::Opencode),
             (80004, "ttys002".into(), Tool::Hermes),
         ];
-        assert_eq!(processes.agents(&[None]), [&agents[..], &others[..]].concat());
-        assert_eq!(
-            processes.agents(&[Some(76139)]),
-            [&agents[..1], &others[..]].concat(),
-            "Tern lists its own"
-        );
+        assert_eq!(Processes::parse(LIST).agents(), agents);
     }
 
     #[test]
@@ -430,15 +214,6 @@ mod tests {
         assert_eq!(agent(&format!("{program} --restore x")), Some(Tool::Omp));
         assert_eq!(agent(&format!("{} -c", program.replace(' ', "\\ "))), Some(Tool::Omp));
         assert_eq!(agent("/usr/bin/vim src/omp"), None);
-    }
-
-    #[test]
-    fn the_app_around_a_terminal_is_found() {
-        let processes = Processes::parse(LIST);
-        assert_eq!(processes.app(3392), Some("Ghostty"));
-        assert_eq!(processes.app(76286), Some("Tern"));
-        assert_eq!(processes.app(80004), Some("Ghostty"), "not Python");
-        assert_eq!(processes.app(54096), None, "tmux runs on its own");
     }
 
     #[test]

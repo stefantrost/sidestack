@@ -33,17 +33,34 @@ impl World {
     fn new() -> World {
         let world = World { home: tempfile::tempdir().unwrap() };
         world.write("Projects/personal/app/README.md", "# App");
-        world.program("Applications/Tern.app/Contents/MacOS/tern", TERN);
         world.program("stubs/open", r#"echo "open $*" >> "$HOME/calls""#);
-        // Its first two arguments are the script.
-        world.program("stubs/osascript", r#"shift 2; echo "ghostty $*" >> "$HOME/calls""#);
         // No agent of the computer the test runs on is looked at.
         world.program("stubs/ps", "exit 0");
-        for agent in ["omp", "claude", "opencode", "hermes"] {
-            world.program(&format!(".local/bin/{agent}"), "exit 1");
+        for program in ["omp", "claude", "opencode", "hermes", "nvim"] {
+            let note = format!(r#"echo "{program}${{*:+ $*}} in $PWD" >> "$HOME/calls""#);
+            world.program(&format!(".local/bin/{program}"), &note);
         }
-        fs::create_dir_all(world.path("Applications/Ghostty.app")).unwrap();
+        // For whichever shell tmux starts.
+        for profile in [".zshrc", ".bash_profile"] {
+            world.write(profile, "PATH=$HOME/.local/bin:$PATH");
+        }
         world
+    }
+
+    /// Runs the script `claude` as Claude Code in a tmux session that Sidestack didn't start. Looking for
+    /// agents takes `delay` seconds.
+    fn claude_in_tmux(&self, claude: &str, delay: u32) {
+        let claude = self.program(".local/bin/claude", claude);
+        tmux(
+            self,
+            &["new-session", "-d", "-s", "elsewhere", "-x", "80", "-y", "24", "-c"]
+                .into_iter()
+                .chain([self.app().to_str().unwrap(), "/bin/sh", claude.to_str().unwrap()])
+                .collect::<Vec<_>>(),
+        );
+        let pane = tmux(self, &["list-panes", "-a", "-F", "#{pane_pid} #{pane_tty}"]);
+        let (pid, tty) = pane.trim().split_once(" /dev/").unwrap();
+        self.program("stubs/ps", &format!("sleep {delay}; echo '{pid} 1 {tty} {}'", claude.display()));
     }
 
     fn path(&self, path: &str) -> PathBuf {
@@ -143,13 +160,9 @@ impl World {
         assert_eq!(read("calls").lines().collect::<Vec<_>>(), calls);
     }
 
-    fn in_tern(&self, command: &str) -> Vec<String> {
-        vec![
-            "open -a Tern".into(),
-            format!("tern new tab --json --cwd {}", self.app().display()),
-            "tern focus 7".into(),
-            format!("tern run 7 {command}"),
-        ]
+    /// What a stand-in notes when `command` runs in the project.
+    fn in_app(&self, command: &str) -> String {
+        format!("{command} in {}", self.app().display())
     }
 }
 
@@ -174,14 +187,6 @@ impl Drop for Tmux<'_> {
     }
 }
 
-const TERN: &str = r#"case "$1" in
-    agents) sleep "$(cat "$HOME/delay" 2>/dev/null || echo 0)"
-        cat "$HOME/agents.json" 2>/dev/null || echo '[]'
-        exit ;;
-    new) echo '{"block": 7}' ;;
-esac
-echo "tern $*" >> "$HOME/calls""#;
-
 fn wait_for(file: &Path) -> String {
     let start = Instant::now();
     loop {
@@ -196,45 +201,48 @@ fn wait_for(file: &Path) -> String {
 #[test]
 fn an_old_session_of_another_agent_can_be_continued() {
     let world = World::new();
+    let _server = Tmux(&world);
     for (id, day) in [("aa-1", 1), ("aa-2", 2), ("aa-3", 3), ("aa-4", 4)] {
         world.claude_session(id, day);
     }
     world.opencode_session("ses_1");
     let app = world.click(&["personal/app", "tab-history", "continue-ses_1"]);
-    world.expect(app, &world.in_tern("opencode --session ses_1"));
+    world.expect(app, &[world.in_app("opencode --session ses_1")]);
 }
 
 #[test]
 fn the_main_button_continues_the_newest_session() {
     let world = World::new();
+    let _server = Tmux(&world);
     world.claude_session("aa-1", 1);
     world.opencode_session("ses_1");
-    let command = format!("claude --resume aa-1 --append-system-prompt-file '{}'", world.rules());
-    world.expect(world.click(&["personal/app", "resume"]), &world.in_tern(&command));
+    let command = format!("claude --resume aa-1 --append-system-prompt-file {}", world.rules());
+    world.expect(world.click(&["personal/app", "resume"]), &[world.in_app(&command)]);
 }
 
 #[test]
-fn an_agent_never_used_in_the_project_can_be_started_in_the_other_terminal() {
+fn an_agent_never_used_in_the_project_can_be_started() {
     let world = World::new();
+    let _server = Tmux(&world);
     world.claude_session("aa-1", 1);
-    let choose = ["terminal-trigger", "terminal-option-Ghostty"];
-    let start = ["new-session-trigger", "new-hermes"];
-    let app = world.click(&[&["personal/app"][..], &choose, &start].concat());
-    world.expect(app, &[format!("ghostty {} hermes", world.app().display())]);
-    let config = fs::read_to_string(world.path(".config/sidestack/config.json")).unwrap();
-    assert_eq!(serde_json::from_str::<Value>(&config).unwrap(), json!({"terminal": "ghostty"}));
+    let app = world.click(&["personal/app", "new-session-trigger", "new-hermes"]);
+    world.expect(app, &[world.in_app("hermes")]);
 }
 
 #[test]
 fn a_running_agent_is_shown_instead_of_started_again() {
     let world = World::new();
+    let _server = Tmux(&world);
     world.claude_session("aa-1", 1);
-    let agents = json!([{"pane": 9, "cwd": world.app(), "state": "waiting", "command": "claude"}]);
-    world.write("agents.json", &agents.to_string());
     // The click comes before the app knows about the agent.
-    world.write("delay", "4");
-    let app = world.click(&["personal/app", "resume"]);
-    world.expect(app, &["tern focus 9".into(), "open -a Tern".into()]);
+    world.claude_in_tmux("read line", 4);
+    let _app = world.click(&["personal/app", "resume"]);
+    let start = Instant::now();
+    while tmux(&world, &["list-clients", "-F", "#{session_name}"]) != "elsewhere\n" {
+        assert!(start.elapsed() < LIMIT, "the agent isn't shown");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(tmux(&world, &["list-sessions", "-F", "#{session_name}"]), "elsewhere\n");
 }
 
 #[test]
@@ -267,14 +275,14 @@ fn a_summary_is_written_and_the_repository_page_opens() {
 #[test]
 fn links_in_the_readme_open_in_the_browser_and_in_nvim() {
     let world = World::new();
+    let _server = Tmux(&world);
     world.write(
         "Projects/personal/app/README.md",
         "See the [page](https://a.dev/x) and [a guide](docs/a.md).",
     );
     world.write("Projects/personal/app/docs/a.md", "");
     let app = world.click(&["personal/app", "tab-README.md", "https://a.dev/x", "docs/a.md"]);
-    let calls = [vec!["open https://a.dev/x".into()], world.in_tern("nvim -- 'docs/a.md'")].concat();
-    world.expect(app, &calls);
+    world.expect(app, &["open https://a.dev/x".into(), world.in_app("nvim -- docs/a.md")]);
 }
 
 #[test]
@@ -282,9 +290,6 @@ fn an_agent_in_the_terminal_tab_outlives_the_app() {
     let world = World::new();
     let _server = Tmux(&world);
     world.claude_session("aa-1", 1);
-    world.write(".config/sidestack/config.json", r#"{"terminal": "sidestack"}"#);
-    world.write(".zshrc", "PATH=$HOME/.local/bin:$PATH");
-    world.write(".bash_profile", "PATH=$HOME/.local/bin:$PATH");
     // Goes on until it gets two lines, and notes them.
     let claude = r#"seq 200; printf '\033[2J\033[Hword'; echo "claude $*" >> "$HOME/calls"
                     for i in 1 2; do read line; echo "got $line" >> "$HOME/calls"; done; read line"#;
@@ -300,7 +305,7 @@ fn an_agent_in_the_terminal_tab_outlives_the_app() {
         json!({"t": 3.0, "type": "type", "text": "it's ünïcode"}),
         json!({"t": 4.0, "type": "key", "name": "Enter"}),
         // tmux has the mouse here, and copies what is selected.
-        json!({"t": 5.0, "type": "drag", "x": 281, "y": 259, "dx": 33, "dy": 0}),
+        json!({"t": 5.0, "type": "drag", "x": 281, "y": 248, "dx": 33, "dy": 0}),
         json!({"t": 6.0, "type": "key", "name": "v", "cmd": true}),
         json!({"t": 6.5, "type": "key", "name": "Enter"}),
         json!({"t": 7.5, "type": "wheel", "x": 400, "y": 400, "dy": 100}),
@@ -319,29 +324,18 @@ fn an_agent_already_in_tmux_shows_in_the_tab_and_takes_the_mouse_and_clipboard()
     let world = World::new();
     let _server = Tmux(&world);
     world.claude_session("aa-1", 1);
-    world.write(".config/sidestack/config.json", r#"{"terminal": "sidestack"}"#);
     let claude = r#"printf '\033[2J\033[Hword https://a.dev/x'; read line; echo "got $line" >> "$HOME/calls"; read line"#;
-    let claude = world.program(".local/bin/claude", claude);
-    tmux(
-        &world,
-        &["new-session", "-d", "-s", "elsewhere", "-x", "80", "-y", "24", "-c"]
-            .into_iter()
-            .chain([world.app().to_str().unwrap(), "/bin/sh", claude.to_str().unwrap()])
-            .collect::<Vec<_>>(),
-    );
-    let pane = tmux(&world, &["list-panes", "-a", "-F", "#{pane_pid} #{pane_tty}"]);
-    let (pid, tty) = pane.trim().split_once(" /dev/").unwrap();
-    world.program("stubs/ps", &format!("echo '{pid} 1 {tty} {}'", claude.display()));
+    world.claude_in_tmux(claude, 0);
 
-    // The screen's first line is at y 259, a column is about 8 wide.
+    // The screen's first line is at y 255, a column is about 8 wide.
     let app = world.play(vec![
         json!({"t": 1.0, "key": "personal/app", "wait_s": 20}),
         json!({"t": 1.5, "key": "resume", "wait_s": 20}),
         json!({"t": 2.0, "type": "move", "key": "tab-terminal", "wait_s": 20}),
         json!({"t": 4.0, "hold": "cmd"}),
-        json!({"t": 4.2, "type": "click", "x": 370, "y": 259}),
+        json!({"t": 4.2, "type": "click", "x": 370, "y": 255}),
         json!({"t": 4.5, "hold": ""}),
-        json!({"t": 5.0, "type": "drag", "x": 281, "y": 259, "dx": 25, "dy": 0}),
+        json!({"t": 5.0, "type": "drag", "x": 281, "y": 255, "dx": 25, "dy": 0}),
         json!({"t": 5.7, "type": "key", "name": "c", "cmd": true}),
         json!({"t": 6.0, "type": "key", "name": "v", "cmd": true}),
         json!({"t": 6.5, "type": "ime", "commit": "é"}),
@@ -359,8 +353,6 @@ fn an_agent_already_in_tmux_shows_in_the_tab_and_takes_the_mouse_and_clipboard()
 fn a_groups_name_does_not_end_up_in_the_terminal() {
     let world = World::new();
     let _server = Tmux(&world);
-    world.write(".zshrc", "");
-    world.write(".bash_profile", "");
     let window = world.play(vec![
         json!({"t": 1.0, "key": "personal/app", "wait_s": 20}),
         json!({"t": 1.5, "type": "key", "name": "j", "cmd": true}),
@@ -386,9 +378,6 @@ fn a_groups_name_does_not_end_up_in_the_terminal() {
 fn a_ticket_goes_from_the_field_to_the_file_to_an_agent() {
     let world = World::new();
     let _server = Tmux(&world);
-    world.write(".config/sidestack/config.json", r#"{"terminal": "sidestack"}"#);
-    world.write(".zshrc", "PATH=$HOME/.local/bin:$PATH");
-    world.write(".bash_profile", "PATH=$HOME/.local/bin:$PATH");
     world.program(".local/bin/omp", r#"echo "omp $*" >> "$HOME/calls""#);
     let window = world.play(vec![
         json!({"t": 1.0, "key": "personal/app", "wait_s": 20}),
@@ -421,9 +410,6 @@ fn a_ticket_goes_from_the_field_to_the_file_to_an_agent() {
 fn the_ideas_are_edited_in_nvim_and_the_list_is_back_when_it_ends() {
     let world = World::new();
     let _server = Tmux(&world);
-    world.write(".config/sidestack/config.json", r#"{"terminal": "sidestack"}"#);
-    world.write(".zshrc", "PATH=$HOME/.local/bin:$PATH");
-    world.write(".bash_profile", "PATH=$HOME/.local/bin:$PATH");
     // Adds an idea once it gets a line.
     let nvim = r#"echo "nvim $* in $PWD" >> "$HOME/calls"
                   read line; echo "- [ ] $line" >> "$1"; echo "got $line" >> "$HOME/calls""#;
@@ -462,8 +448,6 @@ fn the_split_shows_each_projects_shell_next_to_its_page() {
     let world = World::new();
     let _server = Tmux(&world);
     world.write("Projects/personal/other/README.md", "# Other");
-    world.write(".zshrc", "");
-    world.write(".bash_profile", "");
     let click = |t: f64, key: &str| json!({"t": t, "key": key, "wait_s": 20});
     let press = |t: f64, name: &str| json!({"t": t, "type": "key", "name": name, "cmd": true});
     let write = |t: f64, text: &str| json!({"t": t, "type": "type", "text": text});
@@ -471,7 +455,6 @@ fn the_split_shows_each_projects_shell_next_to_its_page() {
     let (app, other) = (world.app().display().to_string(), world.path("Projects/personal/other"));
 
     let window = world.play(vec![
-        // The key opens a shell here, whichever terminal is chosen for the buttons.
         click(1.0, "personal/app"),
         press(1.5, "j"),
         json!({"t": 2.0, "type": "move", "key": "terminal-below", "wait_s": 20}),

@@ -23,14 +23,9 @@ impl Tool {
     }
 }
 
-/// The agent's tool, to use within a sentence.
-pub fn agent_name(agent: &Agent) -> &'static str {
-    agent.tool.map_or("the agent", Tool::label)
-}
-
 /// A sentence about a running agent.
 pub fn running(agent: &Agent, now: Timestamp) -> String {
-    let name = agent.tool.map_or("An agent", Tool::label);
+    let name = agent.tool.label();
     let when = agent.since.map(|since| ago(Some(since), now));
     match (agent.state, when) {
         (State::Waiting | State::Asked, _) => format!("{name} is waiting for you."),

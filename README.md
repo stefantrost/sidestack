@@ -68,12 +68,11 @@ edit by hand; the app reads it when it starts. These are the defaults:
       "reminder": { "enabled": true, "day": "friday", "time": "16:00" }
     }
 
-Projects open in Tern, Ghostty or Sidestack itself, whichever you chose last in the app (`"terminal": "tern"`,
-`"ghostty"` or `"sidestack"`).
-
-In Sidestack, agents, nvim and shells open in the project's Terminal tab. They run in [tmux](https://github.com/tmux/tmux),
+Agents, nvim and shells open in the project's Terminal tab. They run in [tmux](https://github.com/tmux/tmux),
 which you need to install, in a session named after the project. So they go on when you close Sidestack, and you can
 show them elsewhere with `tmux attach`. Links open with ⌘ and a click.
+
+Sidestack also finds agents you started elsewhere. One in tmux shows in the Terminal tab, others only in the project list.
 
 ⌘J, or one of the two buttons at the top right, shows the terminal below or beside the page.
 

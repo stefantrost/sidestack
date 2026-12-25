@@ -1,18 +1,17 @@
-use rune::{Color, Cx, El, Icon, ScrollSpec, Tx, col, el, row, text};
+use rune::{Color, Cx, El, Icon, ScrollSpec, col, row, text};
 use rune_kit::shell::{INSPECTOR, SidebarToggle, SplitPane, SplitView, Toolbar};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, Menu, MenuItem, Select,
-    SelectAppearance, SelectOption, Spinner, watch_scroll_viewport,
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, Menu, MenuItem,
+    Spinner, watch_scroll_viewport,
 };
-use sidestack_core::describe::{agent_name, ago, dated, history, running, state};
-use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
+use sidestack_core::describe::{ago, dated, history, running, state};
+use sidestack_core::{Briefing, Facts, Status, Stored};
 
 use crate::split::Side;
 use crate::state::{App, can_follow};
 use crate::tabs::{self, Tab};
 use crate::{ideas, new_project, sidebar, terminal, tickets};
 
-pub const TERMINAL: &str = "terminal";
 const NEW: &str = "new-session";
 /// The kit's icon for a split beside the page, turned.
 static BELOW: Icon = Icon {
@@ -106,7 +105,7 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     }
     top = top.child(about.key("about"));
     if facts.status != Status::Gone {
-        top = top.children(actions(s, facts, k, layer));
+        top = top.child(actions(s, facts, k, layer));
     }
     top = top.children(tabs::bar(s, facts, &tab, k));
     if tab == Tab::Terminal {
@@ -161,12 +160,11 @@ fn summary(s: &App, facts: &Facts, k: &Kit) -> El {
     }
 }
 
-/// The ways back to work on the project. `None` without a terminal to do it in.
-fn actions(s: &App, facts: &Facts, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
-    let terminal = s.terminal()?;
+/// The ways back to work on the project.
+fn actions(s: &App, facts: &Facts, k: &Kit, layer: &mut Vec<El>) -> El {
     let last = facts.sessions.first().filter(|session| session.id.is_some());
     let main = match (s.agent(), last) {
-        (Some(agent), _) => Some(format!("Go to {}", agent_name(agent))),
+        (Some(agent), _) => Some(format!("Go to {}", agent.tool.label())),
         (None, Some(last)) => Some(format!("Continue in {}", last.tool.label())),
         (None, None) => s.tools.first().map(|tool| format!("Start {}", tool.label())),
     };
@@ -191,27 +189,6 @@ fn actions(s: &App, facts: &Facts, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
         let page = button("Repository", ButtonVariant::Outline, App::browse, k);
         buttons = buttons.child(page.key("browse"));
     }
-    if s.terminals.len() > 1 {
-        let options: Vec<SelectOption> =
-            s.terminals.iter().map(|t| SelectOption::new(t.label(), t.label())).collect();
-        let choice = Select::options(TERMINAL, options)
-            .label("Open in")
-            .appearance(SelectAppearance::Field)
-            .width(120.0)
-            .current(Some(terminal.label()))
-            .open(s.open_select == Some(TERMINAL))
-            .on_toggle(|s: &mut App| {
-                s.open_select = if s.open_select == Some(TERMINAL) { None } else { Some(TERMINAL) };
-            })
-            .on_close(|s: &mut App| s.open_select = None)
-            .on_choose(|s: &mut App, label: &str, _: &mut Tx| {
-                s.open_select = None;
-                if let Some(terminal) = Terminal::ALL.into_iter().find(|t| t.label() == label) {
-                    s.choose_terminal(terminal);
-                }
-            });
-        buttons = buttons.child(el().grow(1.0)).child(choice.build(k, layer));
-    }
     let mut actions = col().w_full().gap(8.0).child(buttons);
     // What continuing brings back.
     if let (None, Some(last)) = (s.agent(), last) {
@@ -219,7 +196,7 @@ fn actions(s: &App, facts: &Facts, k: &Kit, layer: &mut Vec<El>) -> Option<El> {
         actions =
             actions.child(small(&format!("Last session: {title}, {}", ago(Some(last.ended), s.now)), k));
     }
-    Some(actions)
+    actions
 }
 
 /// A button that opens a menu.

@@ -13,7 +13,7 @@ start, without ever having written a note for it, and when it reminds them of pr
 
 Not a goal: managing tasks, changing projects, or tracking employer projects.
 
-## Where it stands (2026-12-23)
+## Where it stands (2026-12-25)
 
 - Works: finding projects, git facts, plans, sessions, summaries with sources, the `sidestack` command,
   and a window with the project list and briefings.
@@ -27,10 +27,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   "NotificationCenter" AND eventMessage CONTAINS "sidestack"'`. "displaying as banner" means it was shown.
 - Not tried yet: anything on Linux.
 
-- Milestone 4 is installed, and the user tried its buttons in Tern and Ghostty: they work, also for tmux
-  sessions shown in the chosen terminal, and so do the menus "New session…" and "Other sessions…".
-- With Ghostty on another desktop, its window comes to Sidestack's desktop and the view stays there. The user
-  tried it and is fine with the window moving.
+- Milestone 4 is installed, and the user tried its buttons. Since 2026-12-25 they open everything in Sidestack's own
+  terminal: the links to Tern and Ghostty are gone, because the user didn't use them anymore (decision 37).
 
 - Milestone 5 is installed. The user has not said yet how the tabs work for them. Since 2026-12-25, links in documents, plans
   and summaries open with a click.
@@ -106,16 +104,15 @@ the first notification. Notifications only work from the app bundle.
 ## Milestone 4: continue where you left off
 
 After this, one click in Sidestack puts the user back to work on a project. They mostly want a coding agent
-and use nvim as editor. They switch between terminals: Tern and Ghostty, often with one tmux session per
-project that keeps Claude Code running for weeks.
+and use nvim as editor. They often have one tmux session per project that keeps Claude Code running for weeks. The
+buttons first opened Tern or Ghostty. Milestone 6 added Sidestack's own terminal, and decision 37 made it the only one.
 
-- [x] Choose Tern or Ghostty next to the buttons; the last choice is remembered
-- [x] Continue the project's last agent session in a new tab
+- [x] Continue the project's last agent session
 - [x] Start a new session in the project with any installed agent, also one never used there
 - [x] Continue any earlier session, not only the newest
 - [x] Open the project in nvim
 - [x] Open the repository page, when there is a remote
-- [x] Go to the agent when one is already running in the project, in any terminal, instead of starting a second one
+- [x] Go to the agent when one is already running in the project, instead of starting a second one
 - [x] Show in the list which projects have an agent working or waiting for the user
 - [x] opencode: find it, continue its sessions, show whether it is working (tried on real sessions; a running one
       only in tests)
@@ -131,28 +128,19 @@ Planned behavior, told to the user:
 - A session whose transcript or folder is gone can't be continued, so the button starts a new one instead.
 - Running agents are found by process and folder, whatever terminal they are in. Status is refreshed while the
   window is open, not while it is closed.
-- An agent in tmux is shown in the chosen terminal, in a new tab when that terminal doesn't show it yet. Other
-  agents can't move, so the button goes to the terminal they run in.
-- An agent in a terminal that can't be told to show a tab: say where it runs, don't start a second one.
-
-The user allows test tabs in Tern and Ghostty, closing only those. In a test, type only into tabs the test
-opened: `tern new tab` doesn't switch to the new tab, and one test typed into the user's chat that way. Not
-tried: opening with no Tern window or with Tern not running.
+- An agent in tmux is shown in the Terminal tab, whoever started it. One outside of tmux can't move: say where it runs,
+  don't start a second one.
 
 Done when: the user gets from a project in Sidestack to its last conversation with one click.
 
-Pointers: `crates/core/src/agents.rs` finds agents, `terminals.rs` opens tabs and goes to agents.
+Pointers: `crates/core/src/agents.rs` finds agents, `terminals.rs` goes to them, `tmux.rs` opens windows.
 
-Found out (2026-12-22, Tern 1.0.2, omp 19.8.9, Claude Code 2.1.345, Ghostty 1.4.0):
+Found out (2026-12-22, omp 19.8.9, Claude Code 2.1.345):
 
-- `tern docs` is Tern's manual. `tern agents --json` lists running agents of every project with their state.
-- `claude` typed in Tern opens Tern's own chat (`tern acp`). Its `claude` process has no terminal, and Tern
-  reports the state.
-- Elsewhere the state comes from `~/.claude/sessions/PID.json`, which is undocumented. It says `idle`, `busy` or
+- `claude` typed in Tern opens Tern's own chat. Its `claude` process has no terminal, so Sidestack doesn't see it.
+- Claude Code's state comes from `~/.claude/sessions/PID.json`, which is undocumented. It says `idle`, `busy` or
   `waiting`, all three seen on 2026-12-23. An unknown word shows no state.
-- `omp`'s path contains a space, Tern's background process is just `tern daemon`, and tmux replaces tabs in its
-  output when the environment names no UTF-8 language.
-- Ghostty's commands are in `Ghostty.sdef` in its bundle. A new tab takes its window to the desktop shown.
+- `omp`'s path contains a space, and tmux replaces tabs in its output when the environment names no UTF-8 language.
 - opencode 2.6 keeps all projects in `~/.local/share/opencode/opencode.db`. What its agent says is in
   `session_part`, in older messages in `session_message` itself. It is working when `time_busy` is later than
   `time_idle`; waiting for a permission also counts as working. Hermes uses `~/.hermes/state.db`. Both layouts can
@@ -181,13 +169,12 @@ address, as in `window.click("https://a.dev")`.
 
 ## Milestone 6: a terminal tab
 
-After this, the user works with a project's agent inside Sidestack. Ghostty and Tern stay as choices.
+After this, the user works with a project's agent inside Sidestack.
 
 - [x] A script gets Zig 0.17 for building the engine, checked by its sum and kept outside `target`, so that
       `cargo clean` doesn't remove it. `crates/core` and the `sidestack` command build without it
 - [x] A Terminal tab on each project, drawn with Ghostty's engine, in light and dark
-- [x] "Sidestack" next to Tern and Ghostty in the choice of terminal. With it, every button that opens a
-      terminal uses the tab: continue, new session, nvim and Terminal
+- [x] Every button that opens a terminal uses the tab: continue, new session, nvim and Terminal
 - [x] Each project gets one tmux session, and each agent or shell a window in it. They go on when Sidestack is
       closed or updated, and are there again when it is back
 - [x] An agent already running in tmux, started anywhere, shows in the tab instead of being started again
@@ -200,11 +187,10 @@ After this, the user works with a project's agent inside Sidestack. Ghostty and 
 
 Planned behavior, told to the user:
 
-- The tab appears once something runs in it. Choosing "Sidestack" and pressing a button opens it.
-- tmux sessions are on the user's own tmux server, named after the project, so Ghostty and Tern can show them too.
-- An agent running without tmux can't move: the button goes to its terminal, as now.
-- Without tmux installed, the tab says so and offers the other terminals. It doesn't run agents that would end
-  with Sidestack.
+- The tab appears once something runs in it. Pressing a button opens it.
+- tmux sessions are on the user's own tmux server, named after the project, so any terminal can show them too.
+- An agent running without tmux can't move: the button says where it runs.
+- Without tmux installed, the buttons say so. Sidestack doesn't run agents that would end with it.
 - Not in this milestone: images, several terminals side by side (tmux can do that), Linux.
 
 Risks: the engine's Rust package is young and pinned to a revision; its newest one didn't compile with Rust 1.99.1.
@@ -266,8 +252,7 @@ Found out (2026-12-23):
   stopped or failed message it still adds results for the calls that were cut off.
 - opencode notes `idle_outcome`: `succeeded`, `failed` or `interrupted`. Questions it asks with its tool are seen, but one
   that waits for a permission looks like one that is working.
-- pi and Hermes show no mark. pi doesn't note which transcript is open. In Tern's own chat, a failed turn of Claude Code
-  may show as finished: Tern gives only the last message. It gives no time either, so a question there stays.
+- pi and Hermes show no mark. pi doesn't note which transcript is open.
 - What the user wrote is read with a scan, so an old question goes away when the window next comes to the front.
 - To see an agent in every state without using the user's limit, give it a stand-in LLM, and a home folder of its own:
   - Claude Code: `ANTHROPIC_BASE_URL` and any `ANTHROPIC_API_KEY`. It asks nothing at its start when `.claude.json` has
@@ -320,7 +305,7 @@ Planned behavior, told to the user:
 
 - The plan comes from files in the project. Without one there is no tab, and what nobody ticked stays open.
 - A plan without checkboxes is shown in full, because nothing tells what is done.
-- An agent started outside of Sidestack and tmux can take 15 seconds to appear, and so can what an agent in Tern does.
+- An agent started outside of Sidestack and tmux can take 15 seconds to appear.
 
 Done when: the user knows from the tab alone what is left in a project.
 
@@ -396,7 +381,7 @@ Planned behavior, told to the user:
 
 - The ideas are in `ideas.md` in Sidestack's data folder, as a list like the tickets. One that is ticked, because it was
   started or dropped, stays in the file and is gone from the page the next time it is opened.
-- Edit in nvim opens the file in the chosen terminal. With Sidestack's own, it takes the place of the list until nvim ends.
+- Edit in nvim shows the file in place of the list until nvim ends.
 - An idea's description doesn't go into the new project.
 
 Pointers: `todo.rs` in the core reads and changes both kinds of file, `Kind` tells them apart. `app/src/ideas.rs` draws the
@@ -413,8 +398,6 @@ file's place can't be chosen, and the top bar icon has no "New idea…".
   far fewer terminals open than it allows. If the user sees it, look at what else opened terminals at that moment.
 - While an earlier reminder is still in Notification Center, macOS adds the next one there without a banner.
   Giving each its own id didn't change that. The user is fine with it: leave it.
-- macOS asks again whether Sidestack may control Ghostty after every install, because the app isn't signed
-  with a lasting identity. Only a certificate would change that; the user has none.
 - Starting at login also opens the window. Rune can't tell a login start from a normal one.
 - Closing the app while a summary is being written loses that summary.
 - Agents name a project's transcript folder after its path, with `/` and `-` looking the same. With `my-app` in the

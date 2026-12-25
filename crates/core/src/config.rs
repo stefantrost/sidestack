@@ -3,12 +3,12 @@ use std::{env, fs, io};
 
 use anyhow::{Context, Result};
 use jiff::civil::{Time, Weekday, time};
-use serde::{Deserialize, Deserializer, de};
+use serde::de::{self, IgnoredAny};
+use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
 use crate::project::Places;
 use crate::store;
-use crate::terminals::Terminal;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -19,8 +19,9 @@ pub struct Config {
     pub projects: Vec<String>,
     pub llm: Llm,
     pub reminder: Reminder,
-    /// Where projects open: `tern`, `ghostty` or `sidestack`. The first one installed when not set.
-    pub terminal: Option<Terminal>,
+    /// Earlier versions wrote here which terminal to use. Their files must stay valid.
+    #[serde(rename = "terminal")]
+    pub(crate) _terminal: IgnoredAny,
 }
 
 /// The weekly reminder of projects left hanging, in local time.
@@ -133,7 +134,7 @@ impl Default for Config {
             projects: Vec::new(),
             llm: Llm::default(),
             reminder: Reminder::default(),
-            terminal: None,
+            _terminal: IgnoredAny,
         }
     }
 }

@@ -8,24 +8,24 @@ use jiff::Timestamp;
 use rune_notify::Notification;
 use sidestack_core::reminder::Message;
 use sidestack_core::sessions::Tool;
-use sidestack_core::terminals::ToShow;
-use sidestack_core::{Agent, Sidestack, Terminal, terminals, tmux};
+use sidestack_core::{Agent, Sidestack, terminals, tmux};
 
 /// Where a click on the reminder finds the project to show.
 pub const PROJECT: &str = "project";
 
 #[derive(Clone, Copy)]
 pub struct Outside {
-    pub terminals: fn() -> Vec<Terminal>,
     /// The coding agents installed.
     pub tools: fn() -> Vec<Tool>,
-    /// Opens a tab for a project in a folder and runs a command there.
-    pub open: fn(Terminal, &str, &Path, Option<&str>) -> Result<ToShow>,
+    /// Opens a folder in the tmux session of a project and runs a command there. Returns the session.
+    pub open: fn(&str, &Path, Option<&str>) -> Result<String>,
+    /// What to run to show a tmux session, as words.
+    pub attach: fn(&str) -> Vec<String>,
     pub agents: fn(&Sidestack) -> Result<Vec<Agent>>,
     /// What runs in tmux: session and program of each pane.
     pub programs: fn() -> Vec<(String, String)>,
-    /// Shows a running agent; the terminal is for one that no terminal shows. Returns the same as `open`.
-    pub go_to: fn(&Agent, Terminal) -> Result<ToShow>,
+    /// Brings a running agent to the front of its tmux session, which it returns.
+    pub go_to: fn(&Agent) -> Result<String>,
     pub browse: fn(&str) -> Result<()>,
     /// Shows a notification. `None` when this process can't, such as outside an app bundle.
     pub notify: Option<fn(&Message)>,
@@ -34,9 +34,9 @@ pub struct Outside {
 impl Outside {
     pub fn real() -> Outside {
         Outside {
-            terminals: || Terminal::ALL.into_iter().filter(|t| t.is_installed()).collect(),
             tools: terminals::agents_installed,
-            open: terminals::open,
+            open: tmux::open,
+            attach: tmux::attach,
             agents: Sidestack::agents,
             programs: tmux::programs,
             go_to: terminals::go_to,

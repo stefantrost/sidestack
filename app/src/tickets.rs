@@ -7,7 +7,6 @@ use rune_kit::{
 };
 use sidestack_core::Facts;
 use sidestack_core::agents::State;
-use sidestack_core::describe::agent_name;
 use sidestack_core::todo::{Section, Ticket};
 
 use crate::sidebar::icon_button;
@@ -109,7 +108,7 @@ fn start(s: &App, k: &Kit) -> Option<El> {
     let waiting = s.tickets().any(|t| t.section == Section::Next && t.is_waiting());
     let which = if waiting { "the first ticket that isn't waiting for you" } else { "the first ticket" };
     let note = match working {
-        Some(agent) => format!("{} is still working in this project.", agent_name(agent)),
+        Some(agent) => format!("{} is still working in this project.", agent.tool.label()),
         None => format!("Opens {}, which does {which} and stops.", tool.label()),
     };
     Some(row().w_full().items_center().gap(10.0).child(button).child(small(&note, k).shrink()))
