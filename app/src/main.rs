@@ -168,7 +168,7 @@ mod tests {
     }
 
     impl Window {
-        /// A window on two projects, whose summaries come from the shell script `claude`.
+        /// A window on two projects, whose missing README comes from the shell script `claude`.
         fn open(claude: &str, outside: Outside) -> Window {
             Window::with(outside, claude, app)
         }
@@ -329,27 +329,28 @@ mod tests {
         }
     }
 
-    const REPLY: &str = concat!(
-        r#"echo '{"structured_output": {"state": {"text": "Half done.", "sources": ["S1"]}, "#,
-        r#""last": {"text": "Planned it.", "sources": ["S1"]}, "#,
-        r#""next": [{"text": "Ship it soon", "source": "S1"}]}}'"#,
-    );
+    const REPLY: &str = r##"printf '%s\n' '{"structured_output": {"readme": "# Alpha\n\nHalf done, see [more](TODO.md)."}}'"##;
 
     #[test]
-    fn a_summary_is_written_on_request_and_marked_once_the_project_changes() {
+    fn a_missing_readme_is_written_on_request() {
         let mut window = Window::open(REPLY, RECORD);
         window.click("playground/alpha");
-        assert!(window.shows("No summary yet.") && window.rt.find("briefing").is_none());
-        window.click("write-summary");
+        assert!(window.shows("This project has no README yet.") && window.rt.find("doc").is_none());
+        let choose = |window: &mut Window, provider: Value| {
+            window.rt.update(|s, _| s.change_settings(json!({"llm": {"provider": provider}})));
+            window.settle();
+        };
+        choose(&mut window, Value::Null);
+        assert!(window.rt.find("write-readme").is_none() && window.rt.find("choose-llm").is_some());
+        choose(&mut window, json!("claude-code"));
+        window.click("write-readme");
         assert!(window.rt.find("writing").is_some());
-        window.until("the summary", |s| s.writing.is_empty());
-        assert!(window.shows("Half done.") && window.shows("Ship it soon") && window.shows("from TODO.md"));
-        assert!(window.rt.find("write-summary").is_none());
-
-        fs::write(window.home.path().join("Projects/playground/alpha/TODO.md"), "- [ ] more").unwrap();
-        window.rt.state.scan();
-        window.until("the change", |s| s.stored.values().any(|b| !b.current));
-        assert!(window.shows("The project changed since this summary.") && window.shows("Half done."));
+        window.until("the README", |s| s.writing.is_empty());
+        assert!(window.shows("Half done") && window.rt.find("write-readme").is_none());
+        let file = window.home.path().join("Projects/playground/alpha/README.md");
+        assert_eq!(fs::read_to_string(file).unwrap(), "# Alpha\n\nHalf done, see [more](TODO.md).\n");
+        window.until("the last scan", |s| s.project().is_some_and(|facts| !facts.is_outdated()));
+        assert!(window.shows("Half done"));
     }
 
     #[test]
@@ -374,7 +375,7 @@ mod tests {
         window.settle();
         assert_eq!(window.rt.state.selected.as_deref(), Some("personal/zeta"));
         assert!(!window.shows("Welcome to Sidestack"));
-        assert!(window.rt.find("write-summary").is_none(), "nobody was chosen to write one");
+        assert!(window.rt.find("doc").is_some(), "its README is what one sees first");
         assert_eq!(saved(&window), json!({"folders": ["~/Projects/personal"]}));
 
         window.rt.update(|s, _| s.remove_folder("~/Projects/personal"));
@@ -383,45 +384,40 @@ mod tests {
     }
 
     #[test]
-    fn links_in_summaries_and_documents_open() {
+    fn links_in_documents_open() {
         static PAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let browse = |page: &str| {
             PAGES.lock().unwrap().push(page.to_owned());
             Ok(())
         };
-        let reply = REPLY.replace("Half done.", "Half done, see https://a.dev/1.");
-        let mut window = Window::open(&reply, Outside { browse, ..RECORD });
+        let mut window = Window::open(REPLY, Outside { browse, ..RECORD });
         let alpha = window.home.path().join("Projects/playground/alpha");
         fs::create_dir(alpha.join("docs")).unwrap();
         fs::write(alpha.join("docs/a guide.md"), "").unwrap();
-        fs::write(alpha.join("AGENTS.md"), "[guide](docs/a%20guide.md#start)").unwrap();
-        let readme = "[page](https://a.dev/2), [rules](./AGENTS.md), [gone](gone.md), \
+        fs::write(alpha.join("AGENTS.md"), "[guide](docs/a%20guide.md#start), [start](README.md)").unwrap();
+        let readme = "[page](https://a.dev), [rules](./AGENTS.md), [gone](gone.md), \
                       [zeta](../../personal/zeta), [below](#below), [app](other:app)";
         fs::write(alpha.join("README.md"), readme).unwrap();
         window.rt.state.scan();
         window.click("playground/alpha");
         window.until("the documents", |s| s.project().is_some_and(|facts| facts.docs.len() == 2));
 
-        window.click("write-summary");
-        window.until("the summary", |s| s.writing.is_empty());
-        window.click("https://a.dev/1");
-        window.until("the first page", |_| *PAGES.lock().unwrap() == ["https://a.dev/1"]);
-
-        window.click("tab-README.md");
         assert!(window.shows("below") && window.rt.find("#below").is_none());
         assert!(window.rt.find("other:app").is_none(), "a document can't start another app");
-        window.click("https://a.dev/2");
-        window.until("the second page", |_| PAGES.lock().unwrap().len() == 2);
+        window.click("https://a.dev");
+        window.until("the page", |_| *PAGES.lock().unwrap() == ["https://a.dev"]);
         window.click("gone.md");
         assert!(window.shows("Can't open gone.md: No such file"));
         window.click("../../personal/zeta");
         assert!(window.shows("outside of the project"));
         window.click("./AGENTS.md");
         assert!(window.rt.state.error.is_none());
+        window.click("README.md");
+        assert!(window.rt.state.tab == tabs::Tab::Readme);
+        window.click("./AGENTS.md");
         let opened = window.click_and_open("docs/a%20guide.md#start");
         let nvim = Some("nvim -- 'docs/a guide.md'".into());
         assert_eq!(opened, ("Projects/playground/alpha".into(), nvim));
-        assert_eq!(*PAGES.lock().unwrap(), ["https://a.dev/1", "https://a.dev/2"]);
     }
 
     #[test]
@@ -467,14 +463,14 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_summary_says_why_and_can_be_retried() {
+    fn a_readme_that_was_not_written_says_why_and_can_be_retried() {
         let mut window =
             Window::open(r#"echo '{"is_error": true, "result": "Please log in"}'; exit 1"#, RECORD);
-        window.click("personal/zeta");
-        window.click("write-summary");
-        window.until("the failure", |s| s.writing.is_empty());
-        assert!(window.shows("Please log in") && window.rt.find("write-summary").is_some());
         window.click("playground/alpha");
+        window.click("write-readme");
+        window.until("the failure", |s| s.writing.is_empty());
+        assert!(window.shows("Please log in") && window.rt.find("write-readme").is_some());
+        window.click("personal/zeta");
         assert!(!window.shows("Please log in"));
     }
 
@@ -530,7 +526,7 @@ mod tests {
         assert_eq!(window.click_and_open("continue-11aa-22"), resume);
         assert!(window.rt.state.open_sessions().is_empty());
         window.rt.state.agents[0].cwd = cwd;
-        window.click("tab-summary");
+        window.click("tab-readme");
         window.click("tab-history");
         assert!(window.shows("open now"));
         assert!(window.rt.find("continue-11aa-22").is_none(), "that would open it twice");
@@ -659,7 +655,7 @@ mod tests {
         window.choose("add", "new-group");
         window.write("Later");
         // Clicking elsewhere is enough.
-        window.click("tab-summary");
+        window.click("tab-readme");
         window.choose("group-menu-Later", "move-up");
         let saved: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
         assert_eq!((&saved["groups"][0]["name"], &saved["by_group"]), (&json!("Later"), &json!(true)));
@@ -715,13 +711,12 @@ mod tests {
         let mut window = Window::open(REPLY, RECORD);
         let alpha = window.home.path().join("Projects/playground/alpha");
         window.click("personal/zeta");
-        assert!(window.rt.find("tab-README.md").is_some() && window.rt.find("tab-history").is_none());
-        window.settle();
-        window.click("tab-README.md");
-        assert!(window.rt.find("doc").is_some() && window.rt.find("write-summary").is_none());
+        assert!(window.rt.find("tab-readme").is_some() && window.rt.find("tab-history").is_none());
+        assert!(window.rt.find("doc").is_some() && window.rt.find("write-readme").is_none());
 
+        window.click("tab-plan");
         window.click("playground/alpha");
-        assert!(window.rt.find("write-summary").is_some(), "each project opens on its summary");
+        assert!(window.rt.find("write-readme").is_some(), "each project opens on its README");
         window.click("tab-plan");
         assert!(window.shows("TODO.md, 1 open. Last changed just now.") && window.shows("ship it"));
 
@@ -797,7 +792,7 @@ mod tests {
         window.click("tick-three");
         assert!(text().contains("- [ ] three"), "a slip can be taken back");
         window.click("tick-three");
-        window.click("tab-summary");
+        window.click("tab-readme");
         window.click("tab-plan");
         assert!(window.rt.find("tick-three").is_none() && window.rt.find("tick-two").is_some());
 
@@ -869,7 +864,7 @@ mod tests {
         assert!(window.rt.find("undo-delete").is_none(), "nothing was deleted");
         delete(&mut window, "two");
         assert!(!text().contains("two") && window.rt.find("error").is_none());
-        window.click("tab-summary");
+        window.click("tab-readme");
         window.click("tab-plan");
         assert!(window.rt.find("undo-delete").is_none() && !text().contains("two"));
     }
@@ -1167,7 +1162,7 @@ mod tests {
         assert_eq!((llm.provider, llm.allow_remote), (Provider::Openai, false));
         window.click(&format!("{}-trigger", settings::WRITER));
         window.click(&format!("{}-option-nobody", settings::WRITER));
-        assert!(!window.rt.state.writes_summaries());
+        assert!(!window.rt.state.has_llm());
         window.click(&format!("{}-trigger", settings::WRITER));
         window.click(&format!("{}-option-claude", settings::WRITER));
         let llm = &window.rt.state.config().unwrap().llm;

@@ -74,6 +74,9 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       Rune loads while it runs, which no tool finds by itself: Vulkan, Wayland, xcb and xkbcommon. Build it on the oldest
       Ubuntu it should run on. Not with `rune bundle`: that can't name dependencies or add a second command.
 - [ ] Pack an AppImage, for other kinds of Linux
+- [ ] Stop keeping what was said in sessions, if nothing needs it anymore
+      Each session's last requests and last message were kept for summaries. Now only `sidestack show --json` has them.
+      Question: may they go? What agents have deleted since is only there, in `sessions.json` in the data folder.
 
 ## To try
 
@@ -86,6 +89,7 @@ Only the user can do these.
 - [ ] Start next ticket: does the agent do only that one, tick it and stop?
 - [ ] The Ideas page: is it the right place, and what should happen to an idea's description when its project starts?
 - [ ] Minimize the window: does Sidestack go quiet in Activity Monitor?
+- [ ] Write a README for a project that has none: is it right, and is anything in it that shouldn't be?
 - [ ] Join the Apple Developer Program, about $99 a year
       The first step in `docs/releasing.md`. Without it, macOS refuses Sidestack on other Macs.
 - [ ] Make the certificate and the key, and add the five secrets on GitHub

@@ -15,10 +15,10 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 
 ## Where it stands (2026-12-25)
 
-- Works: finding projects, git facts, plans, sessions, summaries with sources, the `sidestack` command,
-  and a window with the project list and briefings.
-- The user's config uses Claude Sonnet 5.6 for summaries. Checked by hand on three projects:
-  good, with one wrong ticket number. The local Qwen model presents old news as current.
+- Works: finding projects, git facts, plans, sessions, the `sidestack` command, and a window with the project list and a
+  page for each project.
+- Since 2026-12-25, a project opens on its README instead of a summary (decision 41). Where there is none, a button has Claude
+  Sonnet 5.6 write one. Tried with stand-ins only, so nobody has seen yet how good one is.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates and reopens it.
 - The user tried the menus, the top bar icon, the settings and clicking a notification in the installed app:
@@ -30,8 +30,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Milestone 4 is installed, and the user tried its buttons. Since 2026-12-25 they open everything in Sidestack's own
   terminal: the links to Tern and Ghostty are gone, because the user didn't use them anymore (decision 37).
 
-- Milestone 5 is installed. The user has not said yet how the tabs work for them. Since 2026-12-25, links in documents, plans
-  and summaries open with a click.
+- Milestone 5 is installed. The user has not said yet how the tabs work for them. Since 2026-12-25, links in documents and
+  plans open with a click.
 
 - Milestone 6 is built and installed: a Terminal tab, with programs in tmux. Tested end to end with stand-ins and
   drawn with nvim and a shell on a real project. The user chose it as their terminal and likes the split and ⌘J.
@@ -152,21 +152,22 @@ Found out (2026-12-22, omp 19.8.9, Claude Code 2.1.345):
 ## Milestone 5: a new project view
 
 The user asked for tabs for the summary, the README and AGENTS.md. The agent proposed History and Plan, and the
-user agreed to all five. A tab is only there when it has something to show, and every project opens on Summary.
+user agreed to all five. Later the user dropped the summary (decision 41), so every project opens on its README. Other tabs
+are only there when they have something to show.
 
 - [x] The status and the buttons stay in place above the tabs, in one row when the window is wide enough
-- [x] Summary, without the README below it
+- [x] README, or a button that has the LLM write one
 - [x] History: uncommitted files, then sessions and the latest 50 commits by age. A click continues a session;
       this replaces the "Other sessions…" menu
 - [x] Plan: open items first, then the whole file (changed in milestone 9). A folder of tickets shows only its open tickets
-- [x] README.md and AGENTS.md, and CLAUDE.md when it says more than where to find another file
-- [x] Links in these files, in plans and in summaries open with a click: pages in the browser, files of the project in nvim or
+- [x] AGENTS.md, and CLAUDE.md when it says more than where to find another file
+- [x] Links in these files and in plans open with a click: pages in the browser, files of the project in nvim or
       in their tab (decision 36). Pointing at a link shows where it leads
 
 Done when: the user finds what they need about a project without leaving Sidestack.
 
-Pointers: `app/src/tabs.rs` decides which tabs there are and draws them. The LLM still gets only the best
-document, the latest 12 commits and an excerpt of each plan: changing that marks every summary as out of date.
+Pointers: `app/src/tabs.rs` decides which tabs there are and draws them. `crates/core/src/readme.rs` writes a README, and
+decides which files the LLM gets to see.
 `markdown` in `app/src/view.rs` draws text with links, `follow` in `app/src/state.rs` opens them. A test clicks a link by its
 address, as in `window.click("https://a.dev")`.
 
@@ -399,7 +400,7 @@ file's place can't be chosen, and the top bar icon has no "New idea…".
 After this, anybody with a Mac can install Sidestack with Homebrew or from a disk image, and find their way at the first start.
 
 - [x] The MIT license, and the licenses of everything built in
-- [x] The first start asks for folders and who writes summaries, and says which programs are missing
+- [x] The first start asks for folders and who writes missing READMEs, and says which programs are missing
 - [x] The app brings the `sidestack` command
 - [x] One script builds the disk image, a workflow publishes it for a tag, and a cask installs it
 - [ ] Signed and checked by Apple: needs the user's certificate
@@ -425,7 +426,7 @@ Found out (2026-12-25):
 - While an earlier reminder is still in Notification Center, macOS adds the next one there without a banner.
   Giving each its own id didn't change that. The user is fine with it: leave it.
 - Starting at login also opens the window. Rune can't tell a login start from a normal one.
-- Closing the app while a summary is being written loses that summary.
+- Closing the app while a README is being written loses it.
 - Agents name a project's transcript folder after its path, with `/` and `-` looking the same. With `my-app` in the
   settings, sessions of `my/app` are opened before they are recognized and dropped. With `my` in the settings and `my-app`
   beside it, those of `my/app` are missing.

@@ -100,7 +100,7 @@ impl Default for Reminder {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Provider {
-    /// No summaries, until the user chooses one of the others.
+    /// No LLM is used until the user chooses one of the others.
     #[serde(rename = "none")]
     Nobody,
     /// Any OpenAI-compatible endpoint, such as LM Studio.

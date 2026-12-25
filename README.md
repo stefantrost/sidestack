@@ -4,7 +4,7 @@ Shows where your side projects stand, so you can pick one up again within a minu
 current state, what happened last and what's next, each with its sources.
 
 It uses git, READMEs and plans, and sessions from Claude Code, omp, pi, opencode and Hermes. It only reads them, except for
-`TODO.md`, where you can keep tickets.
+`TODO.md`, where you can keep tickets, and a README that it writes when you ask for a missing one.
 
 ## Install
 
@@ -18,7 +18,7 @@ That also installs the `sidestack` command and tmux, which the app needs. `brew 
 Or download the `.dmg` from the [releases](https://github.com/stefantrost/sidestack/releases) and drag Sidestack to
 Applications. Then install tmux yourself. The command is in the app: `Sidestack.app/Contents/MacOS/sidestack`.
 
-At the first start, Sidestack asks which folders your projects are in and who should write summaries. Files open in
+At the first start, Sidestack asks which folders your projects are in and who should write missing READMEs. Files open in
 [nvim](https://neovim.io), if you have it.
 
 To build it yourself, you need Xcode and Rust. `scripts/bundle.sh --install` builds the app, copies it to Applications and
@@ -28,15 +28,17 @@ opens it. The first time, it downloads Zig into `.zig`, to build the terminal.
 
 The app keeps an icon in the top bar when its window is closed. Quit it from there or with ⌘Q.
 
-The command shows the same in a terminal:
+The command shows the most important in a terminal:
 
-    sidestack list                  # all projects, most recently active first
-    sidestack show my-app           # one project, with a summary
-    sidestack show my-app --facts   # the same without the LLM
+    sidestack list          # all projects, most recently active first
+    sidestack show my-app   # one project: its state, latest commits and sessions, and plans
 
 In the window, ⌘R reads your projects again. It also does that when you switch back to it.
 
-A click on a link in a document, plan or summary opens it: a page in the browser, a file of the project in nvim or in its tab.
+Each project opens on its README. If it has none, **Write a README** has an LLM write one from the project's files and commits.
+It is a new file that isn't committed, so you can change it first.
+
+A click on a link in a document or plan opens it: a page in the browser, a file of the project in nvim or in its tab.
 
 ## Tickets
 
@@ -59,7 +61,7 @@ Agents started or continued from Sidestack do each ticket on a branch of its own
 when a question comes up. If the answer is easy to change later, they assume one and note it below the ticket. If it is only
 about a part, that part becomes a ticket under New. Otherwise they park the ticket:
 
-    - [ ] Export summaries as PDF
+    - [ ] Export plans as PDF
           Question: one file per project, or one for all?
           Started on branch `pdf-export`.
 
@@ -101,15 +103,16 @@ group or right-click them. Projects without a group are listed by the folder the
 
 **+** above the list adds a group or creates a new project: an empty folder with the name and in the place you choose.
 
-Nobody writes summaries until you choose someone in the settings. `"provider": "openai"` is a model on your computer, at
+Nobody writes READMEs until you choose someone in the settings. `"provider": "openai"` is a model on your computer, at
 `base_url`, for example in LM Studio.
 
-To have Claude write the summaries with your Claude
+To have Claude write them with your Claude
 Code login (never with an API key), set `"provider": "claude-code"`, `"model": "claude-sonnet-5-6"` and `"allow_remote": true`.
-Summaries then send session excerpts, commit messages, names of uncommitted files, plans and docs to
-Anthropic. What looks like a password or key is removed first, but that can miss some.
+Asking for a README then sends the names of the project's files, how each one starts, and commit messages to Anthropic. Files
+that git ignores and hidden ones stay on your computer. What looks like a password or key is removed first, but that can miss
+some.
 
-Sidestack keeps summaries and short session excerpts in `~/Library/Application Support/sidestack`
+Sidestack keeps short session excerpts in `~/Library/Application Support/sidestack`
 (`~/.local/share/sidestack` on Linux), because agents delete old sessions.
 
 ## More

@@ -50,15 +50,19 @@ pub struct Facts {
 }
 
 impl Facts {
-    /// Whether there is anything to summarize.
-    pub fn has_traces(&self) -> bool {
-        let git = self.git.as_ref().is_some_and(|g| !g.commits.is_empty() || !g.changed.is_empty());
-        git || !self.sessions.is_empty() || !self.plans.is_empty() || !self.docs.is_empty()
+    pub fn readme(&self) -> Option<&Doc> {
+        self.docs.iter().find(|doc| doc.is_readme())
     }
 
     /// Whether a doc or plan was changed, added or removed since. Cheap enough to ask often.
     pub fn is_outdated(&self) -> bool {
         docs::look(&self.project.path) != self.seen
+    }
+
+    /// Reads the docs again, and nothing else. The facts stay outdated.
+    pub fn read_docs(&mut self) -> Result<()> {
+        self.docs = docs::main_docs(&self.project.path)?;
+        Ok(())
     }
 
     /// Reads the plans again, and nothing else. The facts stay outdated.

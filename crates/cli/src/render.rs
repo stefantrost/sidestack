@@ -1,8 +1,8 @@
 use std::fmt::Write;
 
 use jiff::Timestamp;
-use sidestack_core::describe::{ago, dated, history, risks, state};
-use sidestack_core::{Facts, Stored, text};
+use sidestack_core::describe::{ago, history, risks, state};
+use sidestack_core::{Facts, text};
 
 const WIDTH: usize = 88;
 
@@ -51,7 +51,7 @@ pub fn list(all: &[Facts], style: &Style) -> String {
     out
 }
 
-pub fn show(facts: &Facts, stored: Option<&Stored>, problem: Option<&str>, style: &Style) -> String {
+pub fn show(facts: &Facts, style: &Style) -> String {
     let mut out = String::new();
     let touched = ago(facts.last_activity, style.now);
     let _ = writeln!(
@@ -64,55 +64,15 @@ pub fn show(facts: &Facts, stored: Option<&Stored>, problem: Option<&str>, style
 
     heading(&mut out, "Current state", style);
     state(facts).iter().for_each(|line| paragraph(&mut out, "", line));
-    if let Some(problem) = problem {
-        let shown = match stored {
-            Some(Stored { current: true, .. }) => "Kept the last summary",
-            Some(_) => "This summary is out of date",
-            None => "No summary",
-        };
-        out.push('\n');
-        paragraph(&mut out, "", &format!("{shown}: {problem}"));
+    for (title, lines) in history(facts, style.now) {
+        heading(&mut out, title, style);
+        lines.iter().for_each(|line| paragraph(&mut out, "- ", line));
     }
-    let Some(Stored { briefing, .. }) = stored else {
-        for (title, lines) in history(facts, style.now) {
-            heading(&mut out, title, style);
-            lines.iter().for_each(|line| paragraph(&mut out, "- ", line));
-        }
-        return out;
-    };
-
-    out.push('\n');
-    paragraph(&mut out, "", &dated(briefing.state.as_of, &briefing.state.text));
-    sources(&mut out, &briefing.state.sources, style);
-    heading(&mut out, "What happened last", style);
-    paragraph(&mut out, "", &dated(briefing.last.as_of, &briefing.last.text));
-    sources(&mut out, &briefing.last.sources, style);
-    heading(&mut out, "What's next", style);
-    if briefing.next.is_empty() {
-        paragraph(&mut out, "", "No plan or open question found.");
-    }
-    for (i, step) in briefing.next.iter().enumerate() {
-        paragraph(&mut out, &format!("{}. ", i + 1), &dated(step.as_of, &step.text));
-        sources(&mut out, std::slice::from_ref(&step.source), style);
-    }
-    let written = ago(Some(briefing.generated), style.now);
-    let note = format!("Summary by {}, {written}. Check it against its sources.", briefing.model);
-    let _ = writeln!(out, "\n{}", style.dim(&note));
     out
 }
 
 fn heading(out: &mut String, title: &str, style: &Style) {
     let _ = writeln!(out, "\n{}", style.bold(&title.to_uppercase()));
-}
-
-fn sources(out: &mut String, labels: &[String], style: &Style) {
-    if !labels.is_empty() {
-        let mut lines = String::new();
-        paragraph(&mut lines, "", &format!("from {}", labels.join("; ")));
-        for line in lines.lines() {
-            let _ = writeln!(out, "{}", style.dim(line));
-        }
-    }
 }
 
 /// Wrapped and indented text; `marker` hangs in front of the first line.

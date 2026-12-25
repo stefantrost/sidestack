@@ -3,7 +3,6 @@
 use std::borrow::Borrow;
 
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 
 use crate::agents::{Agent, State};
 use crate::docs::Plan;
@@ -154,7 +153,7 @@ pub fn age(plan: &Plan, now: Timestamp) -> Option<String> {
     })
 }
 
-/// Titled lists of commits, sessions and plans, for when there is no summary.
+/// Titled lists of the latest commits and sessions, and of the plans.
 pub fn history(facts: &Facts, now: Timestamp) -> Vec<(&'static str, Vec<String>)> {
     let commits = facts.git.iter().flat_map(|g| &g.commits).take(5);
     let commits = commits.map(|c| format!("{} ({})", c.subject, ago(Some(c.time), now))).collect();
@@ -204,36 +203,4 @@ pub fn timeline(facts: &Facts, now: Timestamp) -> Vec<(String, Vec<Event<'_>>)> 
         events.sort_by_key(|event| matches!(event, Event::Commit(_)));
     }
     days
-}
-
-/// `text` led by its date unless it names one, so that old news doesn't read as current.
-pub fn dated(as_of: Option<Timestamp>, text: &str) -> String {
-    let is_date = |word: &str| {
-        let word = word.trim_matches(|c: char| !c.is_ascii_digit());
-        let fits = |(i, c): (usize, char)| if i == 4 || i == 7 { c == '-' } else { c.is_ascii_digit() };
-        word.len() == 10 && word.char_indices().all(fits)
-    };
-    match as_of {
-        Some(time) if !text.split_whitespace().any(is_date) => {
-            let day = time.to_zoned_datetime(TimeZone::system()).strftime("%Y-%m-%d");
-            format!("As of {day}: {text}")
-        }
-        _ => text.to_owned(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_date_is_added_only_when_the_text_has_none() {
-        let time: Timestamp = "2026-01-02T12:00:00Z".parse().unwrap();
-        assert_eq!(
-            dated(Some(time), "It ran 1234567890 times."),
-            "As of 2026-01-02: It ran 1234567890 times."
-        );
-        assert_eq!(dated(Some(time), "Ran on 2026-01-01, then stopped."), "Ran on 2026-01-01, then stopped.");
-        assert_eq!(dated(None, "Ship it."), "Ship it.");
-    }
 }

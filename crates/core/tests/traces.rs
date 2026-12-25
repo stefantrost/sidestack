@@ -352,13 +352,10 @@ fn plans_list_open_work_and_say_when_they_are_frozen() {
     let plans = docs::plans(&world.dir.path().join("Projects/personal/app")).unwrap();
     let shape: Vec<_> = plans.iter().map(|p| (p.path.as_str(), p.open, p.frozen)).collect();
     assert_eq!(shape, [("docs/Roadmap.md", 1, false), ("tickets/", 2, true)]);
-    assert!(plans[0].text.ends_with("line 2002: - [ ] late task"));
     assert_eq!(plans[0].left[0].items, ["late task goes on"]);
     assert!(plans[0].file.as_ref().unwrap().ends_with(late) && plans[1].file.is_none());
     let tickets = &plans[1].left[0];
     assert!(tickets.items[0].contains("High one") && tickets.items.len() == 2 && tickets.done == 1);
-    let (high, low) = (plans[1].text.find("High one").unwrap(), plans[1].text.find("Low one").unwrap());
-    assert!(high < low && !plans[1].text.contains("Finished"));
 }
 
 #[test]
@@ -852,77 +849,93 @@ fn llm(world: &mut World, answer: Value) -> thread::JoinHandle<Value> {
     })
 }
 
+#[cfg(unix)]
 #[test]
-fn briefings_cite_real_sources_and_are_reused_until_something_changes() {
+fn a_readme_is_written_from_the_projects_own_files() {
     let mut world = World::new();
-    world.write("Projects/personal/app/TODO.md", "- [ ] ship it");
-    world.write("Projects/personal/app/tickets/1.md", "---\ntitle: Old\nstatus: todo\n---\n");
-    world.write("Projects/personal/app/tickets/FROZEN", "");
-    let server = llm(
-        &mut world,
-        json!({
-            "state": {"text": "Half done.", "sources": ["S1", "S1", "S9"]},
-            "last": {"text": "Wrote a plan.", "sources": ["S2"]},
-            "next": [{"text": "From the frozen plan", "source": "S2"}, {"text": "Ship it", "source": "S1"}],
-        }),
-    );
-    let facts = world.facts("personal/app");
-    let briefing = world.sidestack.briefing(&facts, false).unwrap().unwrap();
-    assert_eq!(briefing.state.sources, ["TODO.md"]);
-    assert_eq!(briefing.last.sources, ["tickets/ (frozen)"]);
-    let next: Vec<_> = briefing.next.iter().map(|s| (s.text.as_str(), s.source.as_str())).collect();
-    assert_eq!(next, [("Ship it", "TODO.md")]);
+    for (path, text) in [
+        ("src/main.rs", "fn main() {} // the entry"),
+        ("Cargo.toml", "name = \"app\"\ntoken = \"abcdefghijkl\""),
+        ("Cargo.lock", "locked"),
+        ("secrets.json", "hush"),
+        (".env", "LOCAL=1"),
+        ("node_modules/dep/index.js", "not ours"),
+        ("logo.png", "PNG\0"),
+    ] {
+        world.write(&format!("Projects/personal/app/{path}"), text);
+    }
+    let outside = world.write("Documents/diary.txt", "dear diary");
+    let app = world.dir.path().join("Projects/personal/app");
+    std::os::unix::fs::symlink(outside, app.join("diary.txt")).unwrap();
+    let server = llm(&mut world, json!({"readme": "# App\n\nRuns.\n\n"}));
+    world.sidestack.write_readme(&world.facts("personal/app")).unwrap();
+    assert_eq!(fs::read_to_string(app.join("README.md")).unwrap(), "# App\n\nRuns.\n");
     let sent = server.join().unwrap();
-    let schema = &sent["response_format"]["json_schema"]["schema"]["properties"];
-    assert_eq!(schema["next"]["items"]["properties"]["source"]["enum"], json!(["S1"]));
+    let sent = sent["messages"][1]["content"].as_str().unwrap();
+    for there in ["src/main.rs", "// the entry", "name = \"app\"", "[redacted]", "secrets.json", "logo.png"] {
+        assert!(sent.contains(there), "{there} is missing:\n{sent}");
+    }
+    for private in ["abcdefghijkl", "locked", "hush", "LOCAL", "not ours", "diary", "PNG"] {
+        assert!(!sent.contains(private), "{private} was sent:\n{sent}");
+    }
 
-    // The server is gone: only an unchanged project still has a briefing.
-    assert!(world.sidestack.briefing(&facts, false).is_ok());
-    assert!(world.sidestack.briefing(&facts, true).is_err());
-    world.write("Projects/personal/app/TODO.md", "- [ ] ship it twice");
     let facts = world.facts("personal/app");
-    assert!(world.sidestack.briefing(&facts, false).is_err());
-    let stored = world.sidestack.stored_briefing(&facts).unwrap().unwrap();
-    assert_eq!((stored.briefing.last.text.as_str(), stored.current), ("Wrote a plan.", false));
+    assert_eq!(facts.readme().unwrap().text, "# App\n\nRuns.\n");
+    let error = world.sidestack.write_readme(&facts).unwrap_err().to_string();
+    assert!(error.contains("README.md already"), "{error}");
+
+    // With git, what it ignores stays here.
+    let repo = world.dir.path().join("Projects/personal/repo");
+    world.write("Projects/personal/repo/.gitignore", "notes.txt");
+    world.write("Projects/personal/repo/notes.txt", "just for me");
+    world.write("Projects/personal/repo/a.txt", "for all");
+    for i in 0..30 {
+        world.write(&format!("Projects/personal/repo/db/{i}.sql"), &"x".repeat(5000));
+    }
+    world.write("Projects/personal/repo/cmd/app/run.go", "package run");
+    run_git(&repo, &["init", "--quiet"]);
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "--quiet", "--message", "Begin with a"]);
+    let server = llm(&mut world, json!({"readme": "# Repo"}));
+    world.sidestack.write_readme(&world.facts("personal/repo")).unwrap();
+    let sent = server.join().unwrap()["messages"][1]["content"].to_string();
+    assert!(sent.contains("for all") && sent.contains("Begin with a") && !sent.contains("notes.txt"));
+    assert!(sent.contains("package run"), "files that are alike leave room for others");
+    assert!(sent.len() < 70_000);
+
+    fs::create_dir(world.dir.path().join("Projects/personal/new")).unwrap();
+    let error = world.sidestack.write_readme(&world.facts("personal/new")).unwrap_err().to_string();
+    assert!(error.contains("no files"), "{error}");
 }
 
 #[test]
-fn statements_carry_the_date_of_their_oldest_session() {
-    let mut world = World::new();
-    world.write("Projects/personal/app/TODO.md", "- [ ] ship it");
-    for (id, day) in [("a", "2026-01-01"), ("b", "2026-01-05")] {
-        let time = format!("{day}T10:00:00Z");
-        world.claude("personal/app", id, &[user(&time, "go"), agent(&time, "Running.")]);
-    }
-    let server = llm(
-        &mut world,
-        json!({
-            "state": {"text": "Runs.", "sources": ["S1", "S2", "S3"]},
-            "last": {"text": "Ran it.", "sources": ["S1"]},
-            "next": [{"text": "Ship it", "source": "S3"}],
-        }),
-    );
-    let briefing = world.sidestack.briefing(&world.facts("personal/app"), false).unwrap().unwrap();
-    server.join().unwrap();
-    let day = |time: Option<Timestamp>| time.map(|t| t.to_string()[..10].to_owned());
-    assert_eq!(day(briefing.state.as_of).as_deref(), Some("2026-01-01"));
-    assert_eq!(day(briefing.last.as_of).as_deref(), Some("2026-01-05"));
-    assert_eq!(day(briefing.next[0].as_of), None);
+fn a_readme_can_have_other_endings_and_the_first_one_counts() {
+    let world = World::new();
+    world.write("Projects/personal/app/README.rst", "App");
+    world.write("Projects/personal/app/readme.txt", "app");
+    world.write("Projects/personal/app/AGENTS.md", "Rules");
+    let paths: Vec<_> = world.facts("personal/app").docs.into_iter().map(|doc| doc.path).collect();
+    assert_eq!(paths, ["README.rst", "AGENTS.md"]);
+    let error = world.sidestack.write_readme(&world.facts("personal/app")).unwrap_err().to_string();
+    assert!(error.contains("README.rst already"), "{error}");
 }
 
 #[cfg(unix)]
 #[test]
-fn claude_writes_briefings_only_when_allowed_and_its_errors_are_reported() {
+fn claude_writes_a_readme_only_when_allowed_and_its_errors_are_reported() {
     use std::os::unix::fs::PermissionsExt;
     let mut world = World::new();
-    world.write("Projects/personal/app/TODO.md", &"- [ ] ship it\n".repeat(20_000));
+    // More than fits into a pipe.
+    for i in 0..30 {
+        world.write(&format!("Projects/personal/app/{i}.txt"), &format!("ship it {}", "é".repeat(5000)));
+    }
+    let readme = world.dir.path().join("Projects/personal/app/README.md");
     let command = |name: &str, script: &str| {
         let file = world.write(name, &format!("#!/bin/sh\n{script}\n"));
         fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
         file.to_str().unwrap().to_owned()
     };
-    let part = json!({"text": "Fine.", "sources": ["S1"]});
-    let reply = json!({"is_error": false, "structured_output": {"state": part, "last": part, "next": []}});
+    let reply = json!({"is_error": false, "structured_output": {"readme": "# Fine"}});
     let seen = world.dir.path().join("seen");
     let good = command(
         "good",
@@ -931,38 +944,40 @@ fn claude_writes_briefings_only_when_allowed_and_its_errors_are_reported() {
             seen.display()
         ),
     );
+    // Somebody else writes one meanwhile.
+    let late =
+        command("late", &format!("cat > /dev/null; echo mine > '{}'; echo '{reply}'", readme.display()));
     // Quits without reading its input, as a logged-out `claude` may.
     let bad = command("bad", r#"echo '{"is_error": true, "result": "Please log in"}'; exit 1"#);
     let facts = world.facts("personal/app");
     world.sidestack.config.llm.provider = Provider::ClaudeCode;
 
     world.sidestack.config.llm.command = good;
-    let error = world.sidestack.briefing(&facts, false).unwrap_err().to_string();
+    let error = world.sidestack.write_readme(&facts).unwrap_err().to_string();
     assert!(error.contains("allow_remote") && !seen.exists(), "{error}");
     world.sidestack.config.llm.allow_remote = true;
-    let briefing = world.sidestack.briefing(&facts, false).unwrap().unwrap();
-    assert_eq!(
-        (briefing.state.text.as_str(), &briefing.state.sources[..]),
-        ("Fine.", &["TODO.md".into()][..])
-    );
-    assert!(fs::read_to_string(&seen).unwrap().contains("ship it"));
-    fs::remove_file(&seen).unwrap();
-    world.sidestack.config.llm.login_shell = true;
-    assert!(world.sidestack.briefing(&facts, true).unwrap().is_some());
-    assert!(fs::read_to_string(seen).unwrap().contains("ship it"));
+    for login_shell in [false, true] {
+        world.sidestack.config.llm.login_shell = login_shell;
+        world.sidestack.write_readme(&facts).unwrap();
+        assert_eq!(fs::read_to_string(&readme).unwrap(), "# Fine\n");
+        assert!(fs::read_to_string(&seen).unwrap().contains("ship it"));
+        fs::remove_file(&seen).unwrap();
+        fs::remove_file(&readme).unwrap();
+    }
 
     world.sidestack.config.llm.command = bad;
-    let error = world.sidestack.briefing(&facts, true).unwrap_err().to_string();
+    let error = world.sidestack.write_readme(&facts).unwrap_err().to_string();
     assert!(error.contains("Please log in"), "{error}");
     world.sidestack.config.llm.command = "/missing/claude".into();
-    assert!(world.sidestack.briefing(&facts, true).is_err());
-
-    assert!(world.sidestack.stored_briefing(&facts).unwrap().is_some());
+    assert!(world.sidestack.write_readme(&facts).is_err());
     world.sidestack.config.llm.provider = Provider::Nobody;
-    assert!(world.sidestack.stored_briefing(&facts).unwrap().is_none(), "it would only get older");
-    assert!(world.sidestack.briefing(&facts, false).unwrap().is_none());
-    let error = world.sidestack.briefing(&facts, true).unwrap_err().to_string();
-    assert!(error.contains("nobody"), "{error}");
+    let error = world.sidestack.write_readme(&facts).unwrap_err().to_string();
+    assert!(error.contains("no LLM") && !readme.exists(), "{error}");
+
+    world.sidestack.config.llm.provider = Provider::ClaudeCode;
+    world.sidestack.config.llm.command = late;
+    assert!(world.sidestack.write_readme(&facts).is_err());
+    assert_eq!(fs::read_to_string(&readme).unwrap(), "mine\n");
 }
 
 #[test]
@@ -974,7 +989,7 @@ fn project_data_stays_on_this_computer_unless_allowed() {
         ["https://api.example.com/v1", "http://localhost@example.com/v1", "http://localhost.example.com/v1"]
     {
         world.sidestack.config.llm.base_url = url.into();
-        let error = world.sidestack.briefing(&facts, false).unwrap_err().to_string();
+        let error = world.sidestack.write_readme(&facts).unwrap_err().to_string();
         assert!(error.contains("allow_remote"), "{url}: {error}");
     }
 }

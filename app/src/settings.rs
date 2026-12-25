@@ -36,7 +36,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         Some(config) => body
             .child(reminder(s, config, &k, &mut layer))
             .child(general(s, &k))
-            .child(summaries(s, config, &k, &mut layer))
+            .child(readmes(s, config, &k, &mut layer))
             .child(folders(s, config, &k)),
         None => body.child(note("The settings can't be read.", &k)),
     };
@@ -113,7 +113,7 @@ fn general(s: &App, k: &Kit) -> El {
     section.child(line("Start at login", toggle.build(k), k))
 }
 
-pub fn summaries(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
+pub fn readmes(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
     let llm = &config.llm;
     // The model in use, or the one a switch would bring.
     let claude_model = if llm.provider == Provider::ClaudeCode { &llm.model } else { CLAUDE_MODEL };
@@ -125,8 +125,8 @@ pub fn summaries(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
     let (current, about) = match llm.provider {
         Provider::ClaudeCode => (
             CLAUDE,
-            "When you ask for a summary, session excerpts, commit messages, file names, plans and docs go to \
-             Anthropic. It uses your Claude Code login."
+            "When you ask for a README, the names of the project's files, how each one starts, and its commit \
+             messages go to Anthropic. It uses your Claude Code login."
                 .to_owned(),
         ),
         Provider::Openai => (
@@ -141,15 +141,15 @@ pub fn summaries(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
         ),
         Provider::Nobody => (
             NOBODY,
-            "Claude or a model on this computer can write what a project's state is and what's next. Without \
-             them, you see its commits, sessions and plans."
+            "Claude or a model on this computer can write a README for a project that has none, when you ask \
+             for it."
                 .to_owned(),
         ),
     };
-    let writer = select(s, WRITER, "Summaries by", options, current, 240.0, |s, id| {
+    let writer = select(s, WRITER, "READMEs by", options, current, 240.0, |s, id| {
         s.change_settings(writer_changes(id));
     });
-    section("Summaries", k).child(line("Written by", writer.build(k, layer), k)).child(note(&about, k))
+    section("Missing READMEs", k).child(line("Written by", writer.build(k, layer), k)).child(note(&about, k))
 }
 
 fn writer_changes(writer: &str) -> Value {

@@ -44,16 +44,16 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 
 ## Rules
 
-- Write to a user's project only when they click: `TODO.md` in `todo.rs`, or a new folder. Own data: `config::data_dir`.
+- Write to a user's project only when they click: `TODO.md`, a missing README, or a new folder. Own data: `config::data_dir`.
 - Never open sessions or files outside the configured folders. The user's employer projects sit next to them.
-- Project data leaves the computer only when `llm.allow_remote` is set, and only when the user asks for a summary.
-- Git and file facts come from code, never from the LLM. Every LLM statement names its sources.
+- Project data leaves the computer only when `llm.allow_remote` is set, and only when the user asks for a README.
+- What Sidestack says about a project comes from code, never from the LLM. That one only writes a missing README.
 - Rune is pinned to one revision in `Cargo.toml`. Read its source and `examples/` at that revision under
   `~/.cargo/git/checkouts/rune-*`, because the API changes quickly.
 
 ## Ask first
 
-- `sidestack show` without `--facts`, and the summary buttons in the app, send the user's data to Claude and
-  use up their limit. For testing, use `--facts` or a stand-in LLM as the tests do.
+- "Write a README" in the app sends the user's data to Claude and uses up their limit. For testing, use a stand-in LLM
+  as the tests do.
 - Changing login items or notifications.
 - Pushing, also a tag, which publishes a release. Adding a remote, or updating Rune.

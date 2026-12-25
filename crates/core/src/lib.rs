@@ -1,6 +1,6 @@
-//! Reads side projects and the traces they leave behind (git, docs, coding-agent sessions) and
-//! turns them into briefings. Everything Sidestack stores goes to its own data folder. In a project
-//! it only changes `TODO.md`, when the user does so in the window, and it creates the folder of a new one.
+//! Reads side projects and the traces they leave behind: git, docs and coding-agent sessions.
+//! Everything Sidestack stores goes to its own data folder. In a project it only changes `TODO.md` and
+//! adds a missing README, when the user asks for that in the window, and it creates the folder of a new one.
 
 pub mod agents;
 pub mod arrangement;
@@ -12,10 +12,10 @@ pub mod facts;
 pub mod git;
 pub mod llm;
 pub mod project;
+mod readme;
 pub mod reminder;
 pub mod sessions;
 pub mod store;
-pub mod summary;
 pub mod terminals;
 pub mod text;
 pub mod tmux;
@@ -34,9 +34,6 @@ pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
 pub use project::{Places, Project};
-pub use summary::{Briefing, Stored};
-
-use config::Provider;
 use todo::{Change, Ticket};
 
 #[derive(Clone)]
@@ -160,26 +157,8 @@ impl Sidestack {
         agents::look(&self.home, agents)
     }
 
-    /// Whether the user has chosen someone to write summaries.
-    pub fn writes_briefings(&self) -> bool {
-        self.config.llm.provider != Provider::Nobody
-    }
-
-    /// The stored briefing when nothing changed since, otherwise a new one from the LLM.
-    /// `None` when the project has nothing to summarize, or nobody is to do it.
-    pub fn briefing(&self, facts: &Facts, refresh: bool) -> Result<Option<Briefing>> {
-        match self.stored_briefing(facts)? {
-            Some(Stored { briefing, current: true }) if !refresh => Ok(Some(briefing)),
-            _ if !refresh && !self.writes_briefings() => Ok(None),
-            _ => summary::write(&self.config.llm, &self.data, facts),
-        }
-    }
-
-    /// The last briefing, even when it is out of date. `None` when nobody would renew it.
-    pub fn stored_briefing(&self, facts: &Facts) -> Result<Option<Stored>> {
-        if !self.writes_briefings() {
-            return Ok(None);
-        }
-        summary::stored(&self.config.llm, &self.data, facts)
+    /// Has the LLM write a README for a project without one.
+    pub fn write_readme(&self, facts: &Facts) -> Result<()> {
+        readme::write(&self.config.llm, facts)
     }
 }

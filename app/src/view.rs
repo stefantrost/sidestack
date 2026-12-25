@@ -2,10 +2,10 @@ use rune::{Color, Cx, El, Icon, ScrollSpec, col, row, text};
 use rune_kit::shell::{INSPECTOR, SidebarToggle, SplitPane, SplitView, Toolbar};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, Menu, MenuItem,
-    Spinner, watch_scroll_viewport,
+    watch_scroll_viewport,
 };
-use sidestack_core::describe::{ago, dated, history, running, state};
-use sidestack_core::{Briefing, Facts, Status, Stored};
+use sidestack_core::describe::{ago, running, state};
+use sidestack_core::{Facts, Status};
 
 use crate::split::Side;
 use crate::state::{App, can_follow};
@@ -50,7 +50,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     rune_kit::root(split, layer)
 }
 
-fn button(label: &str, variant: ButtonVariant, press: fn(&mut App), k: &Kit) -> El {
+pub fn button(label: &str, variant: ButtonVariant, press: fn(&mut App), k: &Kit) -> El {
     Button::new(label).variant(variant).control_size(ControlSize::Regular).on_press(press).build(k)
 }
 
@@ -117,10 +117,7 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if tab == Tab::Terminal {
         return col().key("terminal").w_full().h_full().child(top.pb(12.0)).child(terminal::view(s));
     }
-    let content = match &tab {
-        Tab::Summary => summary(s, facts, k),
-        tab => tabs::content(s, facts, tab, k),
-    };
+    let content = tabs::content(s, facts, &tab, k);
     if s.split_is_open() {
         // There may be little room for the page, so all of it scrolls.
         let page = col().w_full().child(top).child(content.w_full().max_w(WIDTH).padding(24.0));
@@ -153,17 +150,6 @@ pub fn page_key(s: &App, facts: &Facts, tab: &Tab) -> String {
 pub fn viewport(key: String) -> El {
     let page = col().key(key).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false });
     watch_scroll_viewport(page, tickets::LISTS)
-}
-
-fn summary(s: &App, facts: &Facts, k: &Kit) -> El {
-    let stored = s.stored.get(&facts.project.key());
-    let body = col().gap(22.0).children(notice(s, facts, stored, k));
-    match stored {
-        Some(stored) => body.child(briefing(&stored.briefing, s, k)),
-        None => body.children(history(facts, s.now).into_iter().map(|(title, lines)| {
-            section(title, lines.iter().map(|line| paragraph(line, k.c.text_base, k)).collect(), k)
-        })),
-    }
 }
 
 /// The ways back to work on the project.
@@ -216,70 +202,6 @@ fn menu(s: &App, key: &'static str, label: &str, items: impl IntoIterator<Item =
         .build(k);
     let menu = Menu::new(key).trigger(trigger).open(open).on_close(|s: &mut App| s.open_select = None);
     items.into_iter().fold(menu, Menu::item)
-}
-
-/// What stands between the user and a current summary, with the way to get one.
-fn notice(s: &App, facts: &Facts, stored: Option<&Stored>, k: &Kit) -> Option<El> {
-    let key = facts.project.key();
-    if s.writing.contains(&key) {
-        let note = paragraph(&format!("{} is writing a summary…", s.model()), k.c.text_muted, k);
-        return Some(
-            row().items_center().gap(10.0).child(Spinner::new().build(k)).child(note).key("writing"),
-        );
-    }
-    let failure = s.failed.get(&key).map(|e| format!("The summary failed: {e}"));
-    let (note, action) = match stored {
-        Some(Stored { current: true, .. }) => (failure?, "Try again"),
-        Some(Stored { briefing, .. }) => {
-            let reason = if briefing.model == s.model() {
-                "The project changed since this summary.".into()
-            } else {
-                format!("This summary is by {}, not {}.", briefing.model, s.model())
-            };
-            (failure.unwrap_or(reason), "Update summary")
-        }
-        None if !facts.has_traces() || !s.writes_summaries() => return None,
-        None => (failure.unwrap_or("No summary yet.".into()), "Write summary"),
-    };
-    let write = button(action, ButtonVariant::Outline, App::write_summary, k).key("write-summary");
-    Some(col().w_full().gap(10.0).child(paragraph(&note, k.c.text_muted, k)).child(row().child(write)))
-}
-
-fn briefing(b: &Briefing, s: &App, k: &Kit) -> El {
-    let said = |as_of, text: &str, sources: &[String]| {
-        let mut said = col().w_full().gap(4.0);
-        // Summaries mark names of files and commands as code.
-        said = said.child(markdown(&dated(as_of, text), "").build(k));
-        if !sources.is_empty() {
-            said = said.child(small(&format!("from {}", sources.join("; ")), k));
-        }
-        said
-    };
-    let next = if b.next.is_empty() {
-        vec![paragraph("No plan or open question found.", k.c.text_muted, k)]
-    } else {
-        let steps = b.next.iter().enumerate().map(|(i, step)| {
-            let number = text(format!("{}.", i + 1)).font(k.ty.body).color(k.c.text_faint).w(18.0);
-            let step = said(step.as_of, &step.text, std::slice::from_ref(&step.source));
-            row().w_full().gap(6.0).child(number).child(step.grow(1.0).min_w(0.0))
-        });
-        steps.collect()
-    };
-    let written =
-        format!("Summary by {}, {}. Check it against its sources.", b.model, ago(Some(b.generated), s.now));
-    let mut footer = row().w_full().items_center().gap(8.0).child(small(&written, k).shrink());
-    if s.selected.as_ref().is_some_and(|key| !s.writing.contains(key)) {
-        let again = button("Rewrite", ButtonVariant::GhostMuted, App::write_summary, k);
-        footer = footer.child(again.key("rewrite-summary"));
-    }
-    col()
-        .key("briefing")
-        .w_full()
-        .gap(22.0)
-        .child(section("Current state", vec![said(b.state.as_of, &b.state.text, &b.state.sources)], k))
-        .child(section("What happened last", vec![said(b.last.as_of, &b.last.text, &b.last.sources)], k))
-        .child(section("What's next", next, k))
-        .child(footer)
 }
 
 pub fn section(title: &str, content: Vec<El>, k: &Kit) -> El {

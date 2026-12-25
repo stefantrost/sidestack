@@ -204,3 +204,12 @@ builds run under the same restrictions as signed ones, so that what they forbid 
 Homebrew's own list wants apps that are widely known. A repository `homebrew-tap` would save users one line, but the release
 workflow would need a key for it. Here it needs none, and the version in the cask is changed with a commit to `main`. Updates
 come with `brew upgrade`; Sidestack doesn't look for them itself.
+
+## 41. The README takes the place of summaries (user, 2026-12-25)
+Ends decisions 7 and 9. A project opens on its README, which is there anyway, and what is next is in the Plan tab. Where there
+is no README, a button has the chosen LLM write one: the third exception to decision 2. It never replaces a file and commits
+nothing. The command never asks an LLM anymore, so `--facts` and `--refresh` are gone.
+
+Agent's choice: the LLM gets the project's own files and commits, and nothing from sessions. A README is often published, and
+what was said to an agent is private. It isn't an agent in the terminal either: that would need more of the user's limit and
+work only with some of the choices in the settings. Summaries written so far stay in the data folder, but nothing reads them.

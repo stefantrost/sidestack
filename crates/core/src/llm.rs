@@ -36,7 +36,7 @@ struct Message {
 /// Asks for JSON matching `schema` and returns the answer's text.
 pub fn ask(llm: &Llm, system: &str, user: &str, schema: Value) -> Result<String> {
     match llm.provider {
-        Provider::Nobody => bail!("nobody is chosen to write summaries; do that in the app's settings"),
+        Provider::Nobody => bail!("no LLM is chosen; do that in the app's settings"),
         Provider::Openai => ask_endpoint(llm, system, user, schema),
         Provider::ClaudeCode => ask_claude(llm, system, user, schema),
     }
@@ -89,7 +89,7 @@ fn ask_claude(llm: &Llm, system: &str, user: &str, schema: Value) -> Result<Stri
         }
         reply => {
             let detail = reply.and_then(|r| r.result).filter(|r| !r.is_empty()).unwrap_or(err);
-            bail!("claude gave no briefing ({status}): {}", text::clip(text::clean(&detail).trim(), 300))
+            bail!("claude gave no answer ({status}): {}", text::clip(text::clean(&detail).trim(), 300))
         }
     }
 }
@@ -141,7 +141,7 @@ fn ask_endpoint(llm: &Llm, system: &str, user: &str, schema: Value) -> Result<St
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
         "response_format": {
             "type": "json_schema",
-            "json_schema": {"name": "briefing", "strict": true, "schema": schema},
+            "json_schema": {"name": "answer", "strict": true, "schema": schema},
         },
     });
     if let Some(effort) = &llm.reasoning_effort {

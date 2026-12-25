@@ -188,17 +188,6 @@ impl Drop for Tmux<'_> {
     }
 }
 
-fn wait_for(file: &Path) -> String {
-    let start = Instant::now();
-    loop {
-        match fs::read_to_string(file) {
-            Ok(text) => return text,
-            Err(e) => assert!(start.elapsed() < LIMIT, "{}: {e}", file.display()),
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-}
-
 #[test]
 fn an_old_session_of_another_agent_can_be_continued() {
     let world = World::new();
@@ -247,31 +236,26 @@ fn a_running_agent_is_shown_instead_of_started_again() {
 }
 
 #[test]
-fn a_summary_is_written_and_the_repository_page_opens() {
+fn a_readme_is_written_and_the_repository_page_opens() {
     let world = World::new();
+    let readme = world.app().join("README.md");
+    fs::remove_file(&readme).unwrap();
+    world.write("Projects/personal/app/main.py", "print('hi')");
     let git = |args: &[&str]| {
         let git = Command::new("/usr/bin/git").arg("-C").arg(world.app()).args(args).status().unwrap();
         assert!(git.success());
     };
     git(&["init", "--quiet"]);
     git(&["remote", "add", "origin", "git@github.com:someone/app.git"]);
-    let summary = json!({"structured_output": {
-        "state": {"text": "Half done.", "sources": ["S1"]},
-        "last": {"text": "Planned it.", "sources": ["S1"]},
-        "next": []}});
-    world.claude_session("aa-1", 1);
-    let claude = world.program("claude", &format!("cat > /dev/null\necho '{summary}'"));
+    let reply = json!({"structured_output": {"readme": "# App\n\nSays hi."}});
+    let claude = world.program("claude", &format!("grep -q main.py && printf '%s\\n' '{reply}'"));
     let llm = json!({"provider": "claude-code", "command": claude, "allow_remote": true});
     let config = json!({"folders": ["~/Projects/personal"], "llm": llm});
     world.write(".config/sidestack/config.json", &config.to_string());
 
-    let app =
-        world.click(&["personal/app", "tab-README.md", "tab-summary", "write-summary", "briefing", "browse"]);
+    let app = world.click(&["personal/app", "write-readme", "doc", "browse"]);
     world.expect(app, &["open https://github.com/someone/app".into()]);
-    let briefings = world.path("Library/Application Support/sidestack/briefings");
-    let file = fs::read_dir(&briefings).unwrap().next().unwrap().unwrap().path();
-    let file = if file.is_dir() { fs::read_dir(file).unwrap().next().unwrap().unwrap().path() } else { file };
-    assert!(wait_for(&file).contains("Half done."));
+    assert_eq!(fs::read_to_string(readme).unwrap(), "# App\n\nSays hi.\n");
 }
 
 #[test]
@@ -283,7 +267,7 @@ fn links_in_the_readme_open_in_the_browser_and_in_nvim() {
         "See the [page](https://a.dev/x) and [a guide](docs/a.md).",
     );
     world.write("Projects/personal/app/docs/a.md", "");
-    let app = world.click(&["personal/app", "tab-README.md", "https://a.dev/x", "docs/a.md"]);
+    let app = world.click(&["personal/app", "https://a.dev/x", "docs/a.md"]);
     world.expect(app, &["open https://a.dev/x".into(), world.in_app("nvim -- docs/a.md")]);
 }
 

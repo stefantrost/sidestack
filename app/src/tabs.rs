@@ -1,7 +1,7 @@
 //! The tabs of a project's page. A tab is only there when it has something to show.
 
 use rune::{El, Tx, col, el, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MissingImage, SegmentedControl};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MissingImage, SegmentedControl, Spinner};
 use sidestack_core::describe::{Event, age, timeline};
 use sidestack_core::docs::{Part, Plan};
 use sidestack_core::git::COMMITS;
@@ -10,27 +10,28 @@ use sidestack_core::{Facts, Status, text as plain};
 
 use crate::state::App;
 use crate::tickets;
-use crate::view::{markdown, paragraph, section, small};
+use crate::view::{button, markdown, paragraph, section, small};
 
 /// Uncommitted files listed before the rest is only counted.
 const FILES: usize = 20;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Tab {
+    /// The project's README, or the way to get one.
     #[default]
-    Summary,
+    Readme,
     History,
     Plan,
     /// Programs running in tmux.
     Terminal,
-    /// A document, by path.
+    /// Another document, by path.
     Doc(String),
 }
 
 impl Tab {
     fn label(&self) -> &str {
         match self {
-            Tab::Summary => "Summary",
+            Tab::Readme => "README",
             Tab::History => "History",
             Tab::Plan => "Plan",
             Tab::Terminal => "Terminal",
@@ -40,7 +41,7 @@ impl Tab {
 
     pub fn id(&self) -> &str {
         match self {
-            Tab::Summary => "summary",
+            Tab::Readme => "readme",
             Tab::History => "history",
             Tab::Plan => "plan",
             Tab::Terminal => "terminal",
@@ -51,21 +52,24 @@ impl Tab {
 
 fn of(s: &App, facts: &Facts) -> Vec<Tab> {
     let git = facts.git.as_ref().is_some_and(|g| !g.commits.is_empty() || !g.changed.is_empty());
-    let mut tabs = vec![Tab::Summary];
+    let mut tabs = Vec::new();
+    tabs.extend((facts.status != Status::Gone).then_some(Tab::Readme));
     tabs.extend((s.session().is_some() && !s.split_is_open()).then_some(Tab::Terminal));
     tabs.extend((git || !facts.sessions.is_empty()).then_some(Tab::History));
     // Also without a plan: that is where the first ticket is added.
     tabs.extend((facts.status != Status::Gone).then_some(Tab::Plan));
-    tabs.extend(facts.docs.iter().map(|doc| Tab::Doc(doc.path.clone())));
+    let others = facts.docs.iter().filter(|doc| !doc.is_readme());
+    tabs.extend(others.map(|doc| Tab::Doc(doc.path.clone())));
     tabs
 }
 
-/// The chosen tab, or the summary once that one has nothing to show anymore.
+/// The chosen tab, or the first one once that has nothing to show anymore.
 pub fn shown(s: &App, facts: &Facts) -> Tab {
-    if of(s, facts).contains(&s.tab) { s.tab.clone() } else { Tab::Summary }
+    let tabs = of(s, facts);
+    if tabs.contains(&s.tab) { s.tab.clone() } else { tabs.into_iter().next().unwrap_or_default() }
 }
 
-/// `None` when there is only the summary.
+/// `None` when there is only one.
 pub fn bar(s: &App, facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
     let tabs = of(s, facts);
     let labels: Vec<&str> = tabs.iter().map(Tab::label).collect();
@@ -82,9 +86,13 @@ pub fn bar(s: &App, facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
     (tabs.len() > 1).then(|| row().w_full().child(bar.build(k)))
 }
 
-/// Everything but the summary and the terminal.
+/// Everything but the terminal.
 pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
     match tab {
+        Tab::Readme => match facts.readme() {
+            Some(doc) => col().child(document(&doc.text, &doc.path, k).key("doc")),
+            None => no_readme(s, facts, k),
+        },
         Tab::History => history(s, facts, k),
         Tab::Plan => {
             let plans = facts.plans.iter().map(|p| plan(p, s, k).key(p.path.clone()));
@@ -96,8 +104,38 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
             let doc = facts.docs.iter().find(|doc| doc.path == *path);
             col().children(doc.map(|doc| document(&doc.text, path, k).key("doc")))
         }
-        Tab::Summary | Tab::Terminal => col(),
+        Tab::Terminal => col(),
     }
+}
+
+/// Says that there is no README, with the way to get one.
+fn no_readme(s: &App, facts: &Facts, k: &Kit) -> El {
+    let key = facts.project.key();
+    let body = col().w_full().gap(10.0);
+    if s.writing.contains(&key) {
+        let note = paragraph(&format!("{} is writing a README…", s.model()), k.c.text_muted, k);
+        let spinner = Spinner::new().build(k);
+        return body.child(row().items_center().gap(10.0).child(spinner).child(note).key("writing"));
+    }
+    let body = body.child(paragraph("This project has no README yet.", k.c.text_muted, k));
+    if facts.status == Status::Empty {
+        return body;
+    }
+    if !s.has_llm() {
+        let choose = button("Choose who writes it", ButtonVariant::Outline, App::show_settings, k);
+        let note = "Claude or a model on this computer can write one.";
+        return body.child(small(note, k)).child(row().child(choose.key("choose-llm")));
+    }
+    let failed = s.failed.get(&key);
+    let why = failed.map(|why| paragraph(&format!("Writing one failed: {why}"), k.c.danger.fg, k));
+    let label = if failed.is_some() { "Try again" } else { "Write a README" };
+    let write = button(label, ButtonVariant::Outline, App::write_readme, k).key("write-readme");
+    let note = format!(
+        "{} writes it from the project's files and commits, as README.md. It isn't committed, so you can \
+         change it first.",
+        s.model()
+    );
+    body.children(why).child(small(&note, k)).child(row().child(write))
 }
 
 /// The text of a file, or a part of it. `path` is the file's in the project.

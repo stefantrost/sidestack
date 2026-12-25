@@ -1,4 +1,3 @@
-use std::fmt::Write;
 use std::fs::{self, DirEntry};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -8,11 +7,11 @@ use anyhow::{Context, Result, ensure};
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::text;
 use crate::todo;
 
-/// Docs that describe a project, best first.
-const MAIN: [&str; 3] = ["readme.md", "agents.md", "claude.md"];
+/// Docs that describe a project, best first. Only the first README counts.
+const MAIN: [&str; 7] =
+    ["readme.md", "readme.markdown", "readme.rst", "readme.txt", "readme", "agents.md", "claude.md"];
 const PLANS: [&str; 7] =
     ["todo.md", "plan.md", "roadmap.md", "next.md", "status.md", "milestones.md", "backlog.md"];
 const TICKET_DIRS: [&str; 3] = ["tickets", "issues", "backlog"];
@@ -23,10 +22,6 @@ const CLOSED: [&str; 6] = ["done", "closed", "canceled", "cancelled", "wontfix",
 /// Folder levels below the project's own that are searched for plans.
 const PLAN_DEPTH: usize = 2;
 const MAX_PLANS: usize = 3;
-const MAX_TICKETS: usize = 25;
-const PLAN_CHARS: usize = 5000;
-/// Open checkboxes listed from beyond the excerpt.
-const MAX_LATE_TASKS: usize = 20;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Doc {
@@ -36,11 +31,17 @@ pub struct Doc {
     pub text: String,
 }
 
+impl Doc {
+    pub fn is_readme(&self) -> bool {
+        self.path.to_lowercase().split('.').next() == Some("readme")
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Plan {
     /// Relative to the project; a folder of tickets ends in `/`.
     pub path: String,
-    /// Marked as no longer maintained, so not a source for next steps.
+    /// Marked as no longer maintained.
     pub frozen: bool,
     /// Open checkboxes or tickets.
     pub open: usize,
@@ -60,9 +61,6 @@ pub struct Plan {
     /// The whole file. `None` for a folder of tickets.
     #[serde(skip)]
     pub file: Option<String>,
-    /// An excerpt for the LLM.
-    #[serde(skip)]
-    pub text: String,
 }
 
 /// What a plan says under one heading.
@@ -93,10 +91,12 @@ pub fn main_docs(dir: &Path) -> Result<Vec<Doc>> {
         let file = entry.path().canonicalize().with_context(|| format!("can't find {}", name(entry)))?;
         let text = read(&file)?;
         let points = text.trim().starts_with('@') && text.trim().lines().count() == 1;
-        if files.contains(&file) || (points && !docs.is_empty()) {
+        let doc = Doc { path: name(entry), text };
+        let another = doc.is_readme() && docs.iter().any(Doc::is_readme);
+        if files.contains(&file) || another || (points && !docs.is_empty()) {
             continue;
         }
-        docs.push(Doc { path: name(entry), text });
+        docs.push(doc);
         files.push(file);
     }
     Ok(docs)
@@ -213,13 +213,8 @@ fn sources(dir: &Path) -> Result<Vec<Source>> {
 fn plan(source: Source) -> Result<Plan> {
     let changed = source.changed().and_then(|time| Timestamp::try_from(time).ok());
     let file = read(&source.at)?;
-    let lines: Vec<&str> = file.lines().collect();
-    let (mut parts, tasks) = outline(&lines);
-    let mut text = text::clip(&file, PLAN_CHARS);
-    let shown = text.lines().count();
-    for index in tasks.iter().filter(|i| **i >= shown).take(MAX_LATE_TASKS) {
-        let _ = write!(text, "\nline {}: {}", index + 1, lines[*index].trim());
-    }
+    let mut parts = outline(&file.lines().collect::<Vec<_>>());
+    let open = parts.iter().map(|part| part.items.len()).sum();
     let done = parts.iter().map(|part| part.done).sum();
     let is_todo = source.path.eq_ignore_ascii_case(todo::FILE) && !source.frozen;
     let tickets = is_todo.then(|| todo::read(&file)).flatten();
@@ -231,20 +226,19 @@ fn plan(source: Source) -> Result<Plan> {
     Ok(Plan {
         path: source.path,
         frozen: source.frozen,
-        open: tasks.len(),
+        open,
         done,
         tickets,
         left: parts,
         changed,
         commits_since: None,
         file: Some(file),
-        text,
     })
 }
 
-/// A plan's parts, and the lines with an open checkbox.
-fn outline(lines: &[&str]) -> (Vec<Part>, Vec<usize>) {
-    let (mut parts, mut tasks) = (vec![Part::default()], Vec::new());
+/// A plan's parts.
+fn outline(lines: &[&str]) -> Vec<Part> {
+    let mut parts = vec![Part::default()];
     let mut above: Vec<(usize, String)> = Vec::new();
     let mut fences = Fences::default();
     for (i, line) in lines.iter().enumerate() {
@@ -265,11 +259,10 @@ fn outline(lines: &[&str]) -> (Vec<Part>, Vec<usize>) {
                 part.done += 1;
             } else {
                 part.items.push(task(&lines[i..]));
-                tasks.push(i);
             }
         }
     }
-    (parts, tasks)
+    parts
 }
 
 /// Tells which lines are code, given all lines in turn.
@@ -372,10 +365,6 @@ fn tickets(source: Source) -> Result<Option<Plan>> {
     let total = all.len();
     all.retain(|t| !CLOSED.contains(&t.status.as_str()));
     all.sort_by(|a, b| (a.rank, &a.line).cmp(&(b.rank, &b.line)));
-    let mut text = format!("{} of {total} tickets are open.", all.len());
-    for ticket in all.iter().take(MAX_TICKETS) {
-        let _ = write!(text, "\n{}", ticket.line);
-    }
     let (open, done) = (all.len(), total - all.len());
     let mut left = vec![Part { heading: None, done, items: all.into_iter().map(|t| t.line).collect() }];
     left.retain(|part| !part.items.is_empty());
@@ -389,7 +378,6 @@ fn tickets(source: Source) -> Result<Option<Plan>> {
         changed,
         commits_since: None,
         file: None,
-        text,
     }))
 }
 

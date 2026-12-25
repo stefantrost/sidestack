@@ -30,7 +30,7 @@ pub fn page(s: &App, config: &Config, top: El, k: &Kit, layer: &mut Vec<El>) -> 
     }
     body = body
         .child(settings::folders(s, config, k))
-        .child(settings::summaries(s, config, k, layer))
+        .child(settings::readmes(s, config, k, layer))
         .child(row().child(done));
     let content =
         col().w_full().grow(1.0).min_h(0.0).child(k.scroll_bar(viewport("page/welcome".into()).child(body)));

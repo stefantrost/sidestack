@@ -19,14 +19,13 @@ use rune_kit::shell::PaneState;
 use rune_notify::Permission;
 use serde_json::{Value, json};
 use sidestack_core::arrangement::Section;
+use sidestack_core::config::Provider;
 use sidestack_core::project::suggest_name;
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::sessions::{Session, Tool};
 use sidestack_core::terminals::quote;
 use sidestack_core::todo::{self, Change, Ticket};
-use sidestack_core::{
-    Agent, Arrangement, Briefing, Config, Facts, Sidestack, Status, Stored, agents, docs, tmux,
-};
+use sidestack_core::{Agent, Arrangement, Config, Facts, Sidestack, Status, agents, docs, tmux};
 
 use crate::ideas::Editing;
 use crate::new_project::NewProject;
@@ -48,9 +47,10 @@ const LOOKS: u32 = 4;
 
 pub enum News {
     Scanned(Result<Scan>),
+    /// A project's README.
     Written {
         key: String,
-        result: Result<Option<Briefing>>,
+        result: Result<()>,
     },
     Looked {
         agents: Result<Vec<Agent>>,
@@ -76,8 +76,6 @@ pub enum News {
 
 pub struct Scan {
     facts: Vec<Arc<Facts>>,
-    /// By project key.
-    stored: HashMap<String, Stored>,
     ideas: Result<Vec<Ticket>>,
     time: Timestamp,
 }
@@ -86,7 +84,6 @@ pub struct App {
     pub sidebar: PaneState,
     /// `None` until the first scan is done. Most recently active first.
     pub projects: Option<Vec<Arc<Facts>>>,
-    pub stored: HashMap<String, Stored>,
     /// Agents running in the projects, those that need the user first.
     pub agents: Vec<Agent>,
     /// What runs in tmux: session and program of each pane.
@@ -127,9 +124,9 @@ pub struct App {
     pub typing_ticket: bool,
     /// Tickets the user ticked since the plan is shown. They stay, so that a slip can be taken back.
     ticked: Vec<Ticket>,
-    /// Keys of projects whose summary is being written.
+    /// Keys of projects whose README is being written.
     pub writing: HashSet<String>,
-    /// Why the last summary of a project failed, by key.
+    /// Why writing a project's README failed, by key.
     pub failed: HashMap<String, String>,
     pub error: Option<String>,
     /// When the facts were read.
@@ -223,7 +220,6 @@ impl App {
         App {
             sidebar: PaneState::new(270.0).range(200.0, 420.0),
             projects: None,
-            stored: HashMap::new(),
             agents: Vec::new(),
             programs: Vec::new(),
             session: None,
@@ -305,8 +301,9 @@ impl App {
         self.sidestack.as_ref().map(|s| s.shorten(s.config_file())).unwrap_or_default()
     }
 
-    pub fn writes_summaries(&self) -> bool {
-        self.sidestack.as_ref().is_some_and(|s| s.writes_briefings())
+    /// Whether the user has chosen one.
+    pub fn has_llm(&self) -> bool {
+        self.config().is_some_and(|config| config.llm.provider != Provider::Nobody)
     }
 
     /// Goes on to the projects, once the user has said where they are.
@@ -470,7 +467,6 @@ impl App {
                 if rescheduled {
                     self.restart_reminders();
                 }
-                // Whether a summary is current depends on who writes them.
                 self.scan();
             }
             Err(e) => self.settings_problem = Some(format!("Can't save this change: {e:#}")),
@@ -811,6 +807,14 @@ impl App {
         }
     }
 
+    fn read_docs(&mut self, key: &str) {
+        let mut projects = self.projects.iter_mut().flatten();
+        let Some(facts) = projects.find(|f| f.project.key() == key) else { return };
+        if let Err(e) = Arc::make_mut(facts).read_docs() {
+            self.error = Some(format!("Can't read the documents: {e:#}"));
+        }
+    }
+
     fn read_plans(&mut self) {
         let key = self.selected.clone();
         let mut projects = self.projects.iter_mut().flatten();
@@ -1065,8 +1069,9 @@ impl App {
         let Some(facts) = self.project() else { return };
         match docs::linked(&facts.project.path, doc, link) {
             Ok(path) if facts.docs.iter().any(|doc| doc.path == path) => {
+                let is_readme = facts.readme().is_some_and(|doc| doc.path == path);
                 self.error = None;
-                self.show_tab(Tab::Doc(path));
+                self.show_tab(if is_readme { Tab::Readme } else { Tab::Doc(path) });
             }
             Ok(path) => self.edit_file(&path),
             Err(e) => self.error = Some(format!("Can't open {link}: {e:#}")),
@@ -1194,8 +1199,8 @@ impl App {
         self.scanning = self.background("scan projects", move || Some(News::Scanned(scan(&sidestack))));
     }
 
-    /// Writes a new summary of the selected project, even when nothing changed.
-    pub fn write_summary(&mut self) {
+    /// Has the LLM write the selected project's README.
+    pub fn write_readme(&mut self) {
         let (Some(sidestack), Some(facts)) = (self.sidestack.clone(), self.project().cloned()) else {
             return;
         };
@@ -1206,9 +1211,9 @@ impl App {
         self.failed.remove(&key);
         let work = {
             let key = key.clone();
-            move || Some(News::Written { key, result: sidestack.briefing(&facts, true) })
+            move || Some(News::Written { key, result: sidestack.write_readme(&facts) })
         };
-        if self.background("write summary", work) {
+        if self.background("write a README", work) {
             self.writing.insert(key);
         }
     }
@@ -1321,12 +1326,11 @@ impl App {
                 News::Written { key, result } => {
                     self.writing.remove(&key);
                     match result {
-                        Ok(Some(briefing)) => {
-                            self.stored.insert(key, Stored { briefing, current: true });
-                            // A scan under way may bring back the summary this one replaced.
+                        Ok(()) => {
+                            // Shown at once, and a scan under way may not have seen it.
+                            self.read_docs(&key);
                             self.scan();
                         }
-                        Ok(None) => {}
                         Err(e) => {
                             self.failed.insert(key, format!("{e:#}"));
                         }
@@ -1358,7 +1362,6 @@ impl App {
 
     fn show(&mut self, scan: Scan) {
         self.now = scan.time;
-        self.stored = scan.stored;
         agents::settle(&mut self.agents, &scan.facts);
         self.projects = Some(scan.facts);
         let there = |key: &mut String| self.projects.iter().flatten().any(|f| f.project.key() == *key);
@@ -1401,12 +1404,6 @@ fn deliver(outbox: &Sender<News>, waker: Option<Waker>, news: News) {
 }
 
 fn scan(sidestack: &Sidestack) -> Result<Scan> {
-    let facts: Vec<Arc<Facts>> = sidestack.scan()?.into_iter().map(Arc::new).collect();
-    let mut stored = HashMap::new();
-    for facts in &facts {
-        if let Some(briefing) = sidestack.stored_briefing(facts)? {
-            stored.insert(facts.project.key(), briefing);
-        }
-    }
-    Ok(Scan { facts, stored, ideas: sidestack.ideas(), time: Timestamp::now() })
+    let facts = sidestack.scan()?.into_iter().map(Arc::new).collect();
+    Ok(Scan { facts, ideas: sidestack.ideas(), time: Timestamp::now() })
 }

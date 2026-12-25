@@ -148,6 +148,13 @@ fn parse_status(status: &str, git: &mut Git) -> bool {
     unborn
 }
 
+/// The files in `dir` that are committed or could be, relative to it.
+pub fn files(dir: &Path) -> Result<Vec<PathBuf>> {
+    let ask = ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate"];
+    let list = run(dir, &ask)?;
+    Ok(list.split('\0').filter(|path| !path.is_empty()).map(PathBuf::from).collect())
+}
+
 /// A Mac without Apple's developer tools has a `git` too, but that one only opens a window that offers
 /// to install them, at every call.
 pub fn is_installed() -> bool {
