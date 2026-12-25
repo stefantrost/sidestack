@@ -15,7 +15,7 @@ pub fn read<T: DeserializeOwned>(file: &Path) -> Result<Option<T>> {
     Ok(Some(value))
 }
 
-/// Replaces `file` in one step, readable by the user only: it holds excerpts of sessions.
+/// Replaces `file` in one step, readable by the user only: it tells what they work on.
 pub fn write<T: Serialize>(file: &Path, value: &T) -> Result<()> {
     replace(file, serde_json::to_vec(value)?)
 }

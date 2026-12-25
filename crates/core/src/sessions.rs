@@ -1,5 +1,6 @@
-//! Coding-agent sessions (Claude Code, omp, pi, opencode, Hermes). Agents delete old transcripts,
-//! so a short digest of each session is kept in Sidestack's data folder and outlives the transcript.
+//! Coding-agent sessions (Claude Code, omp, pi, opencode, Hermes). Agents delete old transcripts, so
+//! Sidestack keeps in its data folder what each session was called, where it ran and when. Nothing that
+//! was said in it is kept.
 
 use std::borrow::Cow;
 use std::cmp::Reverse;
@@ -19,11 +20,8 @@ use crate::project::Places;
 use crate::terminals::quote;
 use crate::{store, text};
 
-const PROMPTS: usize = 6;
-const PROMPT_CHARS: usize = 600;
-const CLOSING_CHARS: usize = 10_000;
-/// Raise when digests change: transcripts that still exist are read again.
-const VERSION: u32 = 4;
+/// Raise when [`Session`] changes: the file is written anew, and transcripts that still exist are read again.
+const VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -44,10 +42,6 @@ pub struct Session {
     /// When the user last wrote. `None` when that isn't known.
     #[serde(default)]
     pub asked: Option<Timestamp>,
-    /// What the user asked last, oldest first.
-    pub prompts: Vec<String>,
-    /// The agent's last message.
-    pub closing: String,
     /// What the agent calls it. `None` when its transcript or folder is gone, so that it can't be
     /// continued.
     #[serde(skip)]
@@ -223,7 +217,7 @@ fn from_database(
                     if message.by_user {
                         talk.user(&message.text, message.time)
                     } else {
-                        talk.agent(message.text)
+                        talk.agent(&message.text)
                     }
                     talk.ended = message.time.or(talk.ended);
                 }
@@ -366,42 +360,33 @@ impl Message<'_> {
     }
 }
 
-/// What is kept of a conversation while reading it.
+/// What matters of a conversation while reading it.
 #[derive(Default)]
 struct Talk {
-    prompts: Vec<String>,
-    closing: String,
+    user_spoke: bool,
+    agent_spoke: bool,
     asked: Option<Timestamp>,
     ended: Option<Timestamp>,
 }
 
 impl Talk {
     fn user(&mut self, text: &str, time: Option<Timestamp>) {
-        let text = text.trim();
-        if text.is_empty() {
-            return;
+        if !text.trim().is_empty() {
+            self.user_spoke = true;
+            self.asked = time.or(self.asked);
         }
-        self.asked = time.or(self.asked);
-        if self.prompts.len() == PROMPTS {
-            self.prompts.remove(0);
-        }
-        self.prompts.push(tidy(&text::clip(text, PROMPT_CHARS)));
     }
 
-    fn agent(&mut self, text: String) {
-        if !text.trim().is_empty() {
-            self.closing = text;
-        }
+    fn agent(&mut self, text: &str) {
+        self.agent_spoke |= !text.trim().is_empty();
     }
 
     /// `None` when one side said nothing.
     fn finish(self, tool: Tool, title: Option<String>, cwd: PathBuf) -> Option<Session> {
-        let Talk { prompts, closing, asked, ended } = self;
-        let ended = ended.filter(|_| !prompts.is_empty() && !closing.is_empty())?;
-        let title = title.map(|t| tidy(&t).trim().to_owned()).filter(|t| !t.is_empty());
-        // Redacted before clipping, so a cut can't hide the start of a secret.
-        let closing = text::clip_middle(tidy(closing.trim()).trim(), CLOSING_CHARS);
-        Some(Session { tool, title, cwd, ended, asked, prompts, closing, id: None })
+        let ended = self.ended.filter(|_| self.user_spoke && self.agent_spoke)?;
+        let title = title.map(|title| text::redact(&text::clean(&title)).trim().to_owned());
+        let title = title.filter(|title| !title.is_empty());
+        Some(Session { tool, title, cwd, ended, asked: self.asked, id: None })
     }
 }
 
@@ -457,14 +442,10 @@ fn digest(tool: Tool, file: &Path, scope: &[PathBuf]) -> Result<Option<Session>>
                 }
                 talk.user(text, time);
             }
-            Some("assistant") => talk.agent(message.text()),
+            Some("assistant") => talk.agent(&message.text()),
             _ => continue,
         }
         talk.ended = time.or(talk.ended);
     }
     Ok(cwd.and_then(|cwd| talk.finish(tool, custom_title.or(auto_title), cwd)))
-}
-
-fn tidy(text: &str) -> String {
-    text::redact(&text::clean(text))
 }

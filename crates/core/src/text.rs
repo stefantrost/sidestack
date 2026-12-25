@@ -50,14 +50,3 @@ pub fn clip(text: &str, max: usize) -> String {
         None => text.to_owned(),
     }
 }
-
-/// The start and end of `text`, `max` characters in total. Agents ask their questions last.
-pub fn clip_middle(text: &str, max: usize) -> String {
-    let count = text.chars().count();
-    if count <= max {
-        return text.to_owned();
-    }
-    let half = max / 2;
-    let at = |n: usize| text.char_indices().nth(n).map_or(text.len(), |(i, _)| i);
-    format!("{}\n[…]\n{}", text[..at(half)].trim_end(), text[at(count - half)..].trim_start())
-}

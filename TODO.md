@@ -74,9 +74,10 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       Rune loads while it runs, which no tool finds by itself: Vulkan, Wayland, xcb and xkbcommon. Build it on the oldest
       Ubuntu it should run on. Not with `rune bundle`: that can't name dependencies or add a second command.
 - [ ] Pack an AppImage, for other kinds of Linux
-- [ ] Stop keeping what was said in sessions, if nothing needs it anymore
+- [x] Stop keeping what was said in sessions, if nothing needs it anymore
       Each session's last requests and last message were kept for summaries. Now only `sidestack show --json` has them.
       Question: may they go? What agents have deleted since is only there, in `sessions.json` in the data folder.
+      Answer: yes, and the old summaries too.
 
 ## To try
 

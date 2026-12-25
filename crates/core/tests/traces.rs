@@ -117,16 +117,17 @@ fn projects_can_be_anywhere_the_user_says() {
     for path in ["code/tool", "code/my-app", "code/my/app", "code/gone/src", "code/other"] {
         session(&world, path);
     }
-    let shown = |world: &World| -> Vec<(String, Vec<String>)> {
+    // Each project with the folders its sessions ran in.
+    let shown = |world: &World| -> Vec<(String, Vec<PathBuf>)> {
         let mut all: Vec<_> = world
             .scan()
             .into_iter()
-            .map(|f| (f.project.key(), f.sessions.into_iter().map(|s| s.closing).collect()))
+            .map(|f| (f.project.key(), f.sessions.into_iter().map(|s| s.cwd).collect()))
             .collect();
         all.sort();
         all
     };
-    let about = |path: &str| vec![format!("About {path}")];
+    let about = |path: &str| vec![home.join(path)];
     assert_eq!(
         shown(&world),
         [
@@ -533,18 +534,18 @@ fn the_timeline_groups_by_age_with_sessions_first() {
 }
 
 #[test]
-fn sessions_keep_what_the_user_asked_and_the_last_answer() {
+fn sessions_keep_their_title_and_times_but_nothing_that_was_said() {
     let world = World::new();
     world.write("Projects/personal/app/a.txt", "a");
     let transcript = world.claude(
         "personal/app",
         "one",
         &[
-            json!({"type": "ai-title", "aiTitle": "Login work"}),
-            user("2026-01-01T10:00:00Z", "add login, my password: hunter2hunter2"),
+            json!({"type": "ai-title", "aiTitle": "Login with ghp_abcdefghijklmnopqrstuvwxyz0123456789"}),
+            user("2026-01-01T10:00:00Z", "add login"),
             json!({"type": "user", "promptSource": "system", "timestamp": "2026-01-01T10:01:00Z", "message": {"role": "user", "content": "task finished"}}),
             json!({"type": "user", "timestamp": "2026-01-01T10:02:00Z", "message": {"role": "user", "content": [{"type": "tool_result", "content": "output"}]}}),
-            agent("2026-01-01T10:03:00Z", "Done. Should I add logout with ghp_abcdefghijklmnopqrstuvwxyz0123456789?"),
+            agent("2026-01-01T10:03:00Z", "Done. Should I add logout?"),
         ],
     );
     fs::OpenOptions::new()
@@ -555,10 +556,11 @@ fn sessions_keep_what_the_user_asked_and_the_last_answer() {
         .unwrap();
     let sessions = world.facts("personal/app").sessions;
     assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].title.as_deref(), Some("Login work"));
-    assert_eq!(sessions[0].prompts, ["add login, my password: [redacted]"]);
-    assert_eq!(sessions[0].closing, "Done. Should I add logout with [redacted]?");
+    assert_eq!(sessions[0].title.as_deref(), Some("Login with [redacted]"));
+    assert_eq!(sessions[0].asked.unwrap().to_string(), "2026-01-01T10:00:00Z");
     assert_eq!(sessions[0].ended.to_string(), "2026-01-01T10:03:00Z");
+    let stored = fs::read_to_string(world.dir.path().join("data/sessions.json")).unwrap();
+    assert!(!stored.contains("add log") && !stored.contains("task finished"), "{stored}");
 }
 
 #[test]
@@ -605,7 +607,8 @@ fn forks_merge_and_scripted_or_unanswered_sessions_are_skipped() {
     world.claude("personal/app", "scripted", &[scripted, answer]);
     world.claude("personal/app", "unanswered", &[user("2026-01-04T10:00:00Z", "hi")]);
     let sessions = world.facts("personal/app").sessions;
-    assert_eq!(sessions.iter().map(|s| s.prompts[0].as_str()).collect::<Vec<_>>(), ["new"]);
+    let ended: Vec<_> = sessions.iter().map(|s| s.ended.to_string()).collect();
+    assert_eq!(ended, ["2026-01-02T10:00:00Z"], "only the newer fork is left");
 }
 
 #[test]
@@ -692,8 +695,17 @@ fn sessions_outlive_their_transcript_and_their_project() {
     let transcript = world.claude("personal/app", "s", &lines);
     let resume = |facts: Facts| facts.sessions[0].resume();
     assert_eq!(resume(world.facts("personal/app")).as_deref(), Some("claude --resume s"));
+    // Earlier versions also kept what was said. That goes, even when the transcript is gone already.
+    let file = world.dir.path().join("data/sessions.json");
+    let mut old: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    old["version"] = json!(4);
+    let entry = &mut old["transcripts"][transcript.to_str().unwrap()]["session"];
+    (entry["prompts"], entry["closing"]) = (json!(["build it"]), json!("Built."));
+    fs::write(&file, old.to_string()).unwrap();
     fs::remove_file(transcript).unwrap();
     assert_eq!(resume(world.facts("personal/app")), None, "it is known, but can't be continued");
+    let stored = fs::read_to_string(&file).unwrap();
+    assert!(!stored.contains("build it") && !stored.contains("Built."), "{stored}");
     fs::remove_dir_all(world.dir.path().join("Projects/personal/app")).unwrap();
     assert_eq!(world.facts("personal/app").status, Status::Gone);
 }
@@ -746,14 +758,16 @@ fn opencode_sessions_come_from_its_database() {
     }
     let sessions = world.facts("personal/app").sessions;
     assert_eq!(sessions.len(), 1, "subagents and other projects are left out");
-    assert_eq!((sessions[0].prompts[0].as_str(), sessions[0].closing.as_str()), ("ask ses_1", "Did it."));
     assert_eq!(sessions[0].resume().as_deref(), Some("opencode --session ses_1"));
     let stored = fs::read_to_string(world.dir.path().join("data/sessions.json")).unwrap();
     assert!(!stored.contains("ses_3") && !stored.contains("client"));
 
     // Newer messages have their parts in another table.
-    say("ses_1", 3, "assistant", json!({"content": []}));
+    session("ses_4", None, "personal/app");
+    say("ses_4", 1, "user", json!({"text": "ask ses_4", "files": []}));
+    say("ses_4", 3, "assistant", json!({"content": []}));
     let message = db.last_insert_rowid();
+    assert_eq!(world.facts("personal/app").sessions.len(), 1, "the agent hasn't said anything");
     for (ordinal, kind, text) in
         [(3, "text", "Then more."), (0, "reasoning", "hmm"), (1, "text", "Did more."), (2, "tool", "ls")]
     {
@@ -761,12 +775,13 @@ fn opencode_sessions_come_from_its_database() {
         let values = rusqlite::params![message, ordinal, kind, data];
         db.execute("INSERT INTO session_part VALUES (?1, ?2, ?3, ?4)", values).unwrap();
     }
-    db.execute("UPDATE session_v2 SET time_updated = 2 WHERE id = 'ses_1'", []).unwrap();
-    assert_eq!(world.facts("personal/app").sessions[0].closing, "Did more.\nThen more.");
+    db.execute("UPDATE session_v2 SET time_updated = 2 WHERE id = 'ses_4'", []).unwrap();
+    let sessions = world.facts("personal/app").sessions;
+    assert_eq!((sessions.len(), sessions[0].title.as_deref()), (2, Some("Title ses_4")));
 
     db.execute("DELETE FROM session_v2", []).unwrap();
     let sessions = world.facts("personal/app").sessions;
-    assert_eq!((sessions.len(), sessions[0].resume()), (1, None), "it is known, but can't be continued");
+    assert_eq!((sessions.len(), sessions[0].resume()), (2, None), "they are known, but can't be continued");
 }
 
 #[test]
@@ -793,7 +808,7 @@ fn hermes_sessions_come_from_its_database() {
     let sessions = world.facts("personal/app").sessions;
     assert_eq!(sessions.len(), 1, "only the end of a compressed conversation counts");
     assert_eq!(sessions[0].resume().as_deref(), Some("hermes --resume 20260102_100000_bbbbbb"));
-    assert_eq!((sessions[0].closing.as_str(), sessions[0].ended.as_second()), ("Planned.", 1_767_261_600));
+    assert_eq!(sessions[0].ended.as_second(), 1_767_261_600);
 }
 
 #[test]

@@ -213,3 +213,8 @@ nothing. The command never asks an LLM anymore, so `--facts` and `--refresh` are
 Agent's choice: the LLM gets the project's own files and commits, and nothing from sessions. A README is often published, and
 what was said to an agent is private. It isn't an agent in the terminal either: that would need more of the user's limit and
 work only with some of the choices in the settings. Summaries written so far stay in the data folder, but nothing reads them.
+
+## 42. Nothing that was said in a session is kept (user, 2026-12-25)
+Changes decision 6. The excerpts were there for summaries, and what isn't needed shouldn't be stored. Of each session, only the
+title, folder and times are left, so that the history of a project still outlives its transcripts. An older `sessions.json`
+loses the excerpts when it is read. The user's old summaries were deleted by hand.

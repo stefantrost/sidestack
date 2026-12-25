@@ -112,8 +112,8 @@ Asking for a README then sends the names of the project's files, how each one st
 that git ignores and hidden ones stay on your computer. What looks like a password or key is removed first, but that can miss
 some.
 
-Sidestack keeps short session excerpts in `~/Library/Application Support/sidestack`
-(`~/.local/share/sidestack` on Linux), because agents delete old sessions.
+Sidestack keeps the title, folder and times of each session in `~/Library/Application Support/sidestack`
+(`~/.local/share/sidestack` on Linux), because agents delete old sessions. It keeps nothing that was said in them.
 
 ## More
 
