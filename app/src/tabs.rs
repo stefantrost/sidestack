@@ -1,7 +1,7 @@
 //! The tabs of a project's page. A tab is only there when it has something to show.
 
 use rune::{El, Tx, col, el, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, MissingImage, SegmentedControl};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MissingImage, SegmentedControl};
 use sidestack_core::describe::{Event, age, timeline};
 use sidestack_core::docs::{Part, Plan};
 use sidestack_core::git::COMMITS;
@@ -10,7 +10,7 @@ use sidestack_core::{Facts, Status, text as plain};
 
 use crate::state::App;
 use crate::tickets;
-use crate::view::{paragraph, section, small};
+use crate::view::{markdown, paragraph, section, small};
 
 /// Uncommitted files listed before the rest is only counted.
 const FILES: usize = 20;
@@ -94,18 +94,19 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
         }
         Tab::Doc(path) => {
             let doc = facts.docs.iter().find(|doc| doc.path == *path);
-            col().children(doc.map(|doc| document(&doc.text, k).key("doc")))
+            col().children(doc.map(|doc| document(&doc.text, path, k).key("doc")))
         }
         Tab::Summary | Tab::Terminal => col(),
     }
 }
 
-fn document(markdown: &str, k: &Kit) -> El {
+/// The text of a file, or a part of it. `path` is the file's in the project.
+fn document(text: &str, path: &str, k: &Kit) -> El {
     // Data for other programs above the text would be drawn as one big heading.
-    let front = markdown.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---\n"));
+    let front = text.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---\n"));
     let front = front.filter(|(data, _)| data.lines().next().is_some_and(|line| line.contains(':')));
-    let markdown = front.map_or(markdown, |(_, text)| text);
-    Markdown::new(markdown).selectable(true).missing_image(MissingImage::AltText).build(k)
+    let text = front.map_or(text, |(_, text)| text);
+    markdown(text, path).missing_image(MissingImage::AltText).build(k)
 }
 
 /// What is left of a plan. The whole file only when asked for, or when it has no checkboxes to tell.
@@ -126,7 +127,8 @@ fn plan(plan: &Plan, s: &App, k: &Kit) -> El {
     if plan.tickets.is_none() && tells && plan.open == 0 {
         body = body.child(paragraph("Nothing is left to do.", k.c.text_muted, k));
     }
-    body = body.children(plan.left.iter().enumerate().map(|(i, p)| part(p, k).key(format!("part-{i}"))));
+    let parts = plan.left.iter().enumerate();
+    body = body.children(parts.map(|(i, p)| part(p, &plan.path, k).key(format!("part-{i}"))));
     let Some(file) = &plan.file else { return body };
     let whole = s.whole_plans.contains(&plan.path);
     let button = |label: &str, press: fn(&mut App, &str)| {
@@ -144,12 +146,12 @@ fn plan(plan: &Plan, s: &App, k: &Kit) -> El {
     if tells && whole {
         body = body.child(el().w_full().h(1.0).fill(k.c.border_muted));
     }
-    body.children((whole || !tells).then(|| document(file, k).key("file")))
+    body.children((whole || !tells).then(|| document(file, &plan.path, k).key("file")))
 }
 
-fn part(part: &Part, k: &Kit) -> El {
+fn part(part: &Part, path: &str, k: &Kit) -> El {
     let items: Vec<String> = part.items.iter().map(|item| format!("- {item}")).collect();
-    let items = document(&items.join("\n"), k);
+    let items = document(&items.join("\n"), path, k);
     let Some(heading) = &part.heading else { return items };
     let progress = format!("{} of {} done", part.done, part.done + part.items.len());
     let progress = (part.done > 0).then(|| small(&progress, k));

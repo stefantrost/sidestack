@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -100,6 +100,43 @@ pub fn main_docs(dir: &Path) -> Result<Vec<Doc>> {
         files.push(file);
     }
     Ok(docs)
+}
+
+/// The file or folder that `link` in the document `doc` leads to. All three are relative to the project
+/// in `dir`, and nothing outside of it is found.
+pub fn linked(dir: &Path, doc: &str, link: &str) -> Result<String> {
+    // Without the place in the file.
+    let path = decoded(link.split(['#', '?']).next().unwrap_or_default());
+    let path = match path.strip_prefix('/') {
+        // The project's top folder, as on GitHub.
+        Some(path) => dir.join(path),
+        None => dir.join(doc.rsplit_once('/').map_or("", |(folder, _)| folder)).join(path),
+    };
+    let (path, dir) = (path.canonicalize()?, dir.canonicalize()?);
+    let path = path.strip_prefix(dir).ok().context("it is outside of the project")?;
+    let path = path.to_str().context("its name isn't text")?;
+    // Commands with it are typed into a shell, where these would do something.
+    ensure!(!path.contains(char::is_control), "its name has control characters");
+    Ok(if path.is_empty() { ".".into() } else { path.into() })
+}
+
+/// An address with the characters that `%20` and the like stand for.
+fn decoded(address: &str) -> String {
+    let mut parts = address.split('%');
+    let mut bytes = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        match part.get(..2).and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+            Some(byte) => {
+                bytes.push(byte);
+                bytes.extend(&part.as_bytes()[2..]);
+            }
+            None => {
+                bytes.push(b'%');
+                bytes.extend(part.as_bytes());
+            }
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The project's own `TODO.md`, then other plans in its top folder and up to two levels below it,

@@ -25,7 +25,7 @@ use sidestack_core::sessions::{Session, Tool};
 use sidestack_core::terminals::quote;
 use sidestack_core::todo::{self, Change, Ticket};
 use sidestack_core::{
-    Agent, Arrangement, Briefing, Config, Facts, Sidestack, Status, Stored, Terminal, agents, tmux,
+    Agent, Arrangement, Briefing, Config, Facts, Sidestack, Status, Stored, Terminal, agents, docs, tmux,
 };
 
 use crate::ideas::Editing;
@@ -670,7 +670,8 @@ impl App {
 
     /// Edits a file of the project, by its path in there.
     pub fn edit_file(&mut self, path: &str) {
-        self.open(self.terminal(), Some(format!("nvim {}", quote(path))));
+        // A name with a plus in front would be a command for nvim.
+        self.open(self.terminal(), Some(format!("nvim -- {}", quote(path))));
     }
 
     pub fn tickets(&self) -> impl Iterator<Item = &Ticket> {
@@ -1050,6 +1051,23 @@ impl App {
         }
     }
 
+    /// Opens a link in `doc`, a document by its path in the project: a page in the browser, a file in its tab
+    /// or in nvim.
+    pub fn follow(&mut self, doc: &str, link: &str) {
+        if is_address(link) {
+            return self.browse_to(link.to_owned());
+        }
+        let Some(facts) = self.project() else { return };
+        match docs::linked(&facts.project.path, doc, link) {
+            Ok(path) if facts.docs.iter().any(|doc| doc.path == path) => {
+                self.error = None;
+                self.show_tab(Tab::Doc(path));
+            }
+            Ok(path) => self.edit_file(&path),
+            Err(e) => self.error = Some(format!("Can't open {link}: {e:#}")),
+        }
+    }
+
     pub fn browse_to(&mut self, address: String) {
         let browse = self.outside.browse;
         self.error = None;
@@ -1347,6 +1365,17 @@ impl App {
             self.leave_terminal();
         }
     }
+}
+
+/// Whether a link is for the browser or the mail program.
+fn is_address(link: &str) -> bool {
+    ["https://", "http://", "mailto:"].iter().any(|start| link.starts_with(start))
+}
+
+/// Whether [`App::follow`] opens such a link. Not one to a heading of the same document, nor to another app.
+pub fn can_follow(link: &str) -> bool {
+    let names_app = link.split_once(':').is_some_and(|(start, _)| !start.contains(['/', '#', '?']));
+    is_address(link) || !(link.starts_with('#') || names_app)
 }
 
 fn deliver(outbox: &Sender<News>, waker: Option<Waker>, news: News) {

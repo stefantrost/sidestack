@@ -32,7 +32,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - With Ghostty on another desktop, its window comes to Sidestack's desktop and the view stays there. The user
   tried it and is fine with the window moving.
 
-- Milestone 5 is installed. The user has not said yet how the tabs work for them.
+- Milestone 5 is installed. The user has not said yet how the tabs work for them. Since 2026-12-25, links in documents, plans
+  and summaries open with a click.
 
 - Milestone 6 is built and installed: a Terminal tab, with programs in tmux. Tested end to end with stand-ins and
   drawn with nvim and a shell on a real project. The user chose it as their terminal and likes the split and ⌘J.
@@ -168,11 +169,15 @@ user agreed to all five. A tab is only there when it has something to show, and 
       this replaces the "Other sessions…" menu
 - [x] Plan: open items first, then the whole file (changed in milestone 9). A folder of tickets shows only its open tickets
 - [x] README.md and AGENTS.md, and CLAUDE.md when it says more than where to find another file
+- [x] Links in these files, in plans and in summaries open with a click: pages in the browser, files of the project in nvim or
+      in their tab (decision 36). Pointing at a link shows where it leads
 
 Done when: the user finds what they need about a project without leaving Sidestack.
 
 Pointers: `app/src/tabs.rs` decides which tabs there are and draws them. The LLM still gets only the best
 document, the latest 12 commits and an excerpt of each plan: changing that marks every summary as out of date.
+`markdown` in `app/src/view.rs` draws text with links, `follow` in `app/src/state.rs` opens them. A test clicks a link by its
+address, as in `window.click("https://a.dev")`.
 
 ## Milestone 6: a terminal tab
 

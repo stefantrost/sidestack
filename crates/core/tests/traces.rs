@@ -455,6 +455,34 @@ fn a_changed_added_or_removed_plan_is_noticed() {
 }
 
 #[test]
+fn links_in_documents_lead_to_files_of_the_project() {
+    let world = World::new();
+    for path in ["app/README.md", "app/docs/50% done.md", "app/docs/b\u{3}.md", "other/README.md"] {
+        world.write(&format!("Projects/personal/{path}"), "");
+    }
+    let app = world.dir.path().join("Projects/personal/app");
+    std::os::unix::fs::symlink(world.dir.path().join("Projects/personal/other"), app.join("way-out"))
+        .unwrap();
+    let found = |doc: &str, link: &str| docs::linked(&app, doc, link).map_err(|e| e.to_string());
+    for (doc, link, path) in [
+        ("README.md", "docs", "docs"),
+        ("README.md", "./docs/50%25%20done.md#part", "docs/50% done.md"),
+        ("README.md", "docs/50% done.md", "docs/50% done.md"),
+        ("docs/plan.md", "../README.md?plain=1", "README.md"),
+        ("docs/plan.md", "/docs/", "docs"),
+        ("docs/plan.md", "..", "."),
+        ("", "README.md", "README.md"),
+    ] {
+        assert_eq!(found(doc, link).as_deref(), Ok(path), "{link} in {doc}");
+    }
+    for link in ["../other/README.md", "way-out/README.md", "//etc/hosts", "%2e%2e/other", ".."] {
+        assert_eq!(found("README.md", link), Err("it is outside of the project".into()), "{link}");
+    }
+    assert!(found("README.md", "docs/b%03.md").unwrap_err().contains("control characters"));
+    assert!(found("README.md", "docs/none.md").unwrap_err().contains("No such file"));
+}
+
+#[test]
 fn documents_that_only_lead_to_another_are_left_out() {
     let world = World::new();
     let found = |project: &str| {

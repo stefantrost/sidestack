@@ -173,3 +173,9 @@ asking, because the next ticket starts from the main branch and its `TODO.md` ha
 The rules are given with the command that starts an agent, not written to the user's global instructions or to projects
 (decision 2). They are in a file in the data folder, because the command is typed into a shell, where a long line can be cut
 off. The file isn't for editing: Sidestack writes it anew when it differs.
+
+## 36. Links to files open in nvim, and only inside the project (agent, 2026-12-25)
+Most links in the user's own documents lead to files, not to the web. Those open in nvim, like everything else to edit, or in
+their tab when they have one. Not with the system's `open`: it starts apps and scripts, and a README can come from anybody.
+For the same reason, a link can't leave the project's folder, not even through a link in the file system, and one to another
+app, such as `other:app`, is plain text. Pages and mail addresses go to `open`, which hands them to the browser or mail program.

@@ -265,6 +265,19 @@ fn a_summary_is_written_and_the_repository_page_opens() {
 }
 
 #[test]
+fn links_in_the_readme_open_in_the_browser_and_in_nvim() {
+    let world = World::new();
+    world.write(
+        "Projects/personal/app/README.md",
+        "See the [page](https://a.dev/x) and [a guide](docs/a.md).",
+    );
+    world.write("Projects/personal/app/docs/a.md", "");
+    let app = world.click(&["personal/app", "tab-README.md", "https://a.dev/x", "docs/a.md"]);
+    let calls = [vec!["open https://a.dev/x".into()], world.in_tern("nvim -- 'docs/a.md'")].concat();
+    world.expect(app, &calls);
+}
+
+#[test]
 fn an_agent_in_the_terminal_tab_outlives_the_app() {
     let world = World::new();
     let _server = Tmux(&world);

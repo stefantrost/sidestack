@@ -10,7 +10,9 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [x] Draw only the terminal when nothing else in the window changed
       Each print of an agent also builds the project list and the page again. A trial with Rune's `RetainedRegion`, which
       also left out rows that hadn't changed, took 12% of a core instead of 15. See milestone 6 in `docs/roadmap.md`.
-- [ ] Open links in READMEs and summaries with a click
+- [x] Open links in READMEs and summaries with a click
+      Assumed: a link to a file of the project opens in nvim, or in its tab when it has one. To change that, see `follow` in
+      `app/src/state.rs`.
 
 ## New
 
@@ -30,6 +32,8 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [ ] Draw only the terminal also when the user types, scrolls or selects in it
       What a program prints is drawn alone now, but each key and each step of the wheel still builds the whole window.
 - [ ] Answer a ticket's question in the Plan tab, without opening the file
+- [ ] Scroll to the heading when a link in a README leads to one, as in a table of contents
+      Those links are plain text now, because Rune's Markdown has nothing to scroll to at a heading.
 
 ## To try
 

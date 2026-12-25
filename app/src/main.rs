@@ -342,6 +342,48 @@ mod tests {
     }
 
     #[test]
+    fn links_in_summaries_and_documents_open() {
+        static PAGES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let browse = |page: &str| {
+            PAGES.lock().unwrap().push(page.to_owned());
+            Ok(())
+        };
+        let reply = REPLY.replace("Half done.", "Half done, see https://a.dev/1.");
+        let mut window = Window::open(&reply, Outside { browse, ..RECORD });
+        let alpha = window.home.path().join("Projects/playground/alpha");
+        fs::create_dir(alpha.join("docs")).unwrap();
+        fs::write(alpha.join("docs/a guide.md"), "").unwrap();
+        fs::write(alpha.join("AGENTS.md"), "[guide](docs/a%20guide.md#start)").unwrap();
+        let readme = "[page](https://a.dev/2), [rules](./AGENTS.md), [gone](gone.md), \
+                      [zeta](../../personal/zeta), [below](#below), [app](other:app)";
+        fs::write(alpha.join("README.md"), readme).unwrap();
+        window.rt.state.scan();
+        window.click("playground/alpha");
+        window.until("the documents", |s| s.project().is_some_and(|facts| facts.docs.len() == 2));
+
+        window.click("write-summary");
+        window.until("the summary", |s| s.writing.is_empty());
+        window.click("https://a.dev/1");
+        window.until("the first page", |_| *PAGES.lock().unwrap() == ["https://a.dev/1"]);
+
+        window.click("tab-README.md");
+        assert!(window.shows("below") && window.rt.find("#below").is_none());
+        assert!(window.rt.find("other:app").is_none(), "a document can't start another app");
+        window.click("https://a.dev/2");
+        window.until("the second page", |_| PAGES.lock().unwrap().len() == 2);
+        window.click("gone.md");
+        assert!(window.shows("Can't open gone.md: No such file"));
+        window.click("../../personal/zeta");
+        assert!(window.shows("outside of the project"));
+        window.click("./AGENTS.md");
+        assert!(window.rt.state.error.is_none());
+        let opened = window.click_and_open("docs/a%20guide.md#start");
+        let nvim = Some("nvim -- 'docs/a guide.md'".into());
+        assert_eq!(opened, (Terminal::Tern, "Projects/playground/alpha".into(), nvim));
+        assert_eq!(*PAGES.lock().unwrap(), ["https://a.dev/1", "https://a.dev/2"]);
+    }
+
+    #[test]
     fn the_top_bar_menu_lists_work_at_risk() {
         let mut window = Window::open(REPLY, RECORD);
         let labels = |s: &App| -> Vec<String> {
@@ -907,7 +949,7 @@ mod tests {
         window.settle();
         assert!(!window.shows("aiting for you"));
         let opened = window.click_and_open("edit-TODO.md");
-        assert_eq!(opened.2.as_deref(), Some("nvim 'TODO.md'"));
+        assert_eq!(opened.2.as_deref(), Some("nvim -- 'TODO.md'"));
 
         fs::create_dir_all(window.home.path().join("data")).unwrap();
         fs::write(window.home.path().join("data/agent"), "").unwrap();

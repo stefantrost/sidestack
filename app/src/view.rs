@@ -8,7 +8,7 @@ use sidestack_core::describe::{agent_name, ago, dated, history, running, state};
 use sidestack_core::{Briefing, Facts, Status, Stored, Terminal};
 
 use crate::split::Side;
-use crate::state::App;
+use crate::state::{App, can_follow};
 use crate::tabs::{self, Tab};
 use crate::{ideas, new_project, sidebar, terminal, tickets};
 
@@ -266,7 +266,7 @@ fn briefing(b: &Briefing, s: &App, k: &Kit) -> El {
     let said = |as_of, text: &str, sources: &[String]| {
         let mut said = col().w_full().gap(4.0);
         // Summaries mark names of files and commands as code.
-        said = said.child(Markdown::new(dated(as_of, text)).selectable(true).build(k));
+        said = said.child(markdown(&dated(as_of, text), "").build(k));
         if !sources.is_empty() {
             said = said.child(small(&format!("from {}", sources.join("; ")), k));
         }
@@ -302,6 +302,18 @@ fn briefing(b: &Briefing, s: &App, k: &Kit) -> El {
 pub fn section(title: &str, content: Vec<El>, k: &Kit) -> El {
     let title = text(title.to_owned()).font(k.ty.body_medium).color(k.c.text_base).role("heading");
     col().w_full().gap(8.0).child(title).children(content)
+}
+
+/// Text with links to click. Those to files start at `doc`, a document by its path in the project.
+pub fn markdown(text: &str, doc: &str) -> Markdown {
+    let path = doc.to_owned();
+    Markdown::new(text)
+        .selectable(true)
+        .link_targets(can_follow)
+        // The words of a link needn't say where it leads.
+        .link_help(|link| Some(link.to_owned()))
+        .on_link(move |s: &mut App, link| s.follow(&path, link))
+        .on_link_key(doc)
 }
 
 pub fn paragraph(line: &str, color: Color, k: &Kit) -> El {

@@ -19,6 +19,8 @@ The app keeps an icon in the top bar when its window is closed. Quit it from the
 
 In the window, ⌘R reads your projects again. It also does that when you switch back to it.
 
+A click on a link in a document, plan or summary opens it: a page in the browser, a file of the project in nvim or in its tab.
+
 ## Tickets
 
 The Plan tab lists the tickets in a project's `TODO.md`. Adding the first one creates the file:
