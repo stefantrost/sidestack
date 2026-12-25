@@ -14,9 +14,9 @@ use rune::login_item::{self, LoginItemError, LoginItemStatus};
 use rune::{
     AppHandle, KeyEvent, PointerPress, TextEdit, Tray, TrayItem, Tx, Waker, WindowHandle, WindowPlacement,
 };
-use rune_kit::SortableState;
 use rune_kit::diff::DiffState;
 use rune_kit::shell::PaneState;
+use rune_kit::{CopyButtonState, SortableState};
 use rune_notify::Permission;
 use serde_json::{Value, json};
 use sidestack_core::arrangement::Section;
@@ -38,7 +38,7 @@ use crate::outside::Outside;
 use crate::split::{self, Side, Split};
 use crate::tabs::{self, Tab};
 use crate::terminal::{self, Screen, Size};
-use crate::{placement, settings, tray};
+use crate::{menu, placement, settings, tray};
 
 /// Stands for the ideas where a terminal needs the key of a project.
 const IDEAS: &str = "sidestack/ideas";
@@ -152,6 +152,8 @@ pub struct App {
     /// Why writing a project's README failed, by key.
     pub failed: HashMap<String, String>,
     pub error: Option<String>,
+    /// Whether the project's path was copied just now.
+    pub path_copied: CopyButtonState,
     /// When the facts were read.
     pub now: Timestamp,
     /// Where the window is, to reopen it there.
@@ -160,7 +162,10 @@ pub struct App {
     pub login: Option<LoginItemStatus>,
     /// The icon in the top bar and the menu it shows. `None` in tests.
     tray: Option<(Tray, Vec<TrayItem>)>,
-    /// Shows the window when something needs the user. `None` in tests.
+    /// What the menu bar was made for.
+    menu: menu::Shown,
+    /// Shows the window when something needs the user, and changes the menu bar. `None` in tests of the
+    /// window.
     handle: Option<AppHandle<App>>,
     /// Whether the system shows our notifications. `None` until known.
     pub notifications: Option<Permission>,
@@ -271,10 +276,12 @@ impl App {
             writing: HashSet::new(),
             failed: HashMap::new(),
             error,
+            path_copied: CopyButtonState::new(),
             now: Timestamp::now(),
             placement: sidestack.as_ref().and_then(|s| placement::load(s.data())),
             login: None,
             tray: None,
+            menu: menu::Shown::default(),
             handle: None,
             notifications: None,
             open_select: None,
@@ -571,11 +578,38 @@ impl App {
         }
     }
 
-    pub fn attach(&mut self, tray: Tray, handle: AppHandle<App>) {
-        self.tray = Some((tray, Vec::new()));
-        self.watch(handle.clone());
+    /// Lets the state change the window and the menu bar.
+    pub fn control(&mut self, handle: AppHandle<App>) {
         self.handle = Some(handle);
+    }
+
+    pub fn attach(&mut self, tray: Tray) {
+        self.tray = Some((tray, Vec::new()));
+        if let Some(handle) = self.handle.clone() {
+            self.watch(handle);
+        }
         self.update_tray();
+    }
+
+    /// Brings the window back when it is closed: the menu bar is still there then.
+    pub fn show_window(&self) {
+        if let Some(handle) = self.handle.as_ref().filter(|handle| !handle.is_visible()) {
+            handle.open();
+        }
+    }
+
+    pub fn menu_is_outdated(&self) -> bool {
+        self.handle.is_some() && self.menu != menu::Shown::of(self)
+    }
+
+    fn update_menu(&mut self) {
+        let shown = menu::Shown::of(self);
+        if let Some(handle) = self.handle.as_ref().filter(|_| self.menu != shown) {
+            if let Err(e) = handle.set_menu(menu::items(&shown)) {
+                eprintln!("sidestack: can't change the menu bar: {e}");
+            }
+            self.menu = shown;
+        }
     }
 
     /// Keeps an eye on agents and the project shown while the window can be seen. Coming back to it
@@ -649,6 +683,18 @@ impl App {
             open.push(own);
         }
         None
+    }
+
+    /// What [`App::resume`] does, in a few words. `None` when there is no agent for it.
+    pub fn way_back(&self) -> Option<String> {
+        if let Some(agent) = self.agent() {
+            return Some(format!("Go to {}", agent.tool.label()));
+        }
+        let last = self.project()?.sessions.first().filter(|session| session.id.is_some());
+        match last {
+            Some(last) => Some(format!("Continue in {}", last.tool.label())),
+            None => self.tools.first().map(|tool| format!("Start {}", tool.label())),
+        }
     }
 
     /// Goes to the project's running agent, continues its last session or starts a new one.
@@ -1258,6 +1304,7 @@ impl App {
         self.leave_tickets();
         self.ticket = TextEdit::default();
         self.error = None;
+        self.path_copied.reset();
         self.leave_terminal();
     }
 
@@ -1329,6 +1376,8 @@ impl App {
     /// [`App::receive`], and what of it needs the window.
     pub fn poll(&mut self, _: f64, tx: &mut Tx) -> bool {
         let mut changed = self.receive();
+        changed |= self.path_copied.poll(tx.clock());
+        self.update_menu();
         if std::mem::take(&mut self.redraw_terminal)
             && let Some(screen) = &self.screen
         {

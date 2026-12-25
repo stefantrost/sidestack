@@ -302,6 +302,11 @@ fn project(s: &App, facts: &Facts, k: &Kit) -> El {
         .key(key)
 }
 
+/// The mark for one agent, unless it finished long ago.
+pub fn mark_of(agent: &Agent, now: Timestamp, k: &Kit) -> Option<El> {
+    if is_old_news(agent, now) { None } else { mark(agent.state, k) }
+}
+
 fn is_old_news(agent: &Agent, now: Timestamp) -> bool {
     agent.state == State::Done && agent.since.is_some_and(|t| now.as_second() - t.as_second() > NEWS)
 }

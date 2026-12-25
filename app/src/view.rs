@@ -1,47 +1,27 @@
-use rune::{Color, Cx, El, Icon, ScrollSpec, col, row, text};
-use rune_kit::shell::{INSPECTOR, SidebarToggle, SplitPane, SplitView, Toolbar};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown, Menu, MenuItem,
-    watch_scroll_viewport,
-};
-use sidestack_core::describe::{ago, running, state};
-use sidestack_core::{Facts, Status};
+use rune::{Color, Cx, El, ScrollSpec, col, text};
+use rune_kit::shell::{SidebarToggle, SplitPane, SplitView};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, watch_scroll_viewport};
+use sidestack_core::Facts;
 
 use crate::split::Side;
 use crate::state::{App, can_follow};
 use crate::tabs::{self, Tab};
-use crate::{commit, ideas, new_project, sidebar, terminal, tickets, welcome};
+use crate::{commit, ideas, new_project, sidebar, terminal, tickets, top_bar, welcome};
 
-const NEW: &str = "new-session";
-/// The kit's icon for a split beside the page, turned.
-static BELOW: Icon = Icon {
-    name: "terminal-below",
-    view: 16.0,
-    body: r#"<rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" stroke-width="1" fill="none"/><path d="M2.5 9H13.5" stroke="currentColor" stroke-width="1"/>"#,
-};
 /// Lines longer than this are hard to read.
 pub const WIDTH: f32 = 760.0;
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = Kit::neutral(cx.system_dark());
-    if s.dark.replace(cx.system_dark()) != cx.system_dark() {
+    // Both are brought up to date in `poll`.
+    if s.dark.replace(cx.system_dark()) != cx.system_dark() || s.menu_is_outdated() {
         s.wake();
-    }
-    let mut toolbar = Toolbar::new();
-    if s.ideas_shown {
-        toolbar = toolbar.title("Ideas");
-    }
-    if let Some(facts) = s.project() {
-        toolbar = toolbar.title(facts.project.name.clone());
-        if facts.status != Status::Gone {
-            toolbar = toolbar.trailing(split_buttons(s, &k));
-        }
     }
     let mut layer = Vec::new();
     let page = page(s, &k, &mut layer);
     let split = SplitView::new(page)
         .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, sidebar::view(s, &k, &mut layer))
-        .toolbar(toolbar)
+        .toolbar(top_bar::view(s, &k))
         .titlebar_inset(cx.titlebar_inset())
         .sidebar_toggle(SidebarToggle::new())
         .reduced_motion(cx.is_reduced_motion())
@@ -52,29 +32,6 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 
 pub fn button(label: &str, variant: ButtonVariant, press: fn(&mut App), k: &Kit) -> El {
     Button::new(label).variant(variant).control_size(ControlSize::Regular).on_press(press).build(k)
-}
-
-/// Where the terminal shows next to the page.
-fn split_buttons(s: &App, k: &Kit) -> El {
-    let sides = [
-        (Side::Below, &BELOW, "split-below", "Terminal below"),
-        (Side::Beside, &INSPECTOR, "split-beside", "Terminal beside"),
-    ];
-    let buttons = sides.map(|(side, icon, key, label)| {
-        let current = s.split.side == side;
-        // The key opens the side used last.
-        let help = if current { format!("{label} (⌘J)") } else { label.into() };
-        IconButton::new(icon)
-            .variant(IconButtonVariant::GhostMuted)
-            .control_size(ControlSize::Regular)
-            .pressed(current && s.split_is_open())
-            .label(label)
-            .help(help)
-            .on_press(move |s: &mut App| s.toggle_split(side))
-            .build(k)
-            .key(key)
-    });
-    row().gap(2.0).children(buttons).key("split-buttons")
 }
 
 fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -105,31 +62,17 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         return if s.split_is_open() { beside_terminal(s, page, k) } else { page };
     }
 
-    let mut about = col().w_full().gap(6.0);
-    about = about.child(small(&facts.project.path.display().to_string(), k).selectable(true).key("path"));
-    for line in state(facts) {
-        about = about.child(paragraph(&line, k.c.text_muted, k));
-    }
-    for agent in s.agents_here() {
-        about = about.child(paragraph(&running(agent, s.now), k.c.text_muted, k));
-    }
-    top = top.child(about.key("about"));
-    if facts.status != Status::Gone {
-        top = top.child(actions(s, facts, k, layer));
-    }
-    top = top.children(tabs::bar(s, facts, &tab, k));
+    // Only an error is above a tab.
+    let top = s.error.is_some().then_some(top);
     if tab == Tab::Terminal {
-        return col().key("terminal").w_full().h_full().child(top.pb(12.0)).child(terminal::view(s));
+        let top = top.map(|top| top.pb(12.0));
+        return col().key("terminal").w_full().h_full().children(top).child(terminal::view(s));
     }
-    let content = tabs::content(s, facts, &tab, k);
-    if s.split_is_open() {
-        // There may be little room for the page, so all of it scrolls.
-        let page = col().w_full().child(top).child(content.w_full().max_w(WIDTH).padding(24.0));
-        return beside_terminal(s, k.scroll_bar(viewport(page_key(s, facts, &tab)).child(page)), k);
-    }
-    let content = viewport(page_key(s, facts, &tab)).child(content.w_full().max_w(WIDTH).padding(24.0));
-    let content = col().w_full().grow(1.0).min_h(0.0).child(k.scroll_bar(content));
-    col().w_full().h_full().child(top).child(content)
+    let content = tabs::content(s, facts, &tab, k).w_full().max_w(WIDTH).padding(24.0);
+    let content = k.scroll_bar(viewport(page_key(s, facts, &tab)).child(content));
+    let content = col().key("tab").w_full().grow(1.0).min_h(0.0).child(content);
+    let page = col().w_full().h_full().children(top).child(content);
+    if s.split_is_open() { beside_terminal(s, page, k) } else { page }
 }
 
 /// `page` with the terminal in a split.
@@ -147,72 +90,20 @@ fn beside_terminal(s: &App, page: El, k: &Kit) -> El {
         .build(k)
 }
 
-/// Key of what scrolls: with the split everything, otherwise the tab. By project and tab, so that each
-/// one starts at the top, like the details of a session.
+/// Key of what scrolls. By project and tab, so that each one starts at the top, like the details of a
+/// session.
 pub fn page_key(s: &App, facts: &Facts, tab: &Tab) -> String {
     let project = facts.project.key();
     if let Some(details) = s.details.as_ref().filter(|_| *tab == Tab::History) {
         return format!("page/{project}/{}", details.headline);
     }
-    if s.split_is_open() { format!("page/{project}") } else { format!("page/{project}/{}", tab.id()) }
+    format!("page/{project}/{}", tab.id())
 }
 
 /// Scrolls also when a ticket is dragged to its edge.
 pub fn viewport(key: String) -> El {
     let page = col().key(key).w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false });
     watch_scroll_viewport(page, tickets::LISTS)
-}
-
-/// The ways back to work on the project.
-fn actions(s: &App, facts: &Facts, k: &Kit, layer: &mut Vec<El>) -> El {
-    let last = facts.sessions.first().filter(|session| session.id.is_some());
-    let main = match (s.agent(), last) {
-        (Some(agent), _) => Some(format!("Go to {}", agent.tool.label())),
-        (None, Some(last)) => Some(format!("Continue in {}", last.tool.label())),
-        (None, None) => s.tools.first().map(|tool| format!("Start {}", tool.label())),
-    };
-    let mut buttons = row().w_full().items_center().gap(8.0).flex_wrap();
-    if let Some(main) = main {
-        buttons = buttons.child(button(&main, ButtonVariant::Contrast, App::resume, k).key("resume"));
-    }
-    if !s.tools.is_empty() {
-        let items = s.tools.iter().map(|&tool| {
-            let start = move |s: &mut App| {
-                s.open_select = None;
-                s.start_agent(tool);
-            };
-            MenuItem::new(tool.label()).key(format!("new-{}", tool.command())).on_select(start)
-        });
-        buttons = buttons.child(menu(s, NEW, "New session…", items, k).build(k, layer));
-    }
-    buttons = buttons.child(button("nvim", ButtonVariant::Outline, App::edit, k).key("edit"));
-    let shell = button("Terminal", ButtonVariant::Outline, App::open_terminal, k);
-    buttons = buttons.child(shell.key("open-terminal"));
-    if facts.git.as_ref().is_some_and(|g| g.page.is_some()) {
-        let page = button("Repository", ButtonVariant::Outline, App::browse, k);
-        buttons = buttons.child(page.key("browse"));
-    }
-    let mut actions = col().w_full().gap(8.0).child(buttons);
-    // What continuing brings back.
-    if let (None, Some(last)) = (s.agent(), last) {
-        let title = last.base_title().unwrap_or("untitled");
-        actions =
-            actions.child(small(&format!("Last session: {title}, {}", ago(Some(last.ended), s.now)), k));
-    }
-    actions
-}
-
-/// A button that opens a menu.
-fn menu(s: &App, key: &'static str, label: &str, items: impl IntoIterator<Item = MenuItem>, k: &Kit) -> Menu {
-    let open = s.open_select == Some(key);
-    let trigger = Button::new(label)
-        .variant(ButtonVariant::Outline)
-        .control_size(ControlSize::Regular)
-        .expanded(open)
-        .on_press(move |s: &mut App| s.open_select = (s.open_select != Some(key)).then_some(key))
-        .build(k);
-    let menu = Menu::new(key).trigger(trigger).open(open).on_close(|s: &mut App| s.open_select = None);
-    items.into_iter().fold(menu, Menu::item)
 }
 
 pub fn section(title: &str, content: Vec<El>, k: &Kit) -> El {

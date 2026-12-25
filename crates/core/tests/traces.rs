@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use sidestack_core::agents::{self, Agent, State};
 use sidestack_core::arrangement::{Arrangement, Section};
 use sidestack_core::config::{Day, Provider, Reminder};
-use sidestack_core::describe::timeline;
+use sidestack_core::describe::{Topic, signs, timeline};
 use sidestack_core::git::{Commit, Git};
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::review::{Left, Review};
@@ -314,6 +314,51 @@ fn git_facts_cover_new_repositories_renames_and_unpushed_commits() {
     let git = read();
     assert_eq!((git.has_remote, git.unpushed, git.ahead, git.branches), (true, 1, 0, 2));
     assert_eq!(git.changed, [PathBuf::from("new name.txt")]);
+}
+
+#[test]
+fn a_project_has_signs_only_for_what_there_is_to_tell() {
+    let world = World::new();
+    let file = world.write("Projects/personal/app/a.txt", "a");
+    let dir = file.parent().unwrap();
+    let signs = || -> Vec<(Topic, usize, String)> {
+        signs(&world.facts("personal/app")).into_iter().map(|s| (s.about, s.count, s.words)).collect()
+    };
+    assert_eq!(signs(), [(Topic::NoGit, 0, "Not under git.".into())]);
+
+    run_git(dir, &["init", "-qb", "main"]);
+    run_git(dir, &["add", "."]);
+    run_git(dir, &["commit", "-qm", "First"]);
+    let alone = "On main, nothing uncommitted, no remote.".to_owned();
+    assert_eq!(signs(), [(Topic::Repository, 0, alone), (Topic::NoRemote, 0, "No remote.".into())]);
+
+    let remote = world.dir.path().join("remote.git");
+    run_git(dir, &["init", "-q", "--bare", remote.to_str().unwrap()]);
+    run_git(dir, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    run_git(dir, &["push", "-qu", "origin", "main"]);
+    let pushed = "On main, nothing uncommitted, everything pushed as of the last fetch.".to_owned();
+    assert_eq!(signs(), [(Topic::Repository, 0, pushed)]);
+
+    // One commit only on the remote, one only here, one change put aside and one not.
+    run_git(dir, &["commit", "-qm", "Theirs", "--allow-empty"]);
+    run_git(dir, &["push", "-q"]);
+    run_git(dir, &["reset", "-q", "--hard", "HEAD~1"]);
+    run_git(dir, &["commit", "-qm", "Ours", "--allow-empty"]);
+    fs::write(&file, "b").unwrap();
+    run_git(dir, &["stash", "-q"]);
+    fs::write(&file, "c").unwrap();
+    let all = "On main, 1 changed file, 1 stashed, 1 commit not on a remote as of the last fetch, \
+               1 behind origin/main.";
+    assert_eq!(
+        signs(),
+        [
+            (Topic::Repository, 0, all.into()),
+            (Topic::Changed, 1, "1 changed file.".into()),
+            (Topic::Stashed, 1, "1 stashed.".into()),
+            (Topic::Behind, 1, "1 behind origin/main.".into()),
+            (Topic::Unpushed, 1, "1 commit not on a remote as of the last fetch.".into()),
+        ],
+    );
 }
 
 #[test]

@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use jiff::tz::TimeZone;
 use rune::{El, Tx, col, el, row};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, MissingImage, SegmentedControl, Spinner,
+    Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, MissingImage, SegmentedControl,
+    SegmentedMetrics, Spinner,
 };
 use sidestack_core::describe::{Stint, age, timeline};
 use sidestack_core::docs::{Part, Plan};
@@ -79,7 +80,13 @@ pub fn bar(s: &App, facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
     let tabs = of(s, facts);
     let labels: Vec<&str> = tabs.iter().map(Tab::label).collect();
     let selected = tabs.iter().position(|tab| tab == shown);
-    let mut bar = SegmentedControl::new(&labels, selected).as_tabs().fit().label("Project").key("tabs");
+    // Each as wide as its label: as wide as the longest, they wouldn't all fit next to the icons.
+    let mut k = k.clone();
+    k.segments_fit_labels = true;
+    let padding = 2.0 * SegmentedMetrics::kit(&k).padding_x;
+    let widths = labels.iter().map(|label| rune::text::measure(label, &[], k.ty.ui, None).0 + padding);
+    let bar = SegmentedControl::new(&labels, selected).as_tabs().width(Some(widths.sum()));
+    let mut bar = bar.scrolls(true).label("Project").key("tabs");
     for (i, tab) in tabs.iter().enumerate() {
         bar = bar.segment_key(i, format!("tab-{}", tab.id()));
     }
@@ -88,7 +95,8 @@ pub fn bar(s: &App, facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
             s.show_tab(tab);
         }
     });
-    (tabs.len() > 1).then(|| row().w_full().child(bar.build(k)))
+    // In a small window they scroll.
+    (tabs.len() > 1).then(|| bar.build(&k).shrink().min_w(0.0))
 }
 
 /// Everything but the terminal.

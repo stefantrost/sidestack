@@ -103,14 +103,11 @@ pub fn risks(facts: &Facts) -> Vec<String> {
 /// The project's folder and repository, one sentence per line.
 pub fn state(facts: &Facts) -> Vec<String> {
     let mut lines = Vec::new();
-    match (&facts.git, facts.status) {
-        (Some(git), _) => lines.push(repository(git)),
-        (None, Status::Gone) => lines.push("The folder no longer exists.".into()),
-        (None, Status::Empty) => lines.push("The folder is empty.".into()),
-        (None, _) if facts.problems.is_empty() => lines.push("Not under git.".into()),
-        (None, _) => {}
+    match &facts.git {
+        Some(git) => lines.push(repository(git)),
+        None => lines.extend(nothing_inside(facts).or(no_git(facts)).map(String::from)),
     }
-    lines.extend(facts.problems.iter().map(|p| format!("Problem: {p}")));
+    lines.extend(problems(facts));
     lines.extend(
         facts
             .plans
@@ -121,18 +118,105 @@ pub fn state(facts: &Facts) -> Vec<String> {
     lines
 }
 
+/// The project's folder, and what is wrong with it.
+pub fn folder(facts: &Facts) -> String {
+    let path = facts.project.path.display();
+    nothing_inside(facts).map_or_else(|| path.to_string(), |why| format!("{path}\n{why}"))
+}
+
+/// Something about a project that an icon can stand for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sign {
+    pub about: Topic,
+    /// Belongs beside the icon. Zero when there is nothing to count.
+    pub count: usize,
+    pub words: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    /// The branch, and in words all else about the repository.
+    Repository,
+    Changed,
+    Stashed,
+    Behind,
+    Unpushed,
+    NoRemote,
+    NoGit,
+    Problem,
+}
+
+/// The project's repository first, then only what there is to tell about it.
+pub fn signs(facts: &Facts) -> Vec<Sign> {
+    let mut signs = Vec::new();
+    let mut add = |about, count, words| signs.push(Sign { about, count, words });
+    if let Some(git) = &facts.git {
+        add(Topic::Repository, 0, repository(git));
+        if !git.changed.is_empty() {
+            add(Topic::Changed, git.changed.len(), changed(git) + ".");
+        }
+        if git.stashes > 0 {
+            add(Topic::Stashed, git.stashes as usize, stashed(git) + ".");
+        }
+        if git.behind > 0 {
+            add(Topic::Behind, git.behind as usize, behind(git) + ".");
+        }
+        if !git.has_remote {
+            add(Topic::NoRemote, 0, "No remote.".into());
+        } else if git.unpushed > 0 {
+            add(Topic::Unpushed, git.unpushed as usize, unpushed(git) + ".");
+        }
+    } else if let Some(why) = no_git(facts) {
+        add(Topic::NoGit, 0, why.into());
+    }
+    if !facts.problems.is_empty() {
+        add(Topic::Problem, facts.problems.len(), problems(facts).collect::<Vec<_>>().join("\n"));
+    }
+    signs
+}
+
+fn nothing_inside(facts: &Facts) -> Option<&'static str> {
+    match facts.status {
+        Status::Gone => Some("The folder no longer exists."),
+        Status::Empty => Some("The folder is empty."),
+        _ => None,
+    }
+}
+
+/// Not said when there is nothing git could keep, or when it can't be known.
+fn no_git(facts: &Facts) -> Option<&'static str> {
+    let known = facts.problems.is_empty() && nothing_inside(facts).is_none();
+    (facts.git.is_none() && known).then_some("Not under git.")
+}
+
+fn problems(facts: &Facts) -> impl Iterator<Item = String> {
+    facts.problems.iter().map(|problem| format!("Problem: {problem}"))
+}
+
+fn changed(git: &Git) -> String {
+    count(git.changed.len(), "changed file")
+}
+
+fn stashed(git: &Git) -> String {
+    format!("{} stashed", git.stashes)
+}
+
+fn unpushed(git: &Git) -> String {
+    format!("{} not on a remote as of the last fetch", count(git.unpushed as usize, "commit"))
+}
+
+fn behind(git: &Git) -> String {
+    format!("{} behind {}", git.behind, git.upstream.as_deref().unwrap_or("upstream"))
+}
+
 fn repository(git: &Git) -> String {
     let mut parts = vec![match &git.branch {
         Some(branch) => format!("On {branch}"),
         None => "Detached HEAD".into(),
     }];
-    parts.push(match git.changed.len() {
-        0 => "nothing uncommitted".into(),
-        1 => "1 changed file".into(),
-        n => format!("{n} changed files"),
-    });
+    parts.push(if git.changed.is_empty() { "nothing uncommitted".into() } else { changed(git) });
     if git.stashes > 0 {
-        parts.push(format!("{} stashed", git.stashes));
+        parts.push(stashed(git));
     }
     if git.branches > 1 {
         parts.push(format!("{} branches", git.branches));
@@ -140,11 +224,10 @@ fn repository(git: &Git) -> String {
     parts.push(match (git.has_remote, git.unpushed) {
         (false, _) => "no remote".into(),
         (true, 0) => "everything pushed as of the last fetch".into(),
-        (true, 1) => "1 commit not on a remote as of the last fetch".into(),
-        (true, n) => format!("{n} commits not on a remote as of the last fetch"),
+        (true, _) => unpushed(git),
     });
     if git.behind > 0 {
-        parts.push(format!("{} behind {}", git.behind, git.upstream.as_deref().unwrap_or("upstream")));
+        parts.push(behind(git));
     }
     parts.join(", ") + "."
 }

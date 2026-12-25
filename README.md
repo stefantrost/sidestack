@@ -36,6 +36,13 @@ The command shows the most important in a terminal:
 In the window, ⌘R reads your projects again. It also does that when you switch back to it, and within seconds of a new commit
 or changed files in the project on screen.
 
+The top bar has the project's name, its tabs, and icons for where it stands: its folder, the branch, and what there is to tell,
+such as changed files or commits that aren't pushed. Point at one to read more. A click on the folder copies its path. The round
+icon goes to the project's agent, continues its last session or starts one.
+
+The **Project** menu in the menu bar does the same with ⌘↩. It also starts a new session with any agent you have, opens nvim (⌘E)
+or a shell (⌘T) in the project, and its repository's page (⇧⌘R).
+
 Each project opens on its README. If it has none, **Write a README** has an LLM write one from the project's files and commits.
 It is a new file that isn't committed, so you can change it first.
 

@@ -91,12 +91,17 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       Needs the commands and their results from the transcript, which `read` in `crates/core/src/sessions.rs` goes through.
       To find out first: how to tell that a command is a check, and that it failed, in each agent's transcripts. Files changed
       by commands aren't known, so "not run since" must not claim more than that.
+- [ ] Reach the Project menu on Linux
+      Continue, New Session, nvim, Terminal and the repository page are only in the menu bar, which GNOME doesn't show. Rune can
+      draw one in the window: `native_menu_bar` in `rune_kit`. Its keys use Ctrl there, which the terminal needs.
 
 ## To try
 
 Only the user can do these.
 
 - [ ] The tabs of a project, above all Plan: is anything missing or in the way?
+- [ ] The top bar: are the icons clear without pointing at them?
+- [ ] The Project menu in the menu bar and its keys: ⌘↩, ⌘E, ⌘T and ⇧⌘R. Also with the window closed, which should come back
 - [ ] The terminal with a real agent for a day, and through an update of Sidestack
 - [ ] A new project in another folder, chosen in the system's folder window
 - [ ] Sorting tickets in a real project

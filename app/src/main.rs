@@ -1,6 +1,7 @@
 mod commit;
 mod details;
 mod ideas;
+mod menu;
 mod new_project;
 mod outside;
 mod placement;
@@ -11,11 +12,12 @@ mod state;
 mod tabs;
 mod terminal;
 mod tickets;
+mod top_bar;
 mod tray;
 mod view;
 mod welcome;
 
-use rune::{AppSpec, Chrome, Ime, KeyEvent, MenuItem, Shortcut, Tx};
+use rune::{AppSpec, Chrome, Ime, KeyEvent, Tx};
 use rune_kit::shell;
 use sidestack_core::Sidestack;
 
@@ -39,26 +41,15 @@ fn app(state: App) -> rune::App<App> {
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 17.0)), drag_regions: true };
     let outbox = state.outbox();
     let placement = state.placement;
-    let with_key = |item: MenuItem<App>, key: &str| match key.parse::<Shortcut>() {
-        Ok(shortcut) => item.key_equivalent(shortcut),
-        Err(_) => item,
-    };
-    let refresh = with_key(MenuItem::new("Refresh", |s: &mut App, _| s.scan()).menu("View"), "mod+r");
-    let split = MenuItem::new("Show or Hide Terminal", |s: &mut App, _| s.toggle_split(s.split.side));
-    let split = with_key(split.menu("View"), "mod+j");
-    let settings = with_key(MenuItem::new("Settings…", |s: &mut App, _| s.show_settings()), "mod+,");
     let spec = AppSpec {
         setup: Some(App::start),
         poll: Some(App::poll),
         on_key: Some(on_key),
         ..AppSpec::new("Sidestack", (1040.0, 680.0), || unreachable!("started with a state"), view::view)
     };
-    let app = spec
-        .with_state(state)
-        .chrome(chrome)
-        .menu_item(settings)
-        .menu_item(refresh)
-        .menu_item(split)
+    let app = spec.with_state(state).chrome(chrome);
+    let app = menu::items(&menu::Shown::default()).into_iter().fold(app, |app, item| app.menu_item(item));
+    let app = app
         // The icon in the top bar stays when the window is closed.
         .keep_running()
         .release_gpu_when_closed()
@@ -91,6 +82,8 @@ fn main() {
     let drawing = std::env::args().any(|arg| arg == "--snap");
     let outside = Outside::real();
     let app = app(App::new(sidestack, if drawing { Outside { notify: None, ..outside } } else { outside }));
+    let handle = app.handle();
+    app.handle().update(|s, _| s.control(handle));
     if !drawing {
         let clicked = app.handle();
         rune_notify::on_click(move |click| {
@@ -99,9 +92,8 @@ fn main() {
             }
             clicked.open();
         });
-        let handle = app.handle();
-        match tray::new(handle.clone()) {
-            Ok(tray) => app.handle().update(|s, _| s.attach(tray, handle)),
+        match tray::new(app.handle()) {
+            Ok(tray) => app.handle().update(|s, _| s.attach(tray)),
             Err(e) => eprintln!("sidestack: no icon in the top bar: {e}"),
         }
     }
@@ -120,7 +112,7 @@ mod tests {
     use std::{fs, thread};
 
     use anyhow::Result;
-    use rune::{Env, Key, Mods, Runtime, TrayItem};
+    use rune::{Env, Key, MenuItem, Mods, Runtime, TrayItem};
     use serde_json::{Value, json};
     use sidestack_core::Config;
     use sidestack_core::agents::{Agent, State};
@@ -248,15 +240,30 @@ mod tests {
             self.rt.frame(1.0 / 60.0);
         }
 
-        /// Chooses from a menu, up to its end: while it fades out, the page can't be read.
-        fn choose_and_open(&mut self, menu: &str, item: &str) -> (String, Option<String>) {
-            self.click(&format!("{menu}-trigger"));
-            let opened = self.click_and_open(item);
-            for _ in 0..60 {
-                self.rt.frame(1.0 / 60.0);
+        /// The items of the menu bar that can be chosen now, by id, with their titles.
+        fn menu_bar(&self) -> Vec<(String, MenuItem<App>)> {
+            fn add(items: &[MenuItem<App>], all: &mut Vec<(String, MenuItem<App>)>) {
+                for item in items.iter().filter(|item| item.is_enabled()) {
+                    match item.children() {
+                        Some(children) => add(children, all),
+                        None => all.push((item.item_id().to_owned(), item.clone())),
+                    }
+                }
             }
-            assert!(self.rt.find(item).is_none(), "{menu} is still open");
-            opened
+            let mut all = Vec::new();
+            add(&menu::items(&menu::Shown::of(&self.rt.state)), &mut all);
+            all
+        }
+
+        /// The title of an item in the menu bar, when it can be chosen.
+        fn offers(&self, id: &str) -> Option<String> {
+            self.menu_bar().into_iter().find(|(item, _)| item == id).map(|(_, item)| item.title().to_owned())
+        }
+
+        fn pick(&mut self, id: &str) {
+            let (_, item) = self.menu_bar().into_iter().find(|(item, _)| item == id).expect(id);
+            self.rt.update(move |s, tx| assert!(item.invoke(s, tx)));
+            self.rt.frame(1.0 / 60.0);
         }
 
         /// What this window opened, with folders below its home.
@@ -274,13 +281,21 @@ mod tests {
             Some(format!("{command} {flag} '{}'", self.home.path().join("data/ticket-rules.md").display()))
         }
 
-        /// The folder and command that a click opened, once the window shows them in its terminal.
         fn click_and_open(&mut self, key: &str) -> (String, Option<String>) {
+            self.opens(key, |window| window.click(key))
+        }
+
+        fn pick_and_open(&mut self, id: &str) -> (String, Option<String>) {
+            self.opens(id, |window| window.pick(id))
+        }
+
+        /// The folder and command that `act` opened, once the window shows them in its terminal.
+        fn opens(&mut self, what: &str, act: impl FnOnce(&mut Window)) -> (String, Option<String>) {
             let before = self.opened().len();
-            self.click(key);
+            act(self);
             let start = Instant::now();
             while self.opened().len() == before {
-                assert!(start.elapsed() < Duration::from_secs(20), "{key} opened nothing");
+                assert!(start.elapsed() < Duration::from_secs(20), "{what} opened nothing");
                 thread::sleep(Duration::from_millis(5));
             }
             let (session, folder, command) = self.opened().pop().unwrap();
@@ -491,10 +506,53 @@ mod tests {
         let mut window = Window::open(REPLY, RECORD);
         window.click("personal/zeta");
         let zeta = || "Projects/personal/zeta".to_owned();
-        assert_eq!(window.click_and_open("open-terminal"), (zeta(), None));
+        assert_eq!(window.pick_and_open("open-terminal"), (zeta(), None));
         assert!(window.rt.state.tab == tabs::Tab::Terminal);
-        assert_eq!(window.click_and_open("edit"), (zeta(), Some("nvim .".into())));
-        assert!(window.rt.find("browse").is_none(), "without a remote there is no page");
+        assert_eq!(window.pick_and_open("edit"), (zeta(), Some("nvim .".into())));
+        assert_eq!(window.offers("browse"), None, "without a remote there is no page");
+        window.click("ideas");
+        for item in ["resume", "new-omp", "open-terminal", "edit"] {
+            assert_eq!(window.offers(item), None, "{item} needs a project");
+        }
+    }
+
+    #[test]
+    fn the_top_bar_tells_where_a_project_stands() {
+        let mut window = Window::open(REPLY, RECORD);
+        window.click("personal/zeta");
+        assert!(window.rt.find("no-git").is_some() && window.shows("Not under git."));
+        assert!(window.rt.find("repository").is_none());
+
+        let zeta = window.home.path().join("Projects/personal/zeta");
+        let git = |args: &[&str]| {
+            let identity =
+                ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            let git = Command::new("git").args(identity).args(args).current_dir(&zeta).output().unwrap();
+            assert!(git.status.success(), "git {args:?}");
+        };
+        git(&["init", "-qb", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "First"]);
+        window.rt.state.scan();
+        window.until("the repository", |s| s.project().is_some_and(|facts| facts.git.is_some()));
+        assert!(window.shows("On main, nothing uncommitted, no remote."));
+        assert!(window.rt.find("no-remote").is_some() && window.rt.find("no-git").is_none());
+        assert!(window.rt.find("changed").is_none(), "nothing to tell needs no icon");
+        fs::write(zeta.join("a.txt"), "").unwrap();
+        window.rt.state.scan();
+        window.until("the change", |s| {
+            s.project().is_some_and(|facts| facts.git.as_ref().is_some_and(|git| !git.changed.is_empty()))
+        });
+        assert!(window.rt.find("changed").is_some() && window.shows("1 changed file."));
+
+        window.click("path");
+        assert!(window.rt.state.path_copied.is_copied());
+        window.click("playground/alpha");
+        assert!(!window.rt.state.path_copied.is_copied(), "that was the other project's");
+
+        fs::remove_dir_all(&zeta).unwrap();
+        window.click("ideas");
+        assert!(window.rt.find("path").is_none() && window.rt.find("tabs").is_none());
     }
 
     #[test]
@@ -505,9 +563,9 @@ mod tests {
         assert!(window.shows("Start omp") && window.rt.find("tab-history").is_none());
         let omp = (alpha(), window.with_rules("omp", "--append-system-prompt"));
         assert_eq!(window.click_and_open("resume"), omp);
-        assert_eq!(window.choose_and_open("new-session", "new-omp"), omp);
+        assert_eq!(window.pick_and_open("new-omp"), omp);
         let hermes = (alpha(), Some("hermes".into()));
-        assert_eq!(window.choose_and_open("new-session", "new-hermes"), hermes);
+        assert_eq!(window.pick_and_open("new-hermes"), hermes);
 
         let home = window.home.path().to_owned();
         let cwd = home.join("Projects/playground/alpha/sub");
@@ -522,16 +580,19 @@ mod tests {
         fs::write(&transcript, format!("{}\n{}\n", line("user"), line("assistant"))).unwrap();
         window.rt.state.scan();
         window.until("the session", |s| s.project().is_some_and(|f| !f.sessions.is_empty()));
-        assert!(window.shows("Continue in Claude Code"));
+        assert!(window.shows("Continue in Claude Code") && window.shows("Last session: "));
+        assert_eq!(window.offers("resume").as_deref(), Some("Continue in Claude Code"));
         let resume = window.with_rules("claude --resume 11aa-22", "--append-system-prompt-file");
         let resume = (alpha() + "/sub", resume);
         assert_eq!(window.click_and_open("resume"), resume);
+        assert_eq!(window.pick_and_open("resume"), resume);
 
         fs::create_dir_all(home.join("data")).unwrap();
         fs::write(home.join("data/agent"), "").unwrap();
         window.rt.state.scan();
         window.until("the agent", |s| !s.agents.is_empty());
         assert!(window.shows("Go to Claude Code"));
+        assert_eq!(window.offers("resume").as_deref(), Some("Go to Claude Code"));
         assert_eq!(window.click_and_open("resume"), ("data".into(), Some("go to".into())));
         // The agent runs in another folder, so the session isn't the one it has open.
         window.click("tab-history");
@@ -988,7 +1049,7 @@ mod tests {
         window.rt.state.scan();
         window.until("the missing plan", |s| s.project().is_some_and(|f| f.plans.is_empty()));
         assert!(window.rt.find("new-ticket").is_some(), "there is a place for the first ticket");
-        assert!(window.rt.find("open-terminal").is_some());
+        assert!(window.offers("open-terminal").is_some());
     }
 
     #[test]
@@ -1298,7 +1359,7 @@ mod tests {
     fn a_terminal_that_does_not_open_is_reported() {
         let mut window =
             Window::open(REPLY, Outside { open: |_, _, _| Err(anyhow::anyhow!("no such app")), ..RECORD });
-        window.click("open-terminal");
+        window.pick("open-terminal");
         window.until("the error", |s| s.error.is_some());
         assert!(window.shows("no such app"));
     }
@@ -1341,7 +1402,8 @@ mod tests {
         print(&mut window, r"\033[99;1Hlast line");
         window.wait("the last line", |w| w.prints("last line"));
         let (_, y) = caret(&window).unwrap();
-        assert!((460.0..500.0).contains(&y), "the terminal has its new size: {y}");
+        // Up to a row of 17 stays empty below it.
+        assert!((450.0..500.0).contains(&y), "the terminal has its new size: {y}");
         assert_eq!(window.rt.stats.rebuilds, views, "{:?}", window.rt.retained_stats());
     }
 
@@ -1367,7 +1429,7 @@ mod tests {
         assert!(window.rt.state.tab == tabs::Tab::Plan, "the arrow stays out of the tabs");
 
         // So has the button of a menu, once the menu is closed.
-        window.click("new-session-trigger");
+        window.click("add-trigger");
         window.settle();
         window.press(Key::Escape);
         write(&mut window, "c d");

@@ -117,11 +117,17 @@ impl World {
         assert!(Command::new("/usr/bin/sqlite3").arg(file).arg(sql).status().unwrap().success());
     }
 
-    /// Starts the app and clicks `keys` in turn, each once it is on screen.
+    /// Starts the app and clicks `keys` in turn, each once it is on screen. What starts with `menu:` is an
+    /// item of the menu bar.
     fn click(&self, keys: &[&str]) -> Running {
-        let steps = keys.iter().enumerate();
-        let steps = steps.map(|(i, key)| json!({"t": 1.0 + i as f64 * 0.5, "key": key, "wait_s": 20}));
-        self.play(steps.collect())
+        let step = |(i, key): (usize, &&str)| {
+            let time = 1.0 + i as f64 * 0.5;
+            match key.strip_prefix("menu:") {
+                Some(item) => json!({"t": time, "menu": item}),
+                None => json!({"t": time, "key": key, "wait_s": 20}),
+            }
+        };
+        self.play(keys.iter().enumerate().map(step).collect())
     }
 
     fn play(&self, steps: Vec<Value>) -> Running {
@@ -215,7 +221,7 @@ fn an_agent_never_used_in_the_project_can_be_started() {
     let world = World::new();
     let _server = Tmux(&world);
     world.claude_session("aa-1", 1);
-    let app = world.click(&["personal/app", "new-session-trigger", "new-hermes"]);
+    let app = world.click(&["personal/app", "menu:new-hermes"]);
     world.expect(app, &[world.in_app("hermes")]);
 }
 
@@ -253,7 +259,7 @@ fn a_readme_is_written_and_the_repository_page_opens() {
     let config = json!({"folders": ["~/Projects/personal"], "llm": llm});
     world.write(".config/sidestack/config.json", &config.to_string());
 
-    let app = world.click(&["personal/app", "write-readme", "doc", "browse"]);
+    let app = world.click(&["personal/app", "write-readme", "doc", "menu:browse"]);
     world.expect(app, &["open https://github.com/someone/app".into()]);
     assert_eq!(fs::read_to_string(readme).unwrap(), "# App\n\nSays hi.\n");
 }
@@ -291,7 +297,7 @@ fn an_agent_in_the_terminal_tab_outlives_the_app() {
         json!({"t": 3.0, "type": "type", "text": "it's ünïcode"}),
         json!({"t": 4.0, "type": "key", "name": "Enter"}),
         // tmux has the mouse here, and copies what is selected.
-        json!({"t": 5.0, "type": "drag", "x": 281, "y": 248, "dx": 33, "dy": 0}),
+        json!({"t": 5.0, "type": "drag", "x": 281, "y": 65, "dx": 33, "dy": 0}),
         json!({"t": 6.0, "type": "key", "name": "v", "cmd": true}),
         json!({"t": 6.5, "type": "key", "name": "Enter"}),
         json!({"t": 7.5, "type": "wheel", "x": 400, "y": 400, "dy": 100}),
@@ -313,15 +319,15 @@ fn an_agent_already_in_tmux_shows_in_the_tab_and_takes_the_mouse_and_clipboard()
     let claude = r#"printf '\033[2J\033[Hword https://a.dev/x'; read line; echo "got $line" >> "$HOME/calls"; read line"#;
     world.claude_in_tmux(claude, 0);
 
-    // The screen's first line is at y 255, a column is about 8 wide.
+    // The screen's first line is at y 65, a column is about 8 wide.
     let app = world.play(vec![
         json!({"t": 1.0, "key": "personal/app", "wait_s": 20}),
         json!({"t": 1.5, "key": "resume", "wait_s": 20}),
         json!({"t": 2.0, "type": "move", "key": "tab-terminal", "wait_s": 20}),
         json!({"t": 4.0, "hold": "cmd"}),
-        json!({"t": 4.2, "type": "click", "x": 370, "y": 255}),
+        json!({"t": 4.2, "type": "click", "x": 370, "y": 65}),
         json!({"t": 4.5, "hold": ""}),
-        json!({"t": 5.0, "type": "drag", "x": 281, "y": 255, "dx": 25, "dy": 0}),
+        json!({"t": 5.0, "type": "drag", "x": 281, "y": 65, "dx": 25, "dy": 0}),
         json!({"t": 5.7, "type": "key", "name": "c", "cmd": true}),
         json!({"t": 6.0, "type": "key", "name": "v", "cmd": true}),
         json!({"t": 6.5, "type": "ime", "commit": "é"}),
@@ -456,7 +462,7 @@ fn the_split_shows_each_projects_shell_next_to_its_page() {
         enter(12.0),
         // Text of the page can be copied while the terminal gets the keys.
         write(13.0, "echo "),
-        json!({"t": 13.5, "type": "triple-click", "key": "path"}),
+        json!({"t": 13.5, "type": "triple-click", "key": "doc"}),
         press(14.5, "c"),
         press(15.0, "v"),
         write(15.5, " >> ~/calls"),
@@ -475,8 +481,8 @@ fn the_split_shows_each_projects_shell_next_to_its_page() {
         write(25.5, "echo new$x >> ~/calls"),
         enter(26.5),
     ]);
-    let calls =
-        [app.clone(), other.display().to_string(), format!("back {app}"), app, "same".into(), "new".into()];
+    let back = format!("back {app}");
+    let calls = [app, other.display().to_string(), back, "App".into(), "same".into(), "new".into()];
     world.expect(window, &calls);
     let windows = tmux(&world, &["list-windows", "-a", "-F", "#{session_name}"]);
     let mut windows: Vec<_> = windows.lines().collect();

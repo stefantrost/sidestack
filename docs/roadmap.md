@@ -19,6 +19,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   page for each project.
 - Since 2026-12-25, a project opens on its README instead of a summary (decision 41). Where there is none, a button has Claude
   Sonnet 5.6 write one. Tried with stand-ins only, so nobody has seen yet how good one is.
+- Since 2026-12-25, the top bar holds the project's name, its tabs and icons for where it stands, and the buttons are in a menu
+  "Project" in the menu bar (decision 48). Tested end to end, but nobody has seen that menu open on a Mac yet, nor tried its keys.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates and reopens it.
 - The user tried the menus, the top bar icon, the settings and clicking a notification in the installed app:
@@ -126,7 +128,8 @@ there is a ticket for it.
 
 Planned behavior, told to the user:
 
-- One main button. An agent is running in the project: go to it, one that waits for the user first. Otherwise:
+- One main button, now the agent's icon in the top bar and the first item of the Project menu.
+  An agent is running in the project: go to it, one that waits for the user first. Otherwise:
   continue the newest session, in the folder and the tool it was started in. No session: start omp, or the
   first agent installed. Running agents are looked up again at the click.
 - A session whose transcript or folder is gone can't be continued, so the button starts a new one instead.
@@ -156,7 +159,7 @@ The user asked for tabs for the summary, the README and AGENTS.md. The agent pro
 user agreed to all five. Later the user dropped the summary (decision 41), so every project opens on its README. Other tabs
 are only there when they have something to show.
 
-- [x] The status and the buttons stay in place above the tabs, in one row when the window is wide enough
+- [x] The status and the tabs are in the top bar, the buttons in the menu bar (decision 48)
 - [x] README, or a button that has the LLM write one
 - [x] History: uncommitted files, then the sessions of each day with the commits they made, and those without a session.
       Only the latest 50 commits, also from branches that aren't merged. A button continues a session; this replaces the
@@ -182,7 +185,12 @@ Found out about transcripts (2026-12-25, omp 19.8.14, Claude Code 2.1):
 - omp writes a command down before it runs it. So a commit can be seen while its command has no result yet, and such a command
   counts for ten minutes (`UNANSWERED` in `sessions.rs`).
 
-Pointers: `app/src/tabs.rs` decides which tabs there are and draws them. `crates/core/src/readme.rs` writes a README, and
+Found out about the menu bar (2026-12-25): Rune replaces all of the app's items at once, so `app/src/menu.rs` makes all of them
+from what they depend on, and `poll` in `app/src/state.rs` sets them when that has changed. In scripts for the window,
+`{"menu": "edit"}` chooses an item by its id.
+
+Pointers: `app/src/top_bar.rs` draws the top bar, from `signs` in `crates/core/src/describe.rs`.
+`app/src/tabs.rs` decides which tabs there are and draws them. `crates/core/src/readme.rs` writes a README, and
 decides which files the LLM gets to see. `timeline` in `crates/core/src/describe.rs` makes the days of History, from what
 `digest` in `sessions.rs` notes of each transcript. `app/src/details.rs` draws a session. What it shows is put together in
 `crates/core/src/review.rs`, from what `recall` in `sessions.rs` reads again. `app/src/commit.rs` draws a commit, from what `show` in

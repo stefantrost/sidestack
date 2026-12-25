@@ -279,3 +279,18 @@ only of the tab, because code needs the room, and leads back to where the click 
   and above 32 MB the page says that the commit is too large.
 - "Open in nvim" on each file only opens it, for now (user). A file that is gone, isn't text or leads out of the project has no
   such button, for the reason in decision 36.
+
+## 48. Where a project stands is in the top bar, and what to do with it in the menu bar (user, 2026-12-25)
+The name, the tabs and an icon for each fact share the window's top bar, so the page begins with its text. It is the bar that was
+there: one inside the page would show the name twice, and next to the terminal it would be too narrow. The buttons are items of a
+menu "Project" in the Mac's menu bar, with keys. That changes decision 23: with a split, only the page scrolls.
+
+The user chose from proposals:
+
+- The folder and the branch are always there, the other icons only when there is something to tell, with the number beside them.
+  Pointing at one shows the sentence that was on the page.
+- The way back to work stays one click away: the icon for the agent goes to it, continues the last session or starts one. It is
+  there without an agent, too.
+
+Agent's choices: what is only on this computer has the color of a warning, as the menu of the icon in the system's top bar lists
+it. That a plan is frozen has no icon, because the Plan tab says it. In a small window the name goes first, then the tabs scroll.
