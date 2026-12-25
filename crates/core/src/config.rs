@@ -100,6 +100,9 @@ impl Default for Reminder {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Provider {
+    /// No summaries, until the user chooses one of the others.
+    #[serde(rename = "none")]
+    Nobody,
     /// Any OpenAI-compatible endpoint, such as LM Studio.
     Openai,
     /// The `claude` command with the user's own login. Always remote.
@@ -130,7 +133,7 @@ pub struct Llm {
 impl Default for Config {
     fn default() -> Config {
         Config {
-            folders: ["personal", "playground", "techscene"].map(|name| format!("~/Projects/{name}")).into(),
+            folders: Vec::new(),
             projects: Vec::new(),
             llm: Llm::default(),
             reminder: Reminder::default(),
@@ -142,7 +145,7 @@ impl Default for Config {
 impl Default for Llm {
     fn default() -> Llm {
         Llm {
-            provider: Provider::Openai,
+            provider: Provider::Nobody,
             model: "qwen/qwen3.6-35b-a3b".into(),
             base_url: "http://localhost:1234/v1".into(),
             reasoning_effort: Some("none".into()),
@@ -155,6 +158,11 @@ impl Default for Llm {
 }
 
 impl Config {
+    /// Whether the user has yet to say where their projects are.
+    pub fn has_no_places(&self) -> bool {
+        self.folders.is_empty() && self.projects.is_empty()
+    }
+
     pub fn load(file: &Path) -> Result<Config> {
         let text = match fs::read_to_string(file) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),

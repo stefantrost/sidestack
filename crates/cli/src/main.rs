@@ -60,6 +60,13 @@ fn run(args: &[String]) -> Result<String> {
     }
 
     let sidestack = Sidestack::load()?;
+    if sidestack.config.has_no_places() {
+        bail!(
+            "there is no folder to look for projects in yet. Choose one in the app, or list some as \
+             \"folders\" in {}",
+            sidestack.config_file().display()
+        );
+    }
     let all = sidestack.scan()?;
     let style = render::Style {
         color: io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),

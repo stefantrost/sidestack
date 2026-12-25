@@ -35,6 +35,8 @@ pub use config::Config;
 pub use facts::{Facts, Status};
 pub use project::{Places, Project};
 pub use summary::{Briefing, Stored};
+
+use config::Provider;
 use todo::{Change, Ticket};
 
 #[derive(Clone)]
@@ -158,17 +160,26 @@ impl Sidestack {
         agents::look(&self.home, agents)
     }
 
+    /// Whether the user has chosen someone to write summaries.
+    pub fn writes_briefings(&self) -> bool {
+        self.config.llm.provider != Provider::Nobody
+    }
+
     /// The stored briefing when nothing changed since, otherwise a new one from the LLM.
-    /// `None` when the project has nothing to summarize.
+    /// `None` when the project has nothing to summarize, or nobody is to do it.
     pub fn briefing(&self, facts: &Facts, refresh: bool) -> Result<Option<Briefing>> {
         match self.stored_briefing(facts)? {
             Some(Stored { briefing, current: true }) if !refresh => Ok(Some(briefing)),
+            _ if !refresh && !self.writes_briefings() => Ok(None),
             _ => summary::write(&self.config.llm, &self.data, facts),
         }
     }
 
-    /// The last briefing, even when it is out of date.
+    /// The last briefing, even when it is out of date. `None` when nobody would renew it.
     pub fn stored_briefing(&self, facts: &Facts) -> Result<Option<Stored>> {
+        if !self.writes_briefings() {
+            return Ok(None);
+        }
         summary::stored(&self.config.llm, &self.data, facts)
     }
 }

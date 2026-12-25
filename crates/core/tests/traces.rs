@@ -29,7 +29,10 @@ impl World {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().to_owned();
         fs::create_dir_all(home.join("Projects")).unwrap();
-        let sidestack = Sidestack::new(Config::default(), home.clone(), home.join("data"));
+        let folders = ["~/Projects/personal", "~/Projects/playground", "~/Projects/techscene"];
+        let config = json!({"folders": folders, "llm": {"provider": "openai"}});
+        let sidestack =
+            Sidestack::new(serde_json::from_value(config).unwrap(), home.clone(), home.join("data"));
         World { dir, sidestack }
     }
 
@@ -159,6 +162,7 @@ fn a_new_project_is_an_empty_folder_and_shows_up_wherever_it_is() {
     let world = World::new();
     let home = world.dir.path();
     let file = world.write("Projects/personal/app/a.txt", "a");
+    world.write(".config/sidestack/config.json", r#"{"folders": ["~/Projects/personal"]}"#);
     let personal = home.join("Projects/personal");
     let (same, key) = world.sidestack.create_project(&personal, " my idea ").unwrap();
     assert_eq!((key.as_str(), same.config.projects.len()), ("personal/my idea", 0));
@@ -952,6 +956,13 @@ fn claude_writes_briefings_only_when_allowed_and_its_errors_are_reported() {
     assert!(error.contains("Please log in"), "{error}");
     world.sidestack.config.llm.command = "/missing/claude".into();
     assert!(world.sidestack.briefing(&facts, true).is_err());
+
+    assert!(world.sidestack.stored_briefing(&facts).unwrap().is_some());
+    world.sidestack.config.llm.provider = Provider::Nobody;
+    assert!(world.sidestack.stored_briefing(&facts).unwrap().is_none(), "it would only get older");
+    assert!(world.sidestack.briefing(&facts, false).unwrap().is_none());
+    let error = world.sidestack.briefing(&facts, true).unwrap_err().to_string();
+    assert!(error.contains("nobody"), "{error}");
 }
 
 #[test]

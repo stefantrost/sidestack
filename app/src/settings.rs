@@ -18,6 +18,7 @@ pub const WRITER: &str = "writer";
 
 const CLAUDE: &str = "claude";
 const LOCAL: &str = "local";
+const NOBODY: &str = "nobody";
 const CLAUDE_MODEL: &str = "claude-sonnet-5-6";
 
 pub fn window() -> SharedWindowSpec<App> {
@@ -112,42 +113,55 @@ fn general(s: &App, k: &Kit) -> El {
     section.child(line("Start at login", toggle.build(k), k))
 }
 
-fn summaries(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
+pub fn summaries(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
     let llm = &config.llm;
-    let claude = llm.provider == Provider::ClaudeCode;
     // The model in use, or the one a switch would bring.
-    let claude_model = if claude { llm.model.as_str() } else { CLAUDE_MODEL };
+    let claude_model = if llm.provider == Provider::ClaudeCode { &llm.model } else { CLAUDE_MODEL };
     let options = vec![
         SelectOption::new(CLAUDE, format!("Claude ({claude_model})")),
         SelectOption::new(LOCAL, "Local model"),
+        SelectOption::new(NOBODY, "Nobody"),
     ];
-    let writer =
-        select(s, WRITER, "Summaries by", options, if claude { CLAUDE } else { LOCAL }, 240.0, |s, id| {
-            s.change_settings(writer_changes(id == CLAUDE));
-        });
-    let about = if claude {
-        "When you ask for a summary, session excerpts, commit messages, file names, plans and docs go to \
-         Anthropic. It uses your Claude Code login."
-            .to_owned()
-    } else {
-        format!(
-            "{} at {}. Nothing leaves this computer unless the config file allows it.",
-            llm.model, llm.base_url
-        )
+    let (current, about) = match llm.provider {
+        Provider::ClaudeCode => (
+            CLAUDE,
+            "When you ask for a summary, session excerpts, commit messages, file names, plans and docs go to \
+             Anthropic. It uses your Claude Code login."
+                .to_owned(),
+        ),
+        Provider::Openai => (
+            LOCAL,
+            format!(
+                "{} at {}. To use another one, change {}. Nothing leaves this computer unless that file \
+                 allows it.",
+                llm.model,
+                llm.base_url,
+                s.config_file()
+            ),
+        ),
+        Provider::Nobody => (
+            NOBODY,
+            "Claude or a model on this computer can write what a project's state is and what's next. Without \
+             them, you see its commits, sessions and plans."
+                .to_owned(),
+        ),
     };
+    let writer = select(s, WRITER, "Summaries by", options, current, 240.0, |s, id| {
+        s.change_settings(writer_changes(id));
+    });
     section("Summaries", k).child(line("Written by", writer.build(k, layer), k)).child(note(&about, k))
 }
 
-fn writer_changes(claude: bool) -> Value {
-    if claude {
-        json!({"llm": {"provider": "claude-code", "model": CLAUDE_MODEL, "allow_remote": true}})
-    } else {
-        // Back to the defaults for the local model. Permission to send data doesn't carry over.
-        json!({"llm": {"provider": null, "model": null, "allow_remote": null}})
+fn writer_changes(writer: &str) -> Value {
+    // Permission to send data doesn't carry over from Claude to the others.
+    match writer {
+        CLAUDE => json!({"llm": {"provider": "claude-code", "model": CLAUDE_MODEL, "allow_remote": true}}),
+        LOCAL => json!({"llm": {"provider": "openai", "model": null, "allow_remote": null}}),
+        _ => json!({"llm": {"provider": null, "model": null, "allow_remote": null}}),
     }
 }
 
-fn folders(s: &App, config: &Config, k: &Kit) -> El {
+pub fn folders(s: &App, config: &Config, k: &Kit) -> El {
     let about = "Sidestack only reads what is in these folders, and agent sessions from there. Removing one \
                  changes nothing in it.";
     let mut section = section("Projects", k).child(note(about, k));

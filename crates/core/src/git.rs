@@ -1,11 +1,14 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::text;
+use crate::{terminals, text};
+
+pub const MISSING: &str = "git isn't installed. Get it with `xcode-select --install`.";
 
 /// How many of the latest commits are read.
 pub const COMMITS: usize = 50;
@@ -43,6 +46,9 @@ pub struct Commit {
 pub fn read(dir: &Path) -> Result<Option<Git>> {
     if !dir.join(".git").exists() {
         return Ok(None);
+    }
+    if !is_installed() {
+        bail!(MISSING);
     }
     let mut git = Git::default();
     let status = run(dir, &["status", "--porcelain=v2", "--branch", "--show-stash", "-z"])?;
@@ -140,6 +146,21 @@ fn parse_status(status: &str, git: &mut Git) -> bool {
         git.changed.extend(path.map(PathBuf::from));
     }
     unborn
+}
+
+/// A Mac without Apple's developer tools has a `git` too, but that one only opens a window that offers
+/// to install them, at every call.
+pub fn is_installed() -> bool {
+    static KNOWN: Mutex<bool> = Mutex::new(false);
+    let Ok(mut known) = KNOWN.lock() else { return true };
+    if !*known {
+        let tools = || Command::new("xcode-select").arg("-p").output().is_ok_and(|out| out.status.success());
+        *known = match terminals::find("git") {
+            Some(git) if cfg!(target_os = "macos") && git == Path::new("/usr/bin/git") => tools(),
+            git => git.is_some(),
+        };
+    }
+    *known
 }
 
 fn parse_time(seconds: &str) -> Result<Timestamp> {

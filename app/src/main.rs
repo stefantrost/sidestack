@@ -11,6 +11,7 @@ mod terminal;
 mod tickets;
 mod tray;
 mod view;
+mod welcome;
 
 use rune::{AppSpec, Chrome, Ime, KeyEvent, MenuItem, Shortcut, Tx};
 use rune_kit::shell;
@@ -139,6 +140,7 @@ mod tests {
     /// An agent runs in alpha while the data folder has a file `agent`.
     const RECORD: Outside = Outside {
         tools: || vec![Tool::Omp, Tool::Hermes],
+        missing: Vec::new,
         open: |_, dir, command| record(dir, command),
         // The user's own tmux stays out of this.
         attach: |_| vec!["/bin/cat".into()],
@@ -184,8 +186,9 @@ mod tests {
             let command = write("claude", &format!("#!/bin/sh\ncat > /dev/null\n{claude}\n"));
             fs::set_permissions(&command, fs::Permissions::from_mode(0o755)).unwrap();
             let llm = json!({"provider": "claude-code", "command": command, "allow_remote": true});
-            let config = write(".config/sidestack/config.json", &json!({"llm": llm}).to_string());
-            let config = Config::load(&config).unwrap();
+            let folders = ["~/Projects/personal", "~/Projects/playground"];
+            let config = json!({"folders": folders, "llm": llm}).to_string();
+            let config = Config::load(&write(".config/sidestack/config.json", &config)).unwrap();
             let sidestack = Sidestack::new(config, home.path().into(), home.path().join("data"));
             let env = Env { system_dark: true, scale: 2.0 };
             let rt = app(App::new(Ok(sidestack), outside)).headless_runtime((1040.0, 680.0), env);
@@ -347,6 +350,36 @@ mod tests {
         window.rt.state.scan();
         window.until("the change", |s| s.stored.values().any(|b| !b.current));
         assert!(window.shows("The project changed since this summary.") && window.shows("Half done."));
+    }
+
+    #[test]
+    fn the_first_start_asks_where_the_projects_are() {
+        let mut window = Window::open(REPLY, RECORD);
+        let home = window.home.path().to_owned();
+        fs::remove_file(home.join(".config/sidestack/config.json")).unwrap();
+        let sidestack = Sidestack::new(Config::default(), home.clone(), home.join("data"));
+        let outside = Outside { missing: || vec!["There is no tmux."], ..RECORD };
+        let env = Env { system_dark: true, scale: 2.0 };
+        window.rt = app(App::new(Ok(sidestack), outside)).headless_runtime((1040.0, 680.0), env);
+        window.until("the first scan", |s| s.projects.is_some());
+        assert!(window.shows("Welcome to Sidestack") && window.shows("There is no tmux."));
+        window.click("finish-welcome");
+        assert!(window.rt.state.welcome, "there is nothing to go on with yet");
+
+        window.click("add-folder");
+        window.rt.resolve_file_dialog_files(Some(vec![home.join("Projects/personal")])).unwrap();
+        window.until("the project", |s| s.projects.as_ref().is_some_and(|p| p.len() == 1));
+        assert!(window.shows("Welcome to Sidestack"), "there may be another folder to add");
+        window.click("finish-welcome");
+        window.settle();
+        assert_eq!(window.rt.state.selected.as_deref(), Some("personal/zeta"));
+        assert!(!window.shows("Welcome to Sidestack"));
+        assert!(window.rt.find("write-summary").is_none(), "nobody was chosen to write one");
+        assert_eq!(saved(&window), json!({"folders": ["~/Projects/personal"]}));
+
+        window.rt.update(|s, _| s.remove_folder("~/Projects/personal"));
+        window.settle();
+        assert!(window.shows("Welcome to Sidestack"), "it is as on the first start");
     }
 
     #[test]
@@ -897,7 +930,8 @@ mod tests {
         window.press(Key::Escape);
         assert!(window.rt.state.editing.is_none() && text().contains("- [ ] Maps\n"));
 
-        assert_eq!(window.click_and_open("edit-ideas"), ("data".into(), Some("exec nvim ideas.md".into())));
+        let nvim = Some("nvim ideas.md && exit".into());
+        assert_eq!(window.click_and_open("edit-ideas"), ("data".into(), nvim));
         assert!(window.rt.find("tick-Chess").is_none(), "nvim takes the place of the list");
         window.click("edit-ideas");
         // A scan leaves the page as it is.
@@ -1131,6 +1165,9 @@ mod tests {
         window.click(&format!("{}-option-local", settings::WRITER));
         let llm = &window.rt.state.config().unwrap().llm;
         assert_eq!((llm.provider, llm.allow_remote), (Provider::Openai, false));
+        window.click(&format!("{}-trigger", settings::WRITER));
+        window.click(&format!("{}-option-nobody", settings::WRITER));
+        assert!(!window.rt.state.writes_summaries());
         window.click(&format!("{}-trigger", settings::WRITER));
         window.click(&format!("{}-option-claude", settings::WRITER));
         let llm = &window.rt.state.config().unwrap().llm;

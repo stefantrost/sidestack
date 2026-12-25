@@ -17,6 +17,8 @@ pub const PROJECT: &str = "project";
 pub struct Outside {
     /// The coding agents installed.
     pub tools: fn() -> Vec<Tool>,
+    /// What to tell the user about other programs that aren't.
+    pub missing: fn() -> Vec<&'static str>,
     /// Opens a folder in the tmux session of a project and runs a command there. Returns the session.
     pub open: fn(&str, &Path, Option<&str>) -> Result<String>,
     /// What to run to show a tmux session, as words.
@@ -35,6 +37,7 @@ impl Outside {
     pub fn real() -> Outside {
         Outside {
             tools: terminals::agents_installed,
+            missing: terminals::missing,
             open: tmux::open,
             attach: tmux::attach,
             agents: Sidestack::agents,

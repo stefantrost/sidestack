@@ -36,6 +36,7 @@ struct Message {
 /// Asks for JSON matching `schema` and returns the answer's text.
 pub fn ask(llm: &Llm, system: &str, user: &str, schema: Value) -> Result<String> {
     match llm.provider {
+        Provider::Nobody => bail!("nobody is chosen to write summaries; do that in the app's settings"),
         Provider::Openai => ask_endpoint(llm, system, user, schema),
         Provider::ClaudeCode => ask_claude(llm, system, user, schema),
     }

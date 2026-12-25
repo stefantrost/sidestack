@@ -8,6 +8,9 @@ use anyhow::{Context, Result, bail};
 
 use crate::terminals::{find, run};
 
+pub const MISSING: &str = "Sidestack runs programs in tmux, so that they go on when it is closed, and tmux isn't \
+                           installed. Install it, for example with `brew install tmux`.";
+
 /// What a terminal runs to show `session`, as words.
 pub fn attach(session: &str) -> Vec<String> {
     let tmux = find("tmux").map_or("tmux".into(), |path| path.display().to_string());
@@ -39,10 +42,7 @@ pub fn programs() -> Vec<(String, String)> {
 /// that the shell stays when it ends. Returns the session.
 pub fn open(project: &str, dir: &Path, command: Option<&str>) -> Result<String> {
     if find("tmux").is_none() {
-        bail!(
-            "Sidestack runs programs in tmux, so that they go on when it is closed, and tmux isn't \
-             installed. Install it, for example with `brew install tmux`."
-        );
+        bail!(MISSING);
     }
     let session = session(project);
     let dir = dir.to_str().context("the folder's name isn't text")?;

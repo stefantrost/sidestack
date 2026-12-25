@@ -33,6 +33,7 @@ impl World {
     fn new() -> World {
         let world = World { home: tempfile::tempdir().unwrap() };
         world.write("Projects/personal/app/README.md", "# App");
+        world.write(".config/sidestack/config.json", r#"{"folders": ["~/Projects/personal"]}"#);
         world.program("stubs/open", r#"echo "open $*" >> "$HOME/calls""#);
         // No agent of the computer the test runs on is looked at.
         world.program("stubs/ps", "exit 0");
@@ -260,8 +261,9 @@ fn a_summary_is_written_and_the_repository_page_opens() {
         "next": []}});
     world.claude_session("aa-1", 1);
     let claude = world.program("claude", &format!("cat > /dev/null\necho '{summary}'"));
-    let llm = json!({"llm": {"provider": "claude-code", "command": claude, "allow_remote": true}});
-    world.write(".config/sidestack/config.json", &llm.to_string());
+    let llm = json!({"provider": "claude-code", "command": claude, "allow_remote": true});
+    let config = json!({"folders": ["~/Projects/personal"], "llm": llm});
+    world.write(".config/sidestack/config.json", &config.to_string());
 
     let app =
         world.click(&["personal/app", "tab-README.md", "tab-summary", "write-summary", "briefing", "browse"]);

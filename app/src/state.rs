@@ -165,6 +165,10 @@ pub struct App {
     reveal: Option<String>,
     /// The coding agents installed, looked up with every scan.
     pub tools: Vec<Tool>,
+    /// Whether the user is being asked where their projects are. No project is selected meanwhile.
+    pub welcome: bool,
+    /// What to tell them about programs that aren't installed.
+    pub missing: Vec<&'static str>,
     pub settings_problem: Option<String>,
     /// What came of "Show one now".
     pub reminder_answer: Option<String>,
@@ -261,6 +265,8 @@ impl App {
             created: None,
             reveal: None,
             tools: Vec::new(),
+            welcome: sidestack.as_ref().is_some_and(|s| s.config.has_no_places()),
+            missing: Vec::new(),
             settings_problem: None,
             reminder_answer: None,
             settings_window: None,
@@ -292,6 +298,21 @@ impl App {
 
     pub fn config(&self) -> Option<&Config> {
         self.sidestack.as_ref().map(|s| &s.config)
+    }
+
+    /// Where the settings are kept.
+    pub fn config_file(&self) -> String {
+        self.sidestack.as_ref().map(|s| s.shorten(s.config_file())).unwrap_or_default()
+    }
+
+    pub fn writes_summaries(&self) -> bool {
+        self.sidestack.as_ref().is_some_and(|s| s.writes_briefings())
+    }
+
+    /// Goes on to the projects, once the user has said where they are.
+    pub fn finish_welcome(&mut self) {
+        self.welcome = false;
+        self.select_first();
     }
 
     /// The folder that `text` stands for in the config.
@@ -444,6 +465,7 @@ impl App {
             Ok(changed) => {
                 self.settings_problem = None;
                 let rescheduled = changed.config.reminder != sidestack.config.reminder;
+                self.welcome |= changed.config.has_no_places();
                 self.sidestack = Some(Arc::new(changed));
                 if rescheduled {
                     self.restart_reminders();
@@ -880,8 +902,9 @@ impl App {
             if programs().iter().any(|(open, _)| *open == session) {
                 return Ok(session);
             }
-            // Takes the place of the shell, so that the list is back when it ends.
-            open(key, &dir, Some(&format!("exec nvim {file}")))
+            // The list is back when it ends.
+            // Without nvim, the shell stays and says so.
+            open(key, &dir, Some(&format!("nvim {file} && exit")))
         });
     }
 
@@ -1105,6 +1128,7 @@ impl App {
 
     pub fn select(&mut self, key: String) {
         self.leave_page();
+        self.welcome = false;
         self.selected = Some(key);
         self.fill_split();
         self.look();
@@ -1159,6 +1183,9 @@ impl App {
     pub fn scan(&mut self) {
         self.find_agents();
         self.tools = (self.outside.tools)();
+        if self.welcome {
+            self.missing = (self.outside.missing)();
+        }
         let Some(sidestack) = self.sidestack.clone() else { return };
         if self.scanning {
             self.scan_again = true;
@@ -1340,12 +1367,16 @@ impl App {
             self.select(key);
         }
         self.take_ideas(scan.ideas);
-        if self.project().is_none() && !self.ideas_shown {
-            let first = self.projects.iter().flatten().next();
-            self.selected = first.map(|f| f.project.key());
-            self.tab = Tab::default();
-            self.leave_terminal();
+        if self.project().is_none() && !self.ideas_shown && !self.welcome {
+            self.select_first();
         }
+    }
+
+    fn select_first(&mut self) {
+        let first = self.projects.iter().flatten().next();
+        self.selected = first.map(|f| f.project.key());
+        self.tab = Tab::default();
+        self.leave_terminal();
     }
 }
 

@@ -10,7 +10,7 @@ use sidestack_core::{Briefing, Facts, Status, Stored};
 use crate::split::Side;
 use crate::state::{App, can_follow};
 use crate::tabs::{self, Tab};
-use crate::{ideas, new_project, sidebar, terminal, tickets};
+use crate::{ideas, new_project, sidebar, terminal, tickets, welcome};
 
 const NEW: &str = "new-session";
 /// The kit's icon for a split beside the page, turned.
@@ -86,9 +86,15 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if s.ideas_shown {
         return ideas::page(s, top, k);
     }
+    if let Some(config) = s.config().filter(|_| s.welcome) {
+        return welcome::page(s, config, top, k, layer);
+    }
     let Some(facts) = s.project() else {
         if s.error.is_none() {
-            let note = if s.projects.is_none() { "Reading your projects…" } else { "No projects found." };
+            let note = match s.projects {
+                None => "Reading your projects…",
+                Some(_) => "No projects found. The settings (⌘,) say where Sidestack looks for them.",
+            };
             top = top.child(paragraph(note, k.c.text_muted, k).key("note"));
         }
         return top;
@@ -232,7 +238,7 @@ fn notice(s: &App, facts: &Facts, stored: Option<&Stored>, k: &Kit) -> Option<El
             };
             (failure.unwrap_or(reason), "Update summary")
         }
-        None if !facts.has_traces() => return None,
+        None if !facts.has_traces() || !s.writes_summaries() => return None,
         None => (failure.unwrap_or("No summary yet.".into()), "Write summary"),
     };
     let write = button(action, ButtonVariant::Outline, App::write_summary, k).key("write-summary");

@@ -9,7 +9,10 @@ use anyhow::{Context, Result, bail};
 
 use crate::agents::Agent;
 use crate::sessions::Tool;
-use crate::{text, tmux};
+use crate::{git, text, tmux};
+
+const NO_NVIM: &str =
+    "Files open in nvim, and it wasn't found. Install it, for example with `brew install neovim`.";
 
 /// Brings `agent` to the front of its tmux session, which it returns. One outside of tmux can't be shown.
 pub fn go_to(agent: &Agent) -> Result<String> {
@@ -151,6 +154,16 @@ pub(crate) fn find(name: &str) -> Option<PathBuf> {
 /// The coding agents installed, in the order they are offered.
 pub fn agents_installed() -> Vec<Tool> {
     Tool::ALL.into_iter().filter(|tool| find(tool.command()).is_some()).collect()
+}
+
+/// What to tell the user about programs that Sidestack needs and can't find.
+pub fn missing() -> Vec<&'static str> {
+    let programs = [
+        (git::is_installed(), git::MISSING),
+        (find("tmux").is_some(), tmux::MISSING),
+        (find("nvim").is_some(), NO_NVIM),
+    ];
+    programs.into_iter().filter(|(there, _)| !there).map(|(_, say)| say).collect()
 }
 
 /// For a shell to read back as one word.
