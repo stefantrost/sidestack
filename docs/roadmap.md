@@ -179,6 +179,8 @@ Found out about transcripts (2026-12-25, omp 19.8.14, Claude Code 2.1):
   have files of their own in a folder named after the transcript.
 - Claude Code writes the total in a `cost-state` line now and then. A fork starts at zero.
 - Both put the diff of an edit into its result: Claude Code in `toolUseResult`, omp in `details`, with line numbers.
+- omp writes a command down before it runs it. So a commit can be seen while its command has no result yet, and such a command
+  counts for ten minutes (`UNANSWERED` in `sessions.rs`).
 
 Pointers: `app/src/tabs.rs` decides which tabs there are and draws them. `crates/core/src/readme.rs` writes a README, and
 decides which files the LLM gets to see. `timeline` in `crates/core/src/describe.rs` makes the days of History, from what
@@ -315,7 +317,8 @@ picker: `features` in Rune's `Cargo.toml` lists it. Tests answer such windows th
 After this, the Plan tab tells what is left without anything finished, and the user can trust that it is up to date.
 
 - [x] Open items under their headings, with how much of each part is done. The whole file is one click away
-- [x] A change to a plan, README.md or AGENTS.md shows within seconds, also while an agent works in Sidestack's terminal
+- [x] A change to a plan, README.md or AGENTS.md shows within seconds, also while an agent works in Sidestack's terminal.
+      Since 2026-12-25 also commits, changed files and branches: before, History kept showing files as uncommitted
 - [x] When the plan last changed, and how many commits came after
 - [x] Plans up to two folders deep are found
 - [x] Looking for agents costs about a third of what it did

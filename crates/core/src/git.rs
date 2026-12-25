@@ -55,17 +55,31 @@ pub struct Commit {
     pub branch: Option<String>,
 }
 
-/// Git facts of the repository rooted at `dir`, or `None` when it has none of its own.
-pub fn read(dir: &Path) -> Result<Option<Git>> {
+/// What git says about files and branches. While it says the same, [`read`] finds nothing new.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Look {
+    status: String,
+    refs: String,
+}
+
+/// Looks at the repository rooted at `dir`, or returns `None` when it has none of its own.
+pub fn look(dir: &Path) -> Result<Option<Look>> {
     if !dir.join(".git").exists() {
         return Ok(None);
     }
     if !is_installed() {
         bail!(MISSING);
     }
-    let mut git = Git::default();
     let status = run(dir, &["status", "--porcelain=v2", "--branch", "--show-stash", "-z"])?;
-    let unborn = parse_status(&status, &mut git);
+    let refs = "--format=%(committerdate:unix) %(refname) %(symref)";
+    let refs = run(dir, &["for-each-ref", "--sort=-committerdate", refs, "refs/heads", "refs/remotes"])?;
+    Ok(Some(Look { status, refs }))
+}
+
+/// Git facts of the repository rooted at `dir`.
+pub fn read(dir: &Path, look: &Look) -> Result<Git> {
+    let mut git = Git::default();
+    let unborn = parse_status(&look.status, &mut git);
     let remotes = run(dir, &["remote"])?;
     let remote = remotes.lines().find(|r| *r == "origin").or(remotes.lines().next());
     if let Some(remote) = remote {
@@ -74,12 +88,10 @@ pub fn read(dir: &Path) -> Result<Option<Git>> {
         git.page = run(dir, &["remote", "get-url", remote]).ok().and_then(|url| page(url.trim()));
     }
     if unborn {
-        return Ok(Some(git));
+        return Ok(git);
     }
 
-    let refs = "--format=%(committerdate:unix) %(refname) %(symref)";
-    let refs = run(dir, &["for-each-ref", "--sort=-committerdate", refs, "refs/heads", "refs/remotes"])?;
-    let refs: Vec<Ref> = refs.lines().filter_map(Ref::parse).collect();
+    let refs: Vec<Ref> = look.refs.lines().filter_map(Ref::parse).collect();
     let heads: Vec<&Ref> = refs.iter().filter(|r| r.name.starts_with(HEADS)).collect();
     git.branches = heads.len();
     git.last_commit = heads.first().map(|head| parse_time(head.time)).transpose()?;
@@ -98,7 +110,7 @@ pub fn read(dir: &Path) -> Result<Option<Git>> {
         let mut known: HashSet<_> = git.commits.iter().map(Commit::made).collect();
         git.elsewhere.retain(|commit| known.insert(commit.made()));
     }
-    Ok(Some(git))
+    Ok(git)
 }
 
 /// All commits on HEAD and on local branches that were made at `time` or later, without merges.

@@ -291,15 +291,16 @@ fn git_facts_cover_new_repositories_renames_and_unpushed_commits() {
     let world = World::new();
     let file = world.write("Projects/personal/app/old name.txt", "some content\n");
     let dir = file.parent().unwrap();
-    assert!(git::read(dir).unwrap().is_none());
+    assert!(git::look(dir).unwrap().is_none());
+    let read = || git::read(dir, &git::look(dir).unwrap().unwrap()).unwrap();
 
     run_git(dir, &["init", "-q", "-b", "main"]);
-    let git = git::read(dir).unwrap().unwrap();
+    let git = read();
     assert_eq!((git.branch.as_deref(), git.changed.len(), git.commits.len()), (Some("main"), 1, 0));
 
     run_git(dir, &["add", "."]);
     run_git(dir, &["commit", "-qm", "First"]);
-    let git = git::read(dir).unwrap().unwrap();
+    let git = read();
     assert_eq!((git.has_remote, git.commits[0].subject.as_str()), (false, "First"));
 
     let remote = world.dir.path().join("remote.git");
@@ -310,7 +311,7 @@ fn git_facts_cover_new_repositories_renames_and_unpushed_commits() {
     run_git(dir, &["commit", "-qm", "Second", "--allow-empty"]);
     run_git(dir, &["checkout", "-q", "main"]);
     run_git(dir, &["mv", "old name.txt", "new name.txt"]);
-    let git = git::read(dir).unwrap().unwrap();
+    let git = read();
     assert_eq!((git.has_remote, git.unpushed, git.ahead, git.branches), (true, 1, 0, 2));
     assert_eq!(git.changed, [PathBuf::from("new name.txt")]);
 }
@@ -348,7 +349,7 @@ fn reading_a_repository_leaves_its_index_alone() {
     let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
     fs::File::options().write(true).open(&file).unwrap().set_modified(later).unwrap();
     let before = fs::read(dir.join(".git/index")).unwrap();
-    git::read(dir).unwrap();
+    git::read(dir, &git::look(dir).unwrap().unwrap()).unwrap();
     assert_eq!(fs::read(dir.join(".git/index")).unwrap(), before);
 }
 
@@ -456,6 +457,44 @@ fn a_plan_tells_when_it_last_changed_and_what_was_committed_since() {
     fs::write(&plan, "- [ ] b").unwrap();
     touch(2);
     assert_eq!(age(), ("Last changed 2 days ago.".into(), None), "changed since its commit");
+}
+
+#[test]
+fn changed_files_commits_and_branches_are_noticed() {
+    let world = World::new();
+    let file = world.write("Projects/personal/app/a.txt", "a");
+    let dir = file.parent().unwrap();
+    let steps: [(&str, &dyn Fn()); 6] = [
+        ("a new repository", &|| run_git(dir, &["init", "-qb", "main"])),
+        ("a file to commit", &|| run_git(dir, &["add", "."])),
+        ("a commit", &|| run_git(dir, &["commit", "-qm", "First"])),
+        ("a changed file", &|| fs::write(&file, "b").unwrap()),
+        ("its commit", &|| run_git(dir, &["commit", "-qam", "Second"])),
+        ("a branch", &|| run_git(dir, &["branch", "side"])),
+    ];
+    for (what, step) in steps {
+        let seen = world.facts("personal/app");
+        assert!(!seen.is_outdated(), "before {what}");
+        step();
+        assert!(seen.is_outdated(), "{what}");
+    }
+    // What can't be read isn't new each time.
+    fs::write(dir.join(".git/HEAD"), "broken").unwrap();
+    let seen = world.facts("personal/app");
+    assert!(seen.git.is_none() && !seen.problems.is_empty() && !seen.is_outdated());
+}
+
+#[test]
+fn a_commit_belongs_to_the_session_whose_command_is_still_running() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let [asks, _] = call("2026-01-05T10:00:00Z", "", "Bash", "cargo test && git commit && ./install");
+    let said = [user("2026-01-05T09:59:00Z", "go"), agent("2026-01-05T09:59:30Z", "Ok."), asks];
+    world.claude("personal/app", "one", &said);
+    let session = world.facts("personal/app").sessions.remove(0);
+    let made = |time: &str| session.may_have_committed(format!("2026-01-05T{time}Z").parse().unwrap());
+    assert!(made("10:03:00") && !made("09:59:59"));
+    assert!(!made("10:30:00"), "it was stopped, and somebody else made this one");
 }
 
 #[test]

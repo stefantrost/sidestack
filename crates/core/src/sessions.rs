@@ -29,6 +29,8 @@ use crate::{store, text, todo, turns};
 /// Raise when [`Session`] changes: the file is written anew, and transcripts that still exist are read again.
 const VERSION: u32 = 6;
 
+/// How long a call counts that has no result: it is still running, or its agent was stopped.
+const UNANSWERED: SignedDuration = SignedDuration::from_mins(10);
 /// A break this long ends a period of work.
 const PAUSE: SignedDuration = SignedDuration::from_mins(30);
 
@@ -768,7 +770,10 @@ impl Talk {
     fn finish(self, tool: Tool, title: Option<String>, cwd: PathBuf) -> Option<Session> {
         let ended = self.ended.filter(|_| self.user_spoke && self.agent_spoke)?;
         let title = title.map(|title| shown(&title)).filter(|title| !title.is_empty());
-        let (active, committing) = (join(self.active), self.committing);
+        let (active, mut committing) = (join(self.active), self.committing);
+        for call in self.calls.into_values() {
+            committing[call].to += UNANSWERED;
+        }
         Some(Session {
             tool,
             title,

@@ -33,7 +33,8 @@ The command shows the most important in a terminal:
     sidestack list          # all projects, most recently active first
     sidestack show my-app   # one project: its state, latest commits and sessions, and plans
 
-In the window, ⌘R reads your projects again. It also does that when you switch back to it.
+In the window, ⌘R reads your projects again. It also does that when you switch back to it, and within seconds of a new commit
+or changed files in the project on screen.
 
 Each project opens on its README. If it has none, **Write a README** has an LLM write one from the project's files and commits.
 It is a new file that isn't committed, so you can change it first.

@@ -47,6 +47,9 @@ pub struct Facts {
     /// What [`docs::look`] saw before the docs and plans were read.
     #[serde(skip)]
     seen: Vec<(PathBuf, SystemTime)>,
+    /// The same of [`git::look`]. `None` also when that failed.
+    #[serde(skip)]
+    seen_git: Option<git::Look>,
 }
 
 impl Facts {
@@ -54,9 +57,11 @@ impl Facts {
         self.docs.iter().find(|doc| doc.is_readme())
     }
 
-    /// Whether a doc or plan was changed, added or removed since. Cheap enough to ask often.
+    /// Whether a doc or plan was changed, added or removed since, or git has something new. Cheap enough to
+    /// ask often.
     pub fn is_outdated(&self) -> bool {
-        docs::look(&self.project.path) != self.seen
+        let dir = &self.project.path;
+        docs::look(dir) != self.seen || git::look(dir).ok().flatten() != self.seen_git
     }
 
     /// Reads the docs again, and nothing else. The facts stay outdated.
@@ -135,11 +140,14 @@ fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> Facts {
         sessions,
         problems: Vec::new(),
         seen: docs::look(&dir),
+        seen_git: None,
     };
     if !dir.exists() {
         return facts;
     }
-    facts.git = or_note(git::read(&dir), &mut facts.problems);
+    facts.seen_git = or_note(git::look(&dir), &mut facts.problems);
+    let git = facts.seen_git.as_ref().map(|look| git::read(&dir, look)).transpose();
+    facts.git = or_note(git, &mut facts.problems);
     facts.docs = or_note(docs::main_docs(&dir), &mut facts.problems);
     facts.plans = or_note(docs::plans(&dir), &mut facts.problems);
     if let Some(git) = facts.git.as_ref().filter(|git| git.last_commit.is_some()) {

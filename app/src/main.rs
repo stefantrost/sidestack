@@ -710,6 +710,36 @@ mod tests {
     }
 
     #[test]
+    fn history_follows_git_without_a_switch_to_another_app() {
+        let mut window = Window::open(REPLY, RECORD);
+        let cwd = window.home.path().join("Projects/playground/alpha");
+        let git = |args: &[&str]| {
+            let identity =
+                ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            let out = Command::new("git").args(identity).args(args).current_dir(&cwd).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-b", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "--allow-empty", "-m", "First"]);
+        window.click("playground/alpha");
+        window.rt.state.scan();
+        window.until("the commit", |s| s.project().is_some_and(|f| f.git.is_some()) && !s.is_looking());
+        window.click("tab-history");
+        window.settle();
+        assert!(window.shows("First") && !window.shows("Uncommitted"));
+
+        fs::write(cwd.join("new.txt"), "").unwrap();
+        window.rt.state.look();
+        window.wait("the new file", |w| w.shows("Uncommitted") && w.shows("new.txt"));
+        window.until("the end of the look", |s| !s.is_looking());
+        git(&["add", "."]);
+        git(&["commit", "-m", "Second"]);
+        window.rt.state.look();
+        window.wait("its commit", |w| w.shows("Second") && !w.shows("Uncommitted") && !w.shows("new.txt"));
+    }
+
+    #[test]
     fn a_session_is_read_again_when_its_agent_stops_or_goes_on() {
         static STATE: Mutex<State> = Mutex::new(State::Working);
         let agents = |_: &Sidestack| {

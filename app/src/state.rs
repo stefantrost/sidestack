@@ -1393,8 +1393,9 @@ impl App {
                         Ok(agents) => self.agents = agents,
                         Err(e) => self.error = Some(format!("Can't look for running agents: {e:#}")),
                     }
-                    // What is left of a session changes when its agent stops or goes on.
-                    let turned = self.details.is_some() && states(&self.agents) != before;
+                    // Its sessions, and what is left of one, change when an agent stops or goes on.
+                    let shows_sessions = self.tab == Tab::History || self.details.is_some();
+                    let turned = shows_sessions && states(&self.agents) != before;
                     // It may have been read again meanwhile.
                     let still = |old: &Arc<Facts>| self.project().is_some_and(|now| Arc::ptr_eq(now, old));
                     if (turned || outdated.as_ref().is_some_and(still)) && !self.scanning {
