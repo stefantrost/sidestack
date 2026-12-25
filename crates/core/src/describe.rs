@@ -339,6 +339,12 @@ pub fn times(session: &Session, now: &ZonedDateTime) -> String {
     if to.date() == now.date() { hours } else { format!("{}, {hours}", day_title(to.date(), now.date())) }
 }
 
+/// The day and hour of something.
+pub fn when(time: Timestamp, now: &ZonedDateTime) -> String {
+    let time = time.to_zoned_datetime(now.time_zone().clone());
+    format!("{}, {}", day_title(time.date(), now.date()), time.strftime("%H:%M"))
+}
+
 /// What a session is doing or how it ended, in the words for its mark. `None` when that isn't known.
 pub fn standing(state: State, is_running: bool) -> Option<&'static str> {
     Some(match state {

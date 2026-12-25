@@ -48,6 +48,9 @@ branches that aren't merged, and files that aren't committed. Below are what you
 out, and the whole conversation. Files that the agent changed with a command, such as `sed`, are not among those that aren't
 committed, because its notes don't tell.
 
+A click on a commit shows what it changed. Unchanged lines are folded and open with a click. `]` and `[` go to the next and
+the previous file, `j` and `k` to the next and the previous change. While the terminal is next to it, that gets all keys.
+
 ## Tickets
 
 The Plan tab lists the tickets in a project's `TODO.md`. Adding the first one creates the file:

@@ -31,7 +31,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   terminal: the links to Tern and Ghostty are gone, because the user didn't use them anymore (decision 37).
 
 - Milestone 5 is installed. The user has not said yet how the tabs work for them. Since 2026-12-25, links in documents and
-  plans open with a click, and History shows commits below the session that made them (decision 44).
+  plans open with a click, and History shows commits below the session that made them (decision 44). A click on a commit shows
+  its diff (decision 47).
 
 - Milestone 6 is built and installed: a Terminal tab, with programs in tmux. Tested end to end with stand-ins and
   drawn with nvim and a shell on a real project. The user chose it as their terminal and likes the split and ⌘J.
@@ -163,6 +164,7 @@ are only there when they have something to show.
 - [x] A click on a session in History shows how it stands, what is left for the user, what was asked and what came out, with the
       conversation folded (decision 46)
 - [ ] The same page shows the turning points: a ticket under New
+- [x] A click on a commit shows its message and what it changed, with Rune's diff view (decision 47)
 - [x] Plan: open items first, then the whole file (changed in milestone 9). A folder of tickets shows only its open tickets
 - [x] AGENTS.md, and CLAUDE.md when it says more than where to find another file
 - [x] Links in these files and in plans open with a click: pages in the browser, files of the project in nvim or
@@ -180,7 +182,8 @@ Found out about transcripts (2026-12-25, omp 19.8.14, Claude Code 2.1):
 Pointers: `app/src/tabs.rs` decides which tabs there are and draws them. `crates/core/src/readme.rs` writes a README, and
 decides which files the LLM gets to see. `timeline` in `crates/core/src/describe.rs` makes the days of History, from what
 `digest` in `sessions.rs` notes of each transcript. `app/src/details.rs` draws a session. What it shows is put together in
-`crates/core/src/review.rs`, from what `recall` in `sessions.rs` reads again.
+`crates/core/src/review.rs`, from what `recall` in `sessions.rs` reads again. `app/src/commit.rs` draws a commit, from what `show` in
+`crates/core/src/git.rs` reads. The diff itself is `App::diff`, which Rune's view scrolls and folds.
 `markdown` in `app/src/view.rs` draws text with links, `follow` in `app/src/state.rs` opens them. A test clicks a link by its
 address, as in `window.click("https://a.dev")`.
 

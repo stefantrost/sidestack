@@ -15,11 +15,13 @@ use rune::{
     AppHandle, KeyEvent, PointerPress, TextEdit, Tray, TrayItem, Tx, Waker, WindowHandle, WindowPlacement,
 };
 use rune_kit::SortableState;
+use rune_kit::diff::DiffState;
 use rune_kit::shell::PaneState;
 use rune_notify::Permission;
 use serde_json::{Value, json};
 use sidestack_core::arrangement::Section;
 use sidestack_core::config::Provider;
+use sidestack_core::git::Commit;
 use sidestack_core::project::suggest_name;
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::review::Review;
@@ -28,6 +30,7 @@ use sidestack_core::terminals::quote;
 use sidestack_core::todo::{self, Change, Ticket};
 use sidestack_core::{Agent, Arrangement, Config, Facts, Sidestack, Status, agents, docs, tmux};
 
+use crate::commit::{self, Opened};
 use crate::details::Details;
 use crate::ideas::Editing;
 use crate::new_project::NewProject;
@@ -71,6 +74,11 @@ pub enum News {
         request: u32,
         review: Result<Review>,
     },
+    /// What a commit changed, by its hash.
+    Shown {
+        hash: String,
+        shown: Result<Box<commit::Shown>>,
+    },
     /// Something the user asked for didn't work.
     Failed(String),
     Login(Result<LoginItemStatus, LoginItemError>),
@@ -103,8 +111,8 @@ pub struct App {
     /// Whether the terminal should be drawn with the next frame.
     redraw_terminal: bool,
     pub split: Split,
-    /// Whether the terminal should take the focus with the next frame, away from a field.
-    focus_terminal: bool,
+    /// Key of what takes the focus with the next frame, away from a field.
+    focus: Option<String>,
     /// Whether the system is dark, as the window last saw it.
     pub dark: Cell<bool>,
     /// Key of the project shown.
@@ -125,6 +133,10 @@ pub struct App {
     pub details: Option<Details>,
     /// How often a session was read.
     requests: u32,
+    /// The commit shown in place of the page.
+    pub commit: Option<Opened>,
+    /// What it changed.
+    pub diff: DiffState,
     /// Paths of that project's plans to show in full.
     pub whole_plans: HashSet<String>,
     /// The ticket being dragged.
@@ -238,7 +250,7 @@ impl App {
             terminal_size: None,
             redraw_terminal: false,
             split: sidestack.as_ref().map(|s| split::load(s.data())).unwrap_or_default(),
-            focus_terminal: false,
+            focus: None,
             dark: Cell::new(true),
             selected: None,
             ideas_shown: false,
@@ -249,6 +261,8 @@ impl App {
             tab: Tab::default(),
             details: None,
             requests: 0,
+            commit: None,
+            diff: DiffState::default(),
             whole_plans: HashSet::new(),
             sorting: SortableState::new(),
             ticket: TextEdit::default(),
@@ -683,6 +697,29 @@ impl App {
         });
     }
 
+    /// Shows what a commit changed. `from` is the key of what was clicked.
+    pub fn show_commit(&mut self, commit: Commit, from: String) {
+        let Some(facts) = self.project() else { return };
+        let (dir, hash) = (facts.project.path.clone(), commit.hash.clone());
+        self.error = None;
+        self.close_commit();
+        self.commit = Some(Opened { commit, from, about: None });
+        self.background("read the commit", move || {
+            Some(News::Shown { shown: commit::read(&dir, &hash), hash })
+        });
+    }
+
+    pub fn close_commit(&mut self) {
+        self.commit = None;
+        self.diff = DiffState::default();
+    }
+
+    /// Whether a commit is on screen, in place of the project's page.
+    pub fn shows_commit(&self) -> bool {
+        let is_history = |facts: &Arc<Facts>| tabs::shown(self, facts) == Tab::History;
+        self.commit.is_some() && self.project().is_some_and(is_history)
+    }
+
     pub fn continue_session(&mut self, dir: PathBuf, tool: Tool, command: String) {
         self.open_agent("Can't continue the session", dir, move |rules| tool.with_rules(&command, rules));
     }
@@ -975,7 +1012,7 @@ impl App {
             self.tab = Tab::default();
         }
         if self.session().is_some() {
-            self.focus_terminal = true;
+            self.focus = Some(terminal::KEY.into());
         } else {
             self.open(None);
         }
@@ -985,10 +1022,16 @@ impl App {
     pub fn show_tab(&mut self, tab: Tab) {
         if tab == Tab::Terminal {
             (self.split.open, self.split.preferred) = (false, false);
-            self.focus_terminal = true;
+            self.focus = Some(terminal::KEY.into());
         }
         self.leave_tickets();
+        self.open_tab(tab);
+    }
+
+    /// Opens a tab as it is at first.
+    fn open_tab(&mut self, tab: Tab) {
         (self.tab, self.details) = (tab, None);
+        self.close_commit();
     }
 
     /// Forgets what was going on in the Plan tab. A field that is gone can't tell that it lost the keys.
@@ -1022,7 +1065,7 @@ impl App {
         match Screen::run(&command, &session, &home, size, self.dark.get(), waker) {
             Ok(screen) => {
                 self.screen = Some(screen);
-                self.focus_terminal = true;
+                self.focus = Some(terminal::KEY.into());
             }
             Err(e) => self.error = Some(format!("Can't show the terminal: {e:#}")),
         }
@@ -1202,7 +1245,7 @@ impl App {
 
     fn leave_page(&mut self) {
         (self.selected, self.ideas_shown) = (None, false);
-        (self.tab, self.details) = (Tab::default(), None);
+        self.open_tab(Tab::default());
         self.whole_plans.clear();
         self.leave_tickets();
         self.ticket = TextEdit::default();
@@ -1289,8 +1332,8 @@ impl App {
         if let Some(key) = self.reveal.take() {
             tx.scroll_into_view(key);
         }
-        if std::mem::take(&mut self.focus_terminal) {
-            tx.focus(terminal::KEY, false);
+        if let Some(key) = self.focus.take() {
+            tx.focus(key, false);
         }
         changed
     }
@@ -1326,7 +1369,7 @@ impl App {
                         } else {
                             self.tab = Tab::Terminal;
                         }
-                        self.focus_terminal = true;
+                        self.focus = Some(terminal::KEY.into());
                         self.prepare_terminal();
                     }
                 }
@@ -1355,6 +1398,20 @@ impl App {
                 News::Reviewed { request, review } => {
                     if let Some(details) = self.details.as_mut().filter(|_| request == self.requests) {
                         details.review = Some(review.map_err(|e| format!("{e:#}")));
+                    }
+                }
+                News::Shown { hash, shown } => {
+                    let terminal_is_shown = self.terminal_is_shown();
+                    if let Some(opened) = self.commit.as_mut().filter(|opened| opened.commit.hash == hash) {
+                        let shown = shown.map(|shown| {
+                            self.diff = shown.diff.into_state();
+                            // For its keys. The terminal gets them all while it is shown.
+                            if !terminal_is_shown {
+                                self.focus = Some(commit::diff_key(&hash));
+                            }
+                            shown.about
+                        });
+                        opened.about = Some(shown.map_err(|e| format!("{e:#}")));
                     }
                 }
                 News::Failed(why) => self.error = Some(why),
@@ -1433,7 +1490,7 @@ impl App {
     fn select_first(&mut self) {
         let first = self.projects.iter().flatten().next();
         self.selected = first.map(|f| f.project.key());
-        (self.tab, self.details) = (Tab::default(), None);
+        self.open_tab(Tab::default());
         self.leave_terminal();
     }
 }

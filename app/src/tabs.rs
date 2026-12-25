@@ -228,7 +228,7 @@ fn history(s: &App, facts: &Facts, k: &Kit) -> El {
         let others = (!day.others.is_empty()).then(|| {
             // Without any session, there was none to look for.
             let title = (!facts.sessions.is_empty()).then(|| small("No session found", k));
-            col().w_full().gap(6.0).children(title).children(day.others.iter().map(|c| commit(c, k)))
+            col().w_full().gap(6.0).children(title).children(day.others.iter().map(|c| commit(c, LISTED, k)))
         });
         let rows = col().w_full().gap(14.0).children(stints).children(others);
         body = body.child(section(&day.title, vec![rows], k).key(day.title));
@@ -252,7 +252,7 @@ fn stint(s: &App, stint: &Stint, key: String, source: PathBuf, k: &Kit) -> El {
     let title = col().items_start().gap(2.0).child(title.key(key)).child(small(&stint.about(), k));
     let resume = stint.is_latest.then(|| resume(s, session, k));
     let line = line(title, k.c.text_base, k).children(resume);
-    col().w_full().gap(6.0).child(line).children(stint.commits.iter().map(|c| commit(c, k)))
+    col().w_full().gap(6.0).child(line).children(stint.commits.iter().map(|c| commit(c, LISTED, k)))
 }
 
 /// The way to go on with a session, or why there is none.
@@ -272,10 +272,21 @@ pub fn resume(s: &App, session: &Session, k: &Kit) -> El {
     }
 }
 
-pub fn commit(commit: &Commit, k: &Kit) -> El {
+/// Where a page lists its commits. Elsewhere on it, one of them may be there again.
+pub const LISTED: &str = "commit";
+
+/// A commit to click. `place` tells it from the same one elsewhere on the page.
+pub fn commit(commit: &Commit, place: &str, k: &Kit) -> El {
     let branch = commit.branch.as_ref().map(|branch| small(&format!("not merged, on {branch}"), k));
-    let subject = paragraph(&commit.subject, k.c.text_muted, k);
-    let subject = col().grow(1.0).min_w(0.0).gap(2.0).child(subject).children(branch);
+    let key = format!("{place}-{}", commit.hash);
+    let (opened, from) = (commit.clone(), key.clone());
+    let subject = Link::new(&commit.subject)
+        .variant(LinkVariant::Muted)
+        .font(k.ty.body)
+        .wrap()
+        .on_press(move |s: &mut App| s.show_commit(opened.clone(), from.clone()))
+        .build(k);
+    let subject = col().grow(1.0).min_w(0.0).items_start().gap(2.0).child(subject.key(key)).children(branch);
     // All as wide, so that the subjects line up.
     let hash = small(&commit.hash, k).w(56.0);
     row().w_full().items_center().gap(10.0).pl(20.0).child(hash).child(subject)

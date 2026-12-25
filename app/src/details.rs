@@ -17,11 +17,13 @@ use sidestack_core::{Facts, text as plain, todo};
 
 use crate::sidebar::mark;
 use crate::state::App;
-use crate::tabs::{commit, document, resume};
+use crate::tabs::{LISTED, commit, document, resume};
 use crate::view::{paragraph, section, small};
 
 /// Characters of the first message shown before it is cut.
 const REQUEST: usize = 300;
+/// The commits in the conversation, which are also listed above it.
+const SAID: &str = "said";
 
 pub struct Details {
     /// One of the session's transcripts, which tells it from others.
@@ -177,7 +179,7 @@ fn outcome(session: &Session, review: &Review, k: &Kit) -> Option<El> {
         content.push(paragraph(&all, k.c.text_base, k));
         let list = |rows: Vec<El>| (!rows.is_empty()).then(|| col().w_full().gap(6.0).children(rows));
         content.extend(list(review.tickets.iter().map(|title| ticket(title, k)).collect()));
-        content.extend(list(review.commits.iter().map(|c| commit(c, k)).collect()));
+        content.extend(list(review.commits.iter().map(|c| commit(c, LISTED, k)).collect()));
     } else {
         if let Some(turn) = review.turns.last().filter(|turn| !turn.answer.is_empty()) {
             content.push(document(plain::opening(&turn.answer), "", k));
@@ -209,7 +211,7 @@ fn conversation(session: &Session, review: &Review, details: &Details, now: &Zon
         let turns = day.turns.iter().map(|(turn, commits)| {
             self::turn(turn, commits, &hour(turn, now), details.whole.contains(&turn.time), k)
         });
-        let commits = day.commits.iter().map(|c| commit(c, k));
+        let commits = day.commits.iter().map(|c| commit(c, SAID, k));
         let rows = col().w_full().gap(22.0).children(turns);
         let rows =
             rows.children((!day.commits.is_empty()).then(|| col().w_full().gap(6.0).children(commits)));
@@ -278,7 +280,7 @@ fn turn(turn: &Turn, commits: &[&Commit], time: &str, whole: bool, k: &Kit) -> E
             .build(k);
         body = body.child(row().child(more.key(format!("whole-{at}"))));
     }
-    let made =
-        (!commits.is_empty()).then(|| col().w_full().gap(6.0).children(commits.iter().map(|c| commit(c, k))));
+    let made = (!commits.is_empty())
+        .then(|| col().w_full().gap(6.0).children(commits.iter().map(|c| commit(c, SAID, k))));
     body.children(made).key(format!("turn-{at}"))
 }

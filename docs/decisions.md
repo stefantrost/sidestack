@@ -266,3 +266,14 @@ Agent's choices:
   command aren't noted anywhere.
 - The cost is what the agent noted, with subagents. It is left out when some of the work has no price, as when Claude Code
   hasn't added up its last messages yet.
+
+## 47. A commit's changes are shown in Sidestack, by Rune's own diff view (user asked for them, agent chose how, 2026-12-25)
+A click on a commit, in History or on a session's page, shows its message and its diff. It takes the place of the whole page, not
+only of the tab, because code needs the room, and leads back to where the click was.
+
+- Rune's diff view does the drawing: words that changed, folded lines, keys, large files. An own one would be a lot of code, and
+  a pager in the terminal would need a program for that.
+- Syntax colors make the app 1.7 MB larger, of 55. The user reads code there, so they are on.
+- One column with wrapped lines, because the user has the terminal next to it. Two columns are left out until someone asks.
+- git sends the whole files, so that folded lines open without asking it again. Above 8 MB it sends three lines around each change,
+  and above 32 MB the page says that the commit is too large.

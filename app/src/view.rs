@@ -10,7 +10,7 @@ use sidestack_core::{Facts, Status};
 use crate::split::Side;
 use crate::state::{App, can_follow};
 use crate::tabs::{self, Tab};
-use crate::{ideas, new_project, sidebar, terminal, tickets, welcome};
+use crate::{commit, ideas, new_project, sidebar, terminal, tickets, welcome};
 
 const NEW: &str = "new-session";
 /// The kit's icon for a split beside the page, turned.
@@ -100,6 +100,10 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         return top;
     };
     let tab = tabs::shown(s, facts);
+    if let Some(opened) = s.commit.as_ref().filter(|_| s.shows_commit()) {
+        let page = commit::page(s, top, opened, k);
+        return if s.split_is_open() { beside_terminal(s, page, k) } else { page };
+    }
 
     let mut about = col().w_full().gap(6.0);
     about = about.child(small(&facts.project.path.display().to_string(), k).selectable(true).key("path"));
@@ -121,22 +125,26 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if s.split_is_open() {
         // There may be little room for the page, so all of it scrolls.
         let page = col().w_full().child(top).child(content.w_full().max_w(WIDTH).padding(24.0));
-        let page = k.scroll_bar(viewport(page_key(s, facts, &tab)).child(page));
-        let (least, terminal) = match s.split.side {
-            Side::Below => ((160.0, 120.0), "terminal-below"),
-            Side::Beside => ((300.0, 320.0), "terminal-beside"),
-        };
-        return SplitPane::new(s.split.side.axis(), s.split.share(), page, terminal::view(s))
-            .key(terminal)
-            .min_sizes(least.0, least.1)
-            .label("Resize the terminal")
-            .on_change(|s: &mut App, share| s.split.set_share(share))
-            .on_double_press(|s: &mut App| s.split.halve())
-            .build(k);
+        return beside_terminal(s, k.scroll_bar(viewport(page_key(s, facts, &tab)).child(page)), k);
     }
     let content = viewport(page_key(s, facts, &tab)).child(content.w_full().max_w(WIDTH).padding(24.0));
     let content = col().w_full().grow(1.0).min_h(0.0).child(k.scroll_bar(content));
     col().w_full().h_full().child(top).child(content)
+}
+
+/// `page` with the terminal in a split.
+fn beside_terminal(s: &App, page: El, k: &Kit) -> El {
+    let (least, terminal) = match s.split.side {
+        Side::Below => ((160.0, 120.0), "terminal-below"),
+        Side::Beside => ((300.0, 320.0), "terminal-beside"),
+    };
+    SplitPane::new(s.split.side.axis(), s.split.share(), page, terminal::view(s))
+        .key(terminal)
+        .min_sizes(least.0, least.1)
+        .label("Resize the terminal")
+        .on_change(|s: &mut App, share| s.split.set_share(share))
+        .on_double_press(|s: &mut App| s.split.halve())
+        .build(k)
 }
 
 /// Key of what scrolls: with the split everything, otherwise the tab. By project and tab, so that each

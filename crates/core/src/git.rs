@@ -1,10 +1,11 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -339,19 +340,73 @@ fn parse_time(seconds: &str) -> Result<Timestamp> {
     Ok(Timestamp::from_second(seconds.trim().parse()?)?)
 }
 
-fn run(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
-        // Keep `status` from refreshing the index, and the repository's config from starting a
-        // file-watching program.
-        .env("GIT_OPTIONAL_LOCKS", "0")
+/// A commit and what it changed.
+#[derive(Debug)]
+pub struct Shown {
+    pub author: String,
+    pub message: String,
+    /// As `git diff` prints it, with all lines of each file. Only with a few around each change when
+    /// that is a lot.
+    pub patch: String,
+}
+
+/// Reads a commit by its hash.
+pub fn show(dir: &Path, hash: &str) -> Result<Shown> {
+    show_within(dir, hash, 8 << 20, 32 << 20)
+}
+
+/// `whole` and `most` are the bytes up to which a patch is read with all lines, and at all.
+fn show_within(dir: &Path, hash: &str, whole: usize, most: usize) -> Result<Shown> {
+    let about = run(dir, &["show", "--no-patch", "--format=%an%x1f%B", hash])?;
+    let (author, message) = about.split_once('\u{1f}').context("unexpected `git show` output")?;
+    let patch = |context: &str, most: usize| {
+        let form = ["show", "--format=", "--patch", "--find-renames", "--submodule=short", context];
+        // Whatever the user has set for their own eyes.
+        let plain = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
+        run_up_to(dir, &[&form[..], &plain, &[hash]].concat(), most)
+    };
+    let patch = match patch("--unified=1000000", whole)? {
+        Some(patch) => patch,
+        None => patch("--unified=3", most)?.context("it is too large")?,
+    };
+    Ok(Shown { author: text::clean(author), message: text::clean(message).trim().to_owned(), patch })
+}
+
+/// Like [`run`], or `None` when git prints more than `most` bytes.
+fn run_up_to(dir: &Path, args: &[&str], most: usize) -> Result<Option<String>> {
+    let mut git =
+        command(dir, args).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("can't run git")?;
+    let mut out = Vec::new();
+    let read = git.stdout.take().map(|pipe| pipe.take(most as u64 + 1).read_to_end(&mut out));
+    if out.len() > most {
+        // It may have ended by itself, because nobody reads it anymore.
+        let _ = git.kill();
+        git.wait()?;
+        return Ok(None);
+    }
+    read.transpose()?;
+    ensure!(git.wait()?.success(), "git {} failed", args[0]);
+    Ok(Some(String::from_utf8_lossy(&out).into_owned()))
+}
+
+fn command(dir: &Path, args: &[&str]) -> Command {
+    let mut git = Command::new("git");
+    // Keep `status` from refreshing the index, and the repository's config from starting a
+    // file-watching program.
+    git.env("GIT_OPTIONAL_LOCKS", "0")
         .args(["-c", "core.fsmonitor=false"])
+        // What the user may have set for their own eyes.
+        .args(["-c", "core.quotepath=false", "-c", "log.showSignature=false", "-c", "log.showRoot=true"])
         .args(args)
         .current_dir(dir)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
-        .env_remove("GIT_INDEX_FILE")
-        .output()
-        .context("can't run git")?;
+        .env_remove("GIT_INDEX_FILE");
+    git
+}
+
+fn run(dir: &Path, args: &[&str]) -> Result<String> {
+    let out = command(dir, args).output().context("can't run git")?;
     if !out.status.success() {
         let error = String::from_utf8_lossy(&out.stderr);
         bail!("git {} failed: {}", args[0], text::clean(error.trim()));
@@ -361,7 +416,43 @@ fn run(dir: &Path, args: &[&str]) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::page;
+    use super::*;
+
+    #[test]
+    fn a_large_commit_is_shown_with_less_around_its_changes_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=Zoë", "-c", "user.email=z@example.com", "-c", "commit.gpgsign=false"];
+            run(dir, &[&who[..], args].concat()).unwrap();
+        };
+        git(&["init", "-q"]);
+        // Settings that change what git prints.
+        for (name, value) in
+            [("diff.noprefix", "true"), ("color.ui", "always"), ("log.showSignature", "true")]
+        {
+            git(&["config", name, value]);
+        }
+        let lines: Vec<String> = (0..500).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(dir.join("ä.txt"), lines.concat()).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "First"]);
+        std::fs::write(dir.join("ä.txt"), lines.concat().replace("line 250\n", "changed\n")).unwrap();
+        git(&["commit", "-qam", "Second\n\nWith a body."]);
+
+        let shown = show(dir, "HEAD").unwrap();
+        assert_eq!((&*shown.author, &*shown.message), ("Zoë", "Second\n\nWith a body."));
+        assert!(shown.patch.starts_with("diff --git a/ä.txt b/ä.txt\n"), "{}", shown.patch);
+        assert!(shown.patch.contains("\n line 0\n") && shown.patch.contains("\n-line 250\n+changed\n"));
+        let patch = show_within(dir, "HEAD", 1000, 1000).unwrap().patch;
+        assert!(!patch.contains("\n line 0\n") && patch.contains("\n-line 250\n+changed\n"));
+        assert!(show_within(dir, "HEAD", 10, 10).unwrap_err().to_string().contains("too large"));
+        assert!(
+            show(dir, "HEAD~1").unwrap().patch.contains("\n+line 0\n"),
+            "the first commit has a patch, too"
+        );
+        assert!(show(dir, "nothing").is_err());
+    }
 
     #[test]
     fn a_remote_leads_to_its_page_without_its_login() {

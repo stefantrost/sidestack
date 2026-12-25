@@ -1,3 +1,4 @@
+mod commit;
 mod details;
 mod ideas;
 mod new_project;
@@ -124,6 +125,7 @@ mod tests {
     use sidestack_core::Config;
     use sidestack_core::agents::{Agent, State};
     use sidestack_core::config::{Day, Provider};
+    use sidestack_core::git::Commit;
     use sidestack_core::sessions::Tool;
     use tempfile::TempDir;
     use terminal::Screen;
@@ -616,6 +618,9 @@ mod tests {
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         };
         git(&["init", "-b", "main"]);
+        fs::write(cwd.join("long.txt"), "line\n".repeat(200)).unwrap();
+        fs::write(cwd.join("short.txt"), "the end\n").unwrap();
+        git(&["add", "long.txt", "short.txt"]);
         for (subject, time, tickets) in [
             ("By hand", "09:00", "- [ ] ship `it`\n- [x] old\n- [ ] later\n- [ ] undone\n"),
             ("Add login", "10:01", "- [x] ship `it`\n- [x] old\n- [ ] later\n- [x] undone\n"),
@@ -656,6 +661,40 @@ mod tests {
             listed.iter().all(|text| w.shows(text)) && !w.shows("By hand") && !w.shows("undone")
         };
         assert!(lists_them(&window) && window.rt.find("conversation").is_some());
+
+        // A commit is shown in place of the session, and leads back to it.
+        let log = Command::new("git").args(["log", "--format=%h"]).current_dir(&cwd).output().unwrap();
+        let log = String::from_utf8(log.stdout).unwrap();
+        let hashes: Vec<&str> = log.lines().collect();
+        window.scroll_and_click(&format!("commit-{}", hashes[1]));
+        window.wait("its changes", |w| w.shows("1 file, +2 −2"));
+        assert!(window.shows("Add login") && window.shows("- [x] ship `it`") && window.shows("- [x] undone"));
+        assert!(!lists_them(&window) && window.rt.find("came-out").is_none());
+        window.click("back-from-commit");
+        window.settle();
+        assert!(lists_them(&window) && window.rt.state.diff.files().is_empty());
+        // From the list of the days, also the first one of the repository.
+        window.scroll_and_click("back-to-history");
+        window.scroll_and_click(&format!("commit-{}", hashes[2]));
+        window.wait("the first commit", |w| w.shows("3 files, +205 −0"));
+        assert!(!window.shows("the end"));
+        window.write("]");
+        window.write("]");
+        window.wait("the third file", |w| w.shows("the end"));
+        window.click("back-from-commit");
+        window.settle();
+        assert!(window.rt.find("tab-history").is_some() && window.shows("Add logout"));
+        // One that git can't find anymore.
+        let gone = window.rt.state.project().unwrap().git.as_ref().unwrap().commits[0].clone();
+        window.rt.state.show_commit(Commit { hash: "0000000".into(), ..gone }, String::new());
+        window.wait("why there is nothing", |w| w.shows("Can't show this commit"));
+        window.click("playground/alpha");
+        window.settle();
+        assert!(window.rt.state.commit.is_none());
+        window.click("tab-history");
+        window.click("session-2026-01-01-11aa-22");
+        window.wait("the session", |w| w.rt.find("came-out").is_some());
+
         fs::remove_file(&transcript).unwrap();
         window.rt.state.scan();
         window.wait("what is left", |w| w.shows("What was said is gone"));
