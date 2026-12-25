@@ -606,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn a_session_lists_its_commits_also_without_its_transcript() {
+    fn a_session_lists_its_tickets_and_commits_also_without_its_transcript() {
         let mut window = Window::open(REPLY, RECORD);
         let cwd = window.home.path().join("Projects/playground/alpha");
         let git = |args: &[&str]| {
@@ -616,9 +616,15 @@ mod tests {
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         };
         git(&["init", "-b", "main"]);
-        for (subject, time) in [("By hand", "09:00"), ("Add login", "10:01"), ("Add logout", "10:02")] {
+        for (subject, time, tickets) in [
+            ("By hand", "09:00", "- [ ] ship `it`\n- [x] old\n- [ ] later\n- [ ] undone\n"),
+            ("Add login", "10:01", "- [x] ship `it`\n- [x] old\n- [ ] later\n- [x] undone\n"),
+            ("Add logout", "10:02", "- [x] ship `it`\n- [x] old\n- [ ] later\n- [ ] undone\n"),
+        ] {
+            fs::write(cwd.join("TODO.md"), tickets).unwrap();
+            git(&["add", "TODO.md"]);
             let date = format!("--date=2026-01-01T{time}:00Z");
-            git(&["commit", "--allow-empty", "-m", subject, &date]);
+            git(&["commit", "-m", subject, &date]);
         }
         let folder: String = cwd.to_str().unwrap().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
         let transcript = window.home.path().join(format!(".claude/projects/{folder}/11aa-22.jsonl"));
@@ -646,7 +652,8 @@ mod tests {
         window.click("session-2026-01-01-11aa-22");
         window.wait("the session", |w| w.rt.find("came-out").is_some());
         let lists_them = |w: &Window| {
-            w.shows("2 commits") && w.shows("Add login") && w.shows("Add logout") && !w.shows("By hand")
+            let listed = ["1 ticket finished, 2 commits", "ship it", "Add login", "Add logout"];
+            listed.iter().all(|text| w.shows(text)) && !w.shows("By hand") && !w.shows("undone")
         };
         assert!(lists_them(&window) && window.rt.find("conversation").is_some());
         fs::remove_file(&transcript).unwrap();

@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
-use rune::{El, Tx, col, row, text};
+use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, Kit, Link, LinkVariant, Spinner, glyphs};
 use sidestack_core::agents::State;
 use sidestack_core::describe::{came_out, count, left, session_days, standing, times};
@@ -175,8 +175,9 @@ fn outcome(session: &Session, review: &Review, k: &Kit) -> Option<El> {
     let mut content = Vec::new();
     if let Some(all) = came_out(review) {
         content.push(paragraph(&all, k.c.text_base, k));
-        let commits = review.commits.iter().map(|c| commit(c, k));
-        content.extend((!review.commits.is_empty()).then(|| col().w_full().gap(6.0).children(commits)));
+        let list = |rows: Vec<El>| (!rows.is_empty()).then(|| col().w_full().gap(6.0).children(rows));
+        content.extend(list(review.tickets.iter().map(|title| ticket(title, k)).collect()));
+        content.extend(list(review.commits.iter().map(|c| commit(c, k)).collect()));
     } else {
         if let Some(turn) = review.turns.last().filter(|turn| !turn.answer.is_empty()) {
             content.push(document(plain::opening(&turn.answer), "", k));
@@ -188,6 +189,14 @@ fn outcome(session: &Session, review: &Review, k: &Kit) -> Option<El> {
         }
     }
     (!content.is_empty()).then(|| part("Came out", content, k).key("came-out"))
+}
+
+/// A finished ticket, in line with the commits below.
+fn ticket(title: &str, k: &Kit) -> El {
+    let tick = icon(&glyphs::CIRCLE_CHECK, k.text_size(14.0)).color(k.c.success.icon);
+    let title = document(title, "", k).opacity(0.7);
+    let title = col().grow(1.0).min_w(0.0).child(title);
+    row().w_full().items_center().gap(10.0).pl(20.0).child(row().w(56.0).child(tick)).child(title)
 }
 
 /// Everything that was said, by day, with the commits that came of it.

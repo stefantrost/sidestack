@@ -1,6 +1,7 @@
 //! What came of a session and what is left of it for the user, from git, `TODO.md` and the agent's own
 //! files. Read when the user opens a session, and not kept.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -9,8 +10,9 @@ use jiff::Timestamp;
 
 use crate::agents::State;
 use crate::describe::maker;
+use crate::docs::checkbox;
 use crate::facts::Facts;
-use crate::git::{self, Commit, Git};
+use crate::git::{self, Commit, Diff, Git};
 use crate::sessions::{self, Edit, Session, Tool, Turn};
 use crate::text::last_question;
 use crate::todo;
@@ -26,7 +28,7 @@ pub struct Review {
     pub turns: Vec<Turn>,
     /// Newest first.
     pub commits: Vec<Commit>,
-    /// Titles of the tickets it finished.
+    /// Titles of the tickets it finished, as Markdown. Newest first.
     pub tickets: Vec<String>,
     /// Whether the agent's files tell when it committed. Otherwise there may be commits.
     pub tells_commits: bool,
@@ -63,9 +65,11 @@ pub fn read(home: &Path, facts: &Facts, session: &Session) -> Result<Review> {
     let file = if dir.is_dir() { todo::file(dir)? } else { None };
     let mut tickets = Vec::new();
     if let Some((name, text)) = &file {
-        let mut diffs = git::diffs(dir, &commits, name)?;
-        let edits = recalled.edits.iter().filter(|edit| edit.path == dir.join(name));
-        diffs.extend(edits.map(|edit| edit.diff.clone()));
+        let mut edits: Vec<&Edit> =
+            recalled.edits.iter().filter(|edit| edit.path == dir.join(name)).collect();
+        edits.sort_by_key(|edit| Reverse(edit.time));
+        let mut diffs: Vec<Diff> = edits.into_iter().map(|edit| edit.diff.clone()).collect();
+        diffs.extend(git::diffs(dir, &commits, name)?);
         let added: HashSet<&str> =
             diffs.iter().flat_map(|diff| &diff.added).map(|line| line.trim()).collect();
         let now = todo::read(text).unwrap_or_default();
@@ -83,7 +87,7 @@ pub fn read(home: &Path, facts: &Facts, session: &Session) -> Result<Review> {
             left.extend(assumptions.map(left_by));
         }
         // Some are gone from the file since, but none that is there and open is finished.
-        let is_open = |title: &str| now.iter().any(|ticket| ticket.title == title && !ticket.done);
+        let is_open = |title: &str| text.lines().any(|line| checkbox(line) == Some((false, title)));
         for title in diffs.iter().flat_map(todo::ticked).filter(|title| !is_open(title)) {
             if !tickets.iter().any(|known| known == title) {
                 tickets.push(title.to_owned());
