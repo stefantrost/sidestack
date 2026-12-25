@@ -86,3 +86,9 @@ Only the user can do these.
 - [ ] Start next ticket: does the agent do only that one, tick it and stop?
 - [ ] The Ideas page: is it the right place, and what should happen to an idea's description when its project starts?
 - [ ] Minimize the window: does Sidestack go quiet in Activity Monitor?
+- [ ] Join the Apple Developer Program, about $99 a year
+      The first step in `docs/releasing.md`. Without it, macOS refuses Sidestack on other Macs.
+- [ ] Make the certificate and the key, and add the five secrets on GitHub
+      Steps 2 to 5 in `docs/releasing.md`. Then answer the question in the ticket about signing, under New.
+- [ ] Allow the first release: pushing `main` and the tag `v0.1.0`
+      Tell an agent, which then pushes, watches the workflow and tries the install from GitHub.
