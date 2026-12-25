@@ -104,6 +104,9 @@ about a part, that part becomes a ticket under New. Otherwise they park the tick
 `crates/core/src/ticket-rules.md`. opencode and Hermes get it only with "Start next ticket", and Claude Code not in sessions
 that were started elsewhere. For those, and for agents you start yourself, add rules to their global instructions.
 
+They are also told to begin the subject of each commit that fixes a bug with `fix:`, with or without a ticket. That is what
+"Past bug fixes" in the Insights tab counts, besides words such as "fix" and "bug".
+
 ## Settings
 
 In the app, ⌘, opens the settings. They are kept in `~/.config/sidestack/config.json`, which you can also

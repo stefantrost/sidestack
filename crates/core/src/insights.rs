@@ -348,6 +348,9 @@ fn follow(changes: Vec<(Commit, Vec<Touched>)>) -> (Vec<String>, Vec<Work>) {
 
 /// Whether the subject of a commit says that it fixes a bug.
 fn is_fix(subject: &str) -> bool {
+    // As the rules for agents ask for it: see `todo::RULES`. Whatever comes behind it, that was meant.
+    static MARKED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^fix(\([^)]*\))?!?:").expect("valid pattern"));
     static FIX: LazyLock<Regex> = LazyLock::new(|| {
         let words = r"(?i)\b(fix(e[sd]|ing)?|(hot|bug)-?fix(es)?|bugs?|regressions?|crash(e[sd]|ing)?)\b";
         Regex::new(words).expect("valid pattern")
@@ -358,7 +361,7 @@ fn is_fix(subject: &str) -> bool {
         let words = r"|\b(typos?|lint(er|ing|s)?|formatting|fmt|clippy|spelling|wording|whitespace|readme)\b";
         Regex::new(&[kinds, words].concat()).expect("valid pattern")
     });
-    FIX.is_match(subject) && !OTHER.is_match(subject)
+    MARKED.is_match(subject) || FIX.is_match(subject) && !OTHER.is_match(subject)
 }
 
 impl Step {
@@ -565,7 +568,8 @@ mod tests {
     fn a_fix_is_told_by_its_subject() {
         for subject in [
             "Fix a crash at the start",
-            "fix(core): keep the order",
+            "fix: keep the whitespace of pasted text",
+            "fix(core)!: keep the formatting",
             "Fixed #12",
             "Hotfix for login",
             "bugfix: x",

@@ -325,3 +325,12 @@ its kinds of nodes.
 
 Not chosen: Lizard, which knows more languages but has to be installed, and an own reader that counts braces, which gets strings,
 templates and macros wrong.
+
+## 51. Agents mark bug fixes with `fix:` (user, 2026-12-25)
+Most of the user's commits don't say when they fix a bug, so "Past bug fixes" stayed nearly empty. Now the rules that Sidestack
+gives to agents (decision 35) ask for the mark. Unlike the rest of those rules, this one is also for work without a ticket,
+because many bugs are fixed right away. It counts whatever the subject says behind it. Commits from before stay as they are, and
+nothing guesses about them.
+
+Tried with two agents in throwaway repositories whose commits look different, with and without tickets: both marked only the bug,
+not the features nor a typo.

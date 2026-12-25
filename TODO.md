@@ -91,10 +91,11 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       Needs the commands and their results from the transcript, which `read` in `crates/core/src/sessions.rs` goes through.
       To find out first: how to tell that a command is a check, and that it failed, in each agent's transcripts. Files changed
       by commands aren't known, so "not run since" must not claim more than that.
-- [ ] Tell bug fixes also without the word "fix" in the subject
+- [x] Tell bug fixes also without the word "fix" in the subject
       Most of the user's commits don't have it, so "Past bug fixes" in the Insights tab stays empty there. Other signs could be a
       ticket that says so, or lines that were changed again days after they were written.
       Question: should agents mark a fix in the commit's subject, as with `fix:`? That would be exact, but only from then on.
+      Answer: yes, by the rules that Sidestack gives them.
 - [ ] Count how often each function changed, not only its file
       For hotspots in the Insights tab: in a file with one busy function, all long ones look hot now. `git log -L` tells, but it
       runs once for each function. `edit_line` in `app/src/state.rs` opens them.

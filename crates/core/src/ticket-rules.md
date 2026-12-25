@@ -1,7 +1,8 @@
 # How to do tickets
 
 These instructions come from Sidestack, the app that started you. They are for tickets: tasks from `TODO.md` in the
-project's top folder. Where other instructions for tickets differ, these count. They don't change how you do anything else.
+project's top folder. Where other instructions for tickets differ, these count. Only the part "Commits that fix a bug" is also
+for work without a ticket. They don't change how you do anything else.
 
 ## Which one
 
@@ -15,6 +16,13 @@ project's top folder. Where other instructions for tickets differ, these count. 
   already, because the ticket names it or somebody stopped halfway, go on there and first merge the main branch into it.
 - Leave changes that aren't yours out of your commits.
 - In a folder without git, do the ticket without a branch.
+
+## Commits that fix a bug
+
+- Begin the subject of a commit that fixes a bug with `fix:`, as in `fix: keep the order after a restart`. Do so in every
+  project, also when its other commits look different: Sidestack counts them to show where bugs come back.
+- A bug is something in the program that worked wrong before you started. Typos, formatting, a failing build and your own
+  mistakes from the same work are none.
 
 ## Questions only the user can answer
 
