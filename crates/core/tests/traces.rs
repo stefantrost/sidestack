@@ -508,6 +508,10 @@ fn links_in_documents_lead_to_files_of_the_project() {
     for link in ["../other/README.md", "way-out/README.md", "//etc/hosts", "%2e%2e/other", ".."] {
         assert_eq!(found("README.md", link), Err("it is outside of the project".into()), "{link}");
     }
+    assert_eq!(docs::file(&app, "docs/50% done.md").as_deref(), Some("docs/50% done.md"));
+    for path in ["docs", "docs/none.md", "docs/b\u{3}.md", "way-out/README.md", "/etc/hosts"] {
+        assert_eq!(docs::file(&app, path), None, "{path}");
+    }
     assert!(found("README.md", "docs/b%03.md").unwrap_err().contains("control characters"));
     assert!(found("README.md", "docs/none.md").unwrap_err().contains("No such file"));
 }

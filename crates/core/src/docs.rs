@@ -112,6 +112,17 @@ pub fn linked(dir: &Path, doc: &str, link: &str) -> Result<String> {
         Some(path) => dir.join(path),
         None => dir.join(doc.rsplit_once('/').map_or("", |(folder, _)| folder)).join(path),
     };
+    inside(dir, &path)
+}
+
+/// The path of a file in the project in `dir` that can be opened. `None` when it isn't there, or leads out
+/// of the project.
+pub fn file(dir: &Path, path: &str) -> Option<String> {
+    let path = Some(dir.join(path)).filter(|path| path.is_file())?;
+    inside(dir, &path).ok()
+}
+
+fn inside(dir: &Path, path: &Path) -> Result<String> {
     let (path, dir) = (path.canonicalize()?, dir.canonicalize()?);
     let path = path.strip_prefix(dir).ok().context("it is outside of the project")?;
     let path = path.to_str().context("its name isn't text")?;

@@ -5,9 +5,10 @@ use std::path::Path;
 use anyhow::Result;
 use jiff::tz::TimeZone;
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::diff::{DiffMode, DiffView, PreparedDiff, parse_folded};
-use rune_kit::{Kit, Link, LinkVariant, Spinner, glyphs};
+use rune_kit::diff::{DiffMode, DiffView, FileDiff, PreparedDiff, parse_folded};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, Spinner, glyphs};
 use sidestack_core::describe::{count, when};
+use sidestack_core::docs;
 use sidestack_core::git::{self, Commit};
 use sidestack_core::text::clip;
 
@@ -31,6 +32,8 @@ pub struct About {
     author: String,
     /// The message without its first line.
     body: String,
+    /// For each file, its path to open it. `None` when it isn't there anymore, or isn't text.
+    paths: Vec<Option<String>>,
 }
 
 pub struct Shown {
@@ -44,8 +47,18 @@ pub fn read(dir: &Path, hash: &str) -> Result<Box<Shown>> {
     let body = shown.message.split_once('\n').map_or("", |(_, body)| body).trim().to_owned();
     // Long lines wrap: next to the terminal there is little room.
     let files = parse_folded(&shown.patch, AROUND);
+    let path = |file: &FileDiff| docs::file(dir, file.path()).filter(|_| !file.binary);
+    let about = About { author: shown.author, body, paths: files.iter().map(path).collect() };
     let diff = PreparedDiff::with_options(files, DiffMode::Unified, true, None);
-    Ok(Box::new(Shown { about: About { author: shown.author, body }, diff }))
+    Ok(Box::new(Shown { about, diff }))
+}
+
+/// Opens a file as it is now.
+fn open_button(s: &App, file: usize, k: &Kit) -> Option<El> {
+    let about = s.commit.as_ref()?.about.as_ref()?.as_ref().ok()?;
+    let path = about.paths.get(file)?.clone()?;
+    let button = Button::new("Open in nvim").variant(ButtonVariant::Outline).control_size(ControlSize::Small);
+    Some(button.on_press(move |s: &mut App| s.edit_file(&path)).build(k).key(format!("open-{file}")))
 }
 
 /// Another one for each commit, so that its changes start at the top.
@@ -103,8 +116,13 @@ pub fn page(s: &App, top: El, opened: &Opened, k: &Kit) -> El {
             col().px(24.0).child(paragraph("This commit changes no files.", k.c.text_muted, k))
         }
         Some(Ok(_)) => {
-            let diff = DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff);
-            diff.key(diff_key(&commit.hash)).focusable(true).scroll_bar(true).build(s, k)
+            let kit = k.clone();
+            DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff)
+                .key(diff_key(&commit.hash))
+                .header_actions(move |s, file| row().children(open_button(s, file, &kit)))
+                .focusable(true)
+                .scroll_bar(true)
+                .build(s, k)
         }
     };
     let about =

@@ -1025,6 +1025,14 @@ impl App {
             self.focus = Some(terminal::KEY.into());
         }
         self.leave_tickets();
+        if let Some(opened) =
+            self.commit.as_ref().filter(|_| tab == Tab::History && self.tab == Tab::Terminal)
+        {
+            // Back from nvim, which one of its files was opened in.
+            self.focus = Some(commit::diff_key(&opened.commit.hash));
+            self.tab = tab;
+            return;
+        }
         self.open_tab(tab);
     }
 

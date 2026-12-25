@@ -50,6 +50,7 @@ committed, because its notes don't tell.
 
 A click on a commit shows what it changed. Unchanged lines are folded and open with a click. `]` and `[` go to the next and
 the previous file, `j` and `k` to the next and the previous change. While the terminal is next to it, that gets all keys.
+**Open in nvim** opens a file as it is now, not as it was in the commit.
 
 ## Tickets
 

@@ -277,3 +277,5 @@ only of the tab, because code needs the room, and leads back to where the click 
 - One column with wrapped lines, because the user has the terminal next to it. Two columns are left out until someone asks.
 - git sends the whole files, so that folded lines open without asking it again. Above 8 MB it sends three lines around each change,
   and above 32 MB the page says that the commit is too large.
+- "Open in nvim" on each file only opens it, for now (user). A file that is gone, isn't text or leads out of the project has no
+  such button, for the reason in decision 36.

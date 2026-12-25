@@ -675,12 +675,20 @@ mod tests {
         assert!(lists_them(&window) && window.rt.state.diff.files().is_empty());
         // From the list of the days, also the first one of the repository.
         window.scroll_and_click("back-to-history");
+        fs::remove_file(cwd.join("long.txt")).unwrap();
         window.scroll_and_click(&format!("commit-{}", hashes[2]));
         window.wait("the first commit", |w| w.shows("3 files, +205 −0"));
-        assert!(!window.shows("the end"));
+        assert!(!window.shows("the end") && window.rt.find("open-0").is_some());
         window.write("]");
+        assert!(window.shows("long.txt") && window.rt.find("open-1").is_none(), "it is gone");
         window.write("]");
         window.wait("the third file", |w| w.shows("the end"));
+        let nvim = Some("nvim -- 'short.txt'".into());
+        assert_eq!(window.click_and_open("open-2"), ("Projects/playground/alpha".into(), nvim));
+        assert!(window.rt.state.tab == tabs::Tab::Terminal);
+        window.click("tab-history");
+        window.settle();
+        assert!(window.shows("3 files, +205 −0"), "back from nvim, the commit is still open");
         window.click("back-from-commit");
         window.settle();
         assert!(window.rt.find("tab-history").is_some() && window.shows("Add logout"));

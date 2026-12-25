@@ -164,7 +164,8 @@ are only there when they have something to show.
 - [x] A click on a session in History shows how it stands, what is left for the user, what was asked and what came out, with the
       conversation folded (decision 46)
 - [ ] The same page shows the turning points: a ticket under New
-- [x] A click on a commit shows its message and what it changed, with Rune's diff view (decision 47)
+- [x] A click on a commit shows its message and what it changed, with Rune's diff view (decision 47). Each file opens in nvim,
+      for now at its start
 - [x] Plan: open items first, then the whole file (changed in milestone 9). A folder of tickets shows only its open tickets
 - [x] AGENTS.md, and CLAUDE.md when it says more than where to find another file
 - [x] Links in these files and in plans open with a click: pages in the browser, files of the project in nvim or
