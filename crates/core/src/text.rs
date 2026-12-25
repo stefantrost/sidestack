@@ -43,10 +43,52 @@ pub fn clean(text: &str) -> String {
         .collect()
 }
 
+/// The first paragraphs of some Markdown, enough to tell what it is about.
+pub fn opening(markdown: &str) -> &str {
+    const ENOUGH: usize = 300;
+    let (mut end, mut fences) = (0, 0);
+    for part in markdown.split_inclusive("\n\n") {
+        end += part.len();
+        fences += part.matches("```").count();
+        // Code may have empty lines, and can't be cut there. Nor is it of use to end with what only
+        // announces the next part.
+        let announces = part.starts_with('#') || part.trim_end().ends_with(':');
+        if end >= ENOUGH && fences % 2 == 0 && !announces {
+            break;
+        }
+    }
+    markdown[..end].trim_end()
+}
+
 /// The first `max` characters, marked when something was cut.
 pub fn clip(text: &str, max: usize) -> String {
     match text.char_indices().nth(max) {
         Some((end, _)) => format!("{} […]", text[..end].trim_end()),
         None => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::opening;
+
+    #[test]
+    fn an_excerpt_ends_with_a_whole_part_that_says_something() {
+        let long = "Words. ".repeat(50).trim_end().to_owned();
+        let kept = |text: &str| opening(&format!("{text}\n\nThe rest.")).to_owned();
+        assert_eq!(kept(&long), long);
+        for text in [
+            format!("Short.\n\n```\n{long}\n\nb\n```"),
+            format!("{long} Like this:\n\n- a\n- b"),
+            format!("Short.\n\n{long}"),
+        ] {
+            assert_eq!(kept(&text), text);
+        }
+        assert_eq!(
+            opening(&format!("# Title\n\n{long}\n\n## More\n\nThe rest.")),
+            format!("# Title\n\n{long}")
+        );
+        assert_eq!(opening("Short.\n\nAll of it."), "Short.\n\nAll of it.");
+        assert_eq!(opening(""), "");
     }
 }

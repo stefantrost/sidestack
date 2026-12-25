@@ -239,3 +239,12 @@ Not chosen:
 - A mark in the commit message: Sidestack doesn't write to projects (decision 2).
 - Bars or lanes for sessions at the same time. They hardly ever are, so words are enough.
 - Letting the user correct a match: no upkeep (decision 1).
+
+## 45. A session's details are read when it is opened (user asked for them, agent chose how, 2026-12-25)
+A click on a session in History shows each message of the user, the last thing the agent said about it, and the commits made
+until the next message. It is read from the transcript each time and stays in memory, so decision 42 holds: when the agent
+deletes the transcript, only title, times and commits are left. What looks like a password is removed, as in titles.
+
+What the agent says between its steps and what its tools print are left out, because that is most of a transcript and tells
+little afterwards. Long messages and answers only begin, with a button for the rest. The newest is on top, as in the list: the
+user mostly wants to know where they stopped. It takes the place of the list, because one session can fill many screens.

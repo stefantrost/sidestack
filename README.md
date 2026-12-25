@@ -41,7 +41,8 @@ It is a new file that isn't committed, so you can change it first.
 A click on a link in a document or plan opens it: a page in the browser, a file of the project in nvim or in its tab.
 
 The History tab shows for each day which agent sessions you worked in and the commits they made. Other commits are under "No
-session found": yours, a script's, or those an agent made in a way Sidestack can't see.
+session found": yours, a script's, or those an agent made in a way Sidestack can't see. A click on a session shows what you
+asked in it, how the agent answered, and the commits that came of it.
 
 ## Tickets
 
@@ -117,7 +118,7 @@ some.
 
 Sidestack keeps the title and folder of each session, and when it was worked in and may have made commits, in
 `~/Library/Application Support/sidestack` (`~/.local/share/sidestack` on Linux), because agents delete old sessions. It keeps
-nothing that was said in them.
+nothing that was said in them: that is read from the agent's own files when you open a session, and is gone when they are.
 
 ## More
 

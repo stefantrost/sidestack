@@ -140,9 +140,12 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
 }
 
 /// Key of what scrolls: with the split everything, otherwise the tab. By project and tab, so that each
-/// one starts at the top.
+/// one starts at the top, like the details of a session.
 pub fn page_key(s: &App, facts: &Facts, tab: &Tab) -> String {
     let project = facts.project.key();
+    if let Some(details) = s.details.as_ref().filter(|_| *tab == Tab::History) {
+        return format!("page/{project}/{}", details.headline);
+    }
     if s.split_is_open() { format!("page/{project}") } else { format!("page/{project}/{}", tab.id()) }
 }
 

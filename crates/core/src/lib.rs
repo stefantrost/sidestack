@@ -34,6 +34,7 @@ pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
 pub use project::{Places, Project};
+use sessions::{Session, Turn};
 use todo::{Change, Ticket};
 
 #[derive(Clone)]
@@ -141,6 +142,11 @@ impl Sidestack {
         let places = self.places()?;
         let sessions = sessions::load(&self.home, &places, &self.data)?;
         facts::collect(places.projects()?, sessions, &places, Timestamp::now())
+    }
+
+    /// What was said in a session; see [`sessions::turns`].
+    pub fn turns(&self, session: &Session) -> Result<Vec<Turn>> {
+        sessions::turns(&self.home, session)
     }
 
     /// Coding agents running in the projects, those that need the user first.

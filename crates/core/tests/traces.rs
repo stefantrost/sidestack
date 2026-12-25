@@ -647,6 +647,101 @@ fn a_fork_has_only_its_own_work() {
 }
 
 #[test]
+fn what_was_said_is_read_from_the_transcripts() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let title = |t: &str| json!({"type": "custom-title", "customTitle": t});
+    let first = [
+        user("2026-01-01T10:00:00Z", "add login"),
+        agent("2026-01-01T10:01:00Z", "Looking."),
+        agent("2026-01-01T10:02:00Z", "Done, with password=hunter2secret now."),
+    ];
+    let copied = first.clone().map(|mut line| {
+        line["forkedFrom"] = json!({"sessionId": "first"});
+        line
+    });
+    let last = [user("2026-01-02T10:00:00Z", "add logout"), agent("2026-01-02T10:01:00Z", "Added.")];
+    let original = world.claude("personal/app", "first", &[&[title("Plan")][..], &first].concat());
+    world.claude("personal/app", "same", &[&[title("Plan (fork)")][..], &copied, &last].concat());
+    let other = [user("2026-01-03T10:00:00Z", "test it"), user("2026-01-03T10:00:30Z", "quickly")];
+    world.claude(
+        "personal/app",
+        "other",
+        &[&[title("Test")][..], &copied, &other, &[agent("2026-01-03T10:01:00Z", "It works.")]].concat(),
+    );
+    let said = |id: &str| -> Vec<(String, String)> {
+        let sessions = world.facts("personal/app").sessions;
+        let session = sessions.iter().find(|s| s.id.as_deref() == Some(id)).unwrap();
+        let turns = world.sidestack.turns(session).unwrap();
+        turns.into_iter().map(|turn| (turn.question, turn.answer)).collect()
+    };
+    let turn = |question: &str, answer: &str| (question.to_owned(), answer.to_owned());
+    let whole = [turn("add login", "Done, with password=[redacted] now."), turn("add logout", "Added.")];
+    assert_eq!(said("same"), whole, "what both have is there once");
+    assert_eq!(said("other"), [turn("test it", ""), turn("quickly", "It works.")]);
+    // The copy is all that is left.
+    fs::remove_file(original).unwrap();
+    assert_eq!(said("same"), whole);
+    let gone = world.facts("personal/app").sessions.remove(0);
+    fs::remove_file(&gone.sources[0]).unwrap();
+    assert_eq!(world.sidestack.turns(&gone).unwrap().len(), 0);
+}
+
+#[test]
+fn a_session_has_its_commits_below_what_led_to_them() {
+    let world = World::new();
+    world.write("Projects/personal/app/a.txt", "a");
+    let commit_at = |time: &str| call(time, time, "Bash", "git commit");
+    let lines = [
+        &[user("2026-01-05T10:00:00Z", "add login")][..],
+        &commit_at("2026-01-05T10:05:00Z"),
+        &commit_at("2026-01-05T10:06:00Z"),
+        &[user("2026-01-05T10:10:00Z", "add logout")],
+        &commit_at("2026-01-05T10:15:00Z"),
+        &[user("2026-01-05T22:50:00Z", "test it")],
+        &commit_at("2026-01-05T23:10:00Z"),
+        &[agent("2026-01-05T23:11:00Z", "Done.")],
+    ];
+    world.claude("personal/app", "one", &lines.concat());
+    let mut facts = world.facts("personal/app");
+    let commit = |time: &str| Commit {
+        hash: time[11..16].into(),
+        time: time.parse().unwrap(),
+        authored: time.parse().unwrap(),
+        subject: String::new(),
+        branch: None,
+    };
+    let times = ["05T23:10", "05T10:15", "05T10:06", "05T10:05"];
+    let commits = times.map(|time| commit(&format!("2026-01-{time}:00Z"))).into();
+    facts.git = Some(Git { commits, ..Git::default() });
+    let turns = world.sidestack.turns(&facts.sessions[0]).unwrap();
+    let now: ZonedDateTime = "2026-01-06T12:00:00+01:00[Europe/Berlin]".parse().unwrap();
+    let hashes = |commits: &[&Commit]| -> String { commits.iter().map(|c| format!(" {}", c.hash)).collect() };
+    let shown = |turns| -> Vec<String> {
+        let mut shown = Vec::new();
+        for day in describe::session_days(&facts, &facts.sessions[0], turns, &now) {
+            shown.push(format!("{} {}", day.title, day.hours));
+            shown.extend(day.turns.iter().map(|(t, commits)| format!("{}:{}", t.question, hashes(commits))));
+            shown.push(format!("before:{}", hashes(&day.commits)));
+        }
+        shown
+    };
+    let days = ["Today 00:00–00:11", "Yesterday 11:00–00:00"];
+    let expected = [
+        days[0],
+        "before: 23:10",
+        days[1],
+        "test it:",
+        "add logout: 10:15",
+        "add login: 10:06 10:05",
+        "before:",
+    ];
+    assert_eq!(shown(&turns), expected);
+    // Without the transcript, the commits are still there.
+    assert_eq!(shown(&[]), [days[0], "before: 23:10", days[1], "before: 10:15 10:06 10:05"]);
+}
+
+#[test]
 fn commits_on_other_branches_are_known_and_keep_the_time_they_were_made() {
     let world = World::new();
     let dir = world.write("Projects/personal/app/a.txt", "a").parent().unwrap().to_owned();
@@ -922,6 +1017,8 @@ fn opencode_sessions_come_from_its_database() {
     db.execute("UPDATE session_v2 SET time_updated = 2 WHERE id = 'ses_4'", []).unwrap();
     let sessions = world.facts("personal/app").sessions;
     assert_eq!((sessions.len(), sessions[0].title.as_deref()), (2, Some("Title ses_4")));
+    let turns = world.sidestack.turns(&sessions[0]).unwrap();
+    assert_eq!((&*turns[0].question, &*turns[0].answer), ("ask ses_4", "Did more.\nThen more."));
 
     db.execute("DELETE FROM session_v2", []).unwrap();
     let sessions = world.facts("personal/app").sessions;

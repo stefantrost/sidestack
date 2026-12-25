@@ -1,16 +1,21 @@
 //! The tabs of a project's page. A tab is only there when it has something to show.
 
+use std::path::PathBuf;
+
 use jiff::tz::TimeZone;
 use rune::{El, Tx, col, el, row};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MissingImage, SegmentedControl, Spinner};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, MissingImage, SegmentedControl, Spinner,
+};
 use sidestack_core::describe::{Stint, age, timeline};
 use sidestack_core::docs::{Part, Plan};
 use sidestack_core::git::{COMMITS, Commit};
+use sidestack_core::sessions::Session;
 use sidestack_core::{Facts, Status, text as plain};
 
 use crate::state::App;
-use crate::tickets;
 use crate::view::{button, markdown, paragraph, section, small};
+use crate::{details, tickets};
 
 /// Uncommitted files listed before the rest is only counted.
 const FILES: usize = 20;
@@ -93,7 +98,10 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
             Some(doc) => col().child(document(&doc.text, &doc.path, k).key("doc")),
             None => no_readme(s, facts, k),
         },
-        Tab::History => history(s, facts, k),
+        Tab::History => match s.details.as_ref().zip(s.detailed()) {
+            Some((details, session)) => details::page(s, facts, session, details, k),
+            None => history(s, facts, k),
+        },
         Tab::Plan => {
             let plans = facts.plans.iter().map(|p| plan(p, s, k).key(p.path.clone()));
             let frozen = facts.plans.iter().any(|p| p.frozen && !p.path.contains('/'));
@@ -139,7 +147,7 @@ fn no_readme(s: &App, facts: &Facts, k: &Kit) -> El {
 }
 
 /// The text of a file, or a part of it. `path` is the file's in the project.
-fn document(text: &str, path: &str, k: &Kit) -> El {
+pub fn document(text: &str, path: &str, k: &Kit) -> El {
     // Data for other programs above the text would be drawn as one big heading.
     let front = text.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---\n"));
     let front = front.filter(|(data, _)| data.lines().next().is_some_and(|line| line.contains(':')));
@@ -211,11 +219,11 @@ fn history(s: &App, facts: &Facts, k: &Kit) -> El {
     if !files.is_empty() {
         body = body.child(section("Uncommitted", files, k).key("uncommitted"));
     }
-    let open = s.open_sessions();
     for day in timeline(facts, &s.now.to_zoned_datetime(TimeZone::system())) {
         let stints = day.stints.iter().map(|stint| {
-            let running = open.iter().any(|o| std::ptr::eq(*o, stint.session));
-            self::stint(stint, running, k)
+            let source = stint.session.sources.first().cloned().unwrap_or_default();
+            let name = source.file_stem().unwrap_or_default().to_string_lossy();
+            self::stint(s, stint, format!("session-{}-{name}", day.date), source.clone(), k)
         });
         let others = (!day.others.is_empty()).then(|| {
             // Without any session, there was none to look for.
@@ -231,15 +239,27 @@ fn history(s: &App, facts: &Facts, k: &Kit) -> El {
     body
 }
 
-/// A session with the commits it made that day.
-fn stint(stint: &Stint, running: bool, k: &Kit) -> El {
+/// A session with the commits it made that day. `key` is for its headline.
+fn stint(s: &App, stint: &Stint, key: String, source: PathBuf, k: &Kit) -> El {
     let session = stint.session;
-    let title = paragraph(session.base_title().unwrap_or("untitled"), k.c.text_base, k);
-    let title = col().gap(2.0).child(title).child(small(&stint.about(), k));
-    let line = line(title, k.c.text_base, k);
-    let line = match (&session.id, session.resume()) {
-        _ if !stint.is_latest => line,
-        _ if running => line.child(small("open now", k)),
+    let headline = key.clone();
+    let title = Link::new(session.base_title().unwrap_or("untitled"))
+        .variant(LinkVariant::Neutral)
+        .font(k.ty.body)
+        .wrap()
+        .on_press(move |s: &mut App| s.show_details(source.clone(), headline.clone()))
+        .build(k);
+    let title = col().items_start().gap(2.0).child(title.key(key)).child(small(&stint.about(), k));
+    let resume = stint.is_latest.then(|| resume(s, session, k));
+    let line = line(title, k.c.text_base, k).children(resume);
+    col().w_full().gap(6.0).child(line).children(stint.commits.iter().map(|c| commit(c, k)))
+}
+
+/// The way to go on with a session, or why there is none.
+pub fn resume(s: &App, session: &Session, k: &Kit) -> El {
+    let running = s.open_sessions().iter().any(|open| std::ptr::eq(*open, session));
+    match (&session.id, session.resume()) {
+        _ if running => small("open now", k),
         (Some(id), Some(command)) => {
             let (dir, tool) = (session.cwd.clone(), session.tool);
             let button = Button::new("Continue")
@@ -247,14 +267,13 @@ fn stint(stint: &Stint, running: bool, k: &Kit) -> El {
                 .control_size(ControlSize::Small)
                 .on_press(move |s: &mut App| s.continue_session(dir.clone(), tool, command.clone()))
                 .build(k);
-            line.child(button.key(format!("continue-{id}")))
+            button.key(format!("continue-{id}"))
         }
-        _ => line.child(small("deleted", k)),
-    };
-    col().w_full().gap(6.0).child(line).children(stint.commits.iter().map(|c| commit(c, k)))
+        _ => small("deleted", k),
+    }
 }
 
-fn commit(commit: &Commit, k: &Kit) -> El {
+pub fn commit(commit: &Commit, k: &Kit) -> El {
     let branch = commit.branch.as_ref().map(|branch| small(&format!("not merged, on {branch}"), k));
     let subject = paragraph(&commit.subject, k.c.text_muted, k);
     let subject = col().grow(1.0).min_w(0.0).gap(2.0).child(subject).children(branch);

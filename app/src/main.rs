@@ -1,3 +1,4 @@
+mod details;
 mod ideas;
 mod new_project;
 mod outside;
@@ -532,6 +533,52 @@ mod tests {
         assert!(window.rt.find("continue-11aa-22").is_none(), "that would open it twice");
         window.click("personal/zeta");
         assert!(window.shows("Start omp"), "the agent runs in another project");
+    }
+
+    #[test]
+    fn the_headline_of_a_session_shows_what_was_said() {
+        let mut window = Window::open(REPLY, RECORD);
+        let cwd = window.home.path().join("Projects/playground/alpha");
+        let folder: String = cwd.to_str().unwrap().replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let transcript = window.home.path().join(format!(".claude/projects/{folder}/11aa-22.jsonl"));
+        fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        let line = |role: &str, time: &str, text: &str| {
+            json!({"type": role, "timestamp": format!("2026-01-01T{time}Z"), "cwd": cwd,
+                   "aiTitle": "Launch", "message": {"role": role, "content": text}})
+        };
+        let answer = format!("Three steps.\n\n{}\n\nThe last word.", "Many words. ".repeat(40));
+        let mut said = [line("user", "10:00:00", "Plan the launch"), line("assistant", "10:01:00", &answer)]
+            .map(|line| format!("{line}\n"))
+            .concat();
+        fs::write(&transcript, &said).unwrap();
+        window.click("playground/alpha");
+        window.rt.state.scan();
+        window.until("the session", |s| s.project().is_some_and(|f| !f.sessions.is_empty()));
+        window.click("tab-history");
+        assert!(window.shows("Launch") && !window.shows("Plan the launch"));
+
+        let headline = "session-2026-01-01-11aa-22";
+        window.click(headline);
+        assert!(window.rt.find(headline).is_none(), "the list is gone");
+        window.until("what was said", |s| s.details.as_ref().is_some_and(|d| d.turns.is_some()));
+        assert!(window.shows("Plan the launch") && window.shows("Three steps."));
+        assert!(!window.shows("The last word."), "a long answer only begins");
+        window.click("whole-2026-01-01T10:00:00Z");
+        assert!(window.shows("The last word.") && window.shows("Show less"));
+
+        // It goes on while it is shown.
+        said += &format!("{}\n", line("user", "10:05:00", "And the party?"));
+        fs::write(&transcript, said).unwrap();
+        window.rt.state.scan();
+        window.wait("the new question", |w| w.shows("And the party?"));
+        assert!(window.shows("The last word."), "what was unfolded stays so");
+        window.click("back-to-history");
+        window.settle();
+        assert!(window.rt.find(headline).is_some() && !window.shows("Plan the launch"));
+
+        window.click(headline);
+        window.click("tab-history");
+        assert!(window.rt.find(headline).is_some(), "the tab leads back to the list, too");
     }
 
     #[test]

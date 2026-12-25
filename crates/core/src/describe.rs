@@ -12,7 +12,7 @@ use crate::agents::{Agent, State};
 use crate::docs::Plan;
 use crate::facts::{Facts, Status};
 use crate::git::{COMMITS, Commit, Git};
-use crate::sessions::{Period, Session, Tool};
+use crate::sessions::{Period, Session, Tool, Turn};
 
 impl Tool {
     pub fn label(self) -> &'static str {
@@ -178,6 +178,7 @@ pub fn history(facts: &Facts, now: Timestamp) -> Vec<(&'static str, Vec<String>)
 /// A day of a project's history. Everything in it is newest first.
 #[derive(Debug, Default)]
 pub struct Day<'a> {
+    pub date: Date,
     pub title: String,
     pub stints: Vec<Stint<'a>>,
     /// Commits for which no session was found.
@@ -258,7 +259,7 @@ pub fn timeline<'a>(facts: &'a Facts, now: &ZonedDateTime) -> Vec<Day<'a>> {
 
     let mut seen: Vec<*const Session> = Vec::new();
     let days = days.into_iter().rev().map(|(date, mut day)| {
-        day.title = day_title(date, now.date());
+        (day.date, day.title) = (date, day_title(date, now.date()));
         day.stints.sort_by_key(|stint| Reverse(stint.periods.iter().map(|period| period.to).max()));
         for i in 0..day.stints.len() {
             let (above, rest) = day.stints.split_at_mut(i);
@@ -269,6 +270,38 @@ pub fn timeline<'a>(facts: &'a Facts, now: &ZonedDateTime) -> Vec<Day<'a>> {
             stint.hours = hours(&stint.periods, zone);
         }
         day
+    });
+    days.collect()
+}
+
+/// A day of a single session. Everything in it is newest first.
+#[derive(Debug)]
+pub struct SessionDay<'a> {
+    pub title: String,
+    pub hours: String,
+    /// What the user wrote, each with the commits made before they wrote again.
+    pub turns: Vec<(&'a Turn, Vec<&'a Commit>)>,
+    /// Commits from before they wrote anything that day, or all when that isn't known anymore.
+    pub commits: Vec<&'a Commit>,
+}
+
+/// The days of `session`, which is one of `facts`, newest first. Expects the oldest of `turns` first.
+pub fn session_days<'a>(
+    facts: &'a Facts,
+    session: &Session,
+    turns: &'a [Turn],
+    now: &ZonedDateTime,
+) -> Vec<SessionDay<'a>> {
+    let date = |time: Timestamp| time.to_zoned_datetime(now.time_zone().clone()).date();
+    let days = timeline(facts, now).into_iter().filter_map(|day| {
+        let stint = day.stints.into_iter().find(|stint| std::ptr::eq(stint.session, session))?;
+        let mut commits = stint.commits;
+        let turns = turns.iter().rev().filter(|turn| date(turn.time) == day.date).map(|turn| {
+            let since = commits.iter().take_while(|commit| commit.authored >= turn.time).count();
+            (turn, commits.drain(..since).collect())
+        });
+        let turns = turns.collect();
+        Some(SessionDay { title: day.title, hours: stint.hours, turns, commits })
     });
     days.collect()
 }

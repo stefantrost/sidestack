@@ -22,11 +22,12 @@ use sidestack_core::arrangement::Section;
 use sidestack_core::config::Provider;
 use sidestack_core::project::suggest_name;
 use sidestack_core::reminder::{self, Log};
-use sidestack_core::sessions::{Session, Tool};
+use sidestack_core::sessions::{Session, Tool, Turn};
 use sidestack_core::terminals::quote;
 use sidestack_core::todo::{self, Change, Ticket};
 use sidestack_core::{Agent, Arrangement, Config, Facts, Sidestack, Status, agents, docs, tmux};
 
+use crate::details::Details;
 use crate::ideas::Editing;
 use crate::new_project::NewProject;
 use crate::outside::Outside;
@@ -63,6 +64,12 @@ pub enum News {
     Session {
         project: String,
         session: String,
+    },
+    /// What was said in a session up to when it `ended`, by its transcript.
+    Said {
+        source: PathBuf,
+        ended: Timestamp,
+        turns: Result<Vec<Turn>>,
     },
     /// Something the user asked for didn't work.
     Failed(String),
@@ -114,6 +121,8 @@ pub struct App {
     deleted: Option<(Ticket, Option<Ticket>)>,
     /// The tab chosen for that project; see [`crate::tabs::shown`].
     pub tab: Tab,
+    /// The session shown in the History tab in place of the list.
+    pub details: Option<Details>,
     /// Paths of that project's plans to show in full.
     pub whole_plans: HashSet<String>,
     /// The ticket being dragged.
@@ -236,6 +245,7 @@ impl App {
             editing: None,
             deleted: None,
             tab: Tab::default(),
+            details: None,
             whole_plans: HashSet::new(),
             sorting: SortableState::new(),
             ticket: TextEdit::default(),
@@ -640,6 +650,31 @@ impl App {
         });
     }
 
+    /// Shows what happened in a session. `headline` is the key of what was clicked.
+    pub fn show_details(&mut self, source: PathBuf, headline: String) {
+        self.details = Some(Details::new(source, headline));
+        self.read_details();
+    }
+
+    /// The session shown in detail.
+    pub fn detailed(&self) -> Option<&Session> {
+        let source = &self.details.as_ref()?.source;
+        self.project()?.sessions.iter().find(|session| session.sources.contains(source))
+    }
+
+    /// Reads what was said in the session shown, unless that is known already.
+    fn read_details(&mut self) {
+        let (Some(sidestack), Some(session)) = (self.sidestack.clone(), self.detailed().cloned()) else {
+            return;
+        };
+        let Some(details) = self.details.as_mut().filter(|d| d.read != Some(session.ended)) else { return };
+        details.read = Some(session.ended);
+        let source = details.source.clone();
+        self.background("read the session", move || {
+            Some(News::Said { source, ended: session.ended, turns: sidestack.turns(&session) })
+        });
+    }
+
     pub fn continue_session(&mut self, dir: PathBuf, tool: Tool, command: String) {
         self.open_agent("Can't continue the session", dir, move |rules| tool.with_rules(&command, rules));
     }
@@ -945,7 +980,7 @@ impl App {
             self.focus_terminal = true;
         }
         self.leave_tickets();
-        self.tab = tab;
+        (self.tab, self.details) = (tab, None);
     }
 
     /// Forgets what was going on in the Plan tab. A field that is gone can't tell that it lost the keys.
@@ -1159,7 +1194,7 @@ impl App {
 
     fn leave_page(&mut self) {
         (self.selected, self.ideas_shown) = (None, false);
-        self.tab = Tab::default();
+        (self.tab, self.details) = (Tab::default(), None);
         self.whole_plans.clear();
         self.leave_tickets();
         self.ticket = TextEdit::default();
@@ -1303,6 +1338,12 @@ impl App {
                         self.look();
                     }
                 }
+                News::Said { source, ended, turns } => {
+                    let details = self.details.as_mut();
+                    if let Some(details) = details.filter(|d| d.source == source && d.read == Some(ended)) {
+                        details.turns = Some(turns.map_err(|e| format!("{e:#}")));
+                    }
+                }
                 News::Failed(why) => self.error = Some(why),
                 News::Login(result) => {
                     let asked = self.login.is_some();
@@ -1373,12 +1414,13 @@ impl App {
         if self.project().is_none() && !self.ideas_shown && !self.welcome {
             self.select_first();
         }
+        self.read_details();
     }
 
     fn select_first(&mut self) {
         let first = self.projects.iter().flatten().next();
         self.selected = first.map(|f| f.project.key());
-        self.tab = Tab::default();
+        (self.tab, self.details) = (Tab::default(), None);
         self.leave_terminal();
     }
 }

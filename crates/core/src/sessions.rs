@@ -17,7 +17,7 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::databases::Database;
+use crate::databases::{self, Database};
 use crate::project::Places;
 use crate::terminals::quote;
 use crate::{store, text, turns};
@@ -63,6 +63,19 @@ pub struct Session {
     /// continued.
     #[serde(skip)]
     pub id: Option<String>,
+    /// Its transcripts, the newest first: several when forks are shown as one. What an agent keeps in
+    /// a database is named as if it was a file in there.
+    #[serde(skip)]
+    pub sources: Vec<PathBuf>,
+}
+
+/// Something the user wrote in a session, and what came of it.
+#[derive(Debug, Clone)]
+pub struct Turn {
+    pub time: Timestamp,
+    pub question: String,
+    /// The last thing the agent said about it, as Markdown. Empty when it said nothing yet.
+    pub answer: String,
 }
 
 impl Tool {
@@ -213,6 +226,7 @@ pub fn load(home: &Path, places: &Places, data: &Path) -> Result<Vec<Session>> {
         .map(|(file, mut session)| {
             let there = file.exists() || stored.contains(&file);
             session.id = id(session.tool, &file).filter(|_| there && session.cwd.is_dir());
+            session.sources.push(file);
             if session.active.is_empty() {
                 session.active.push(Period { from: session.ended, to: session.ended });
             }
@@ -221,6 +235,28 @@ pub fn load(home: &Path, places: &Places, data: &Path) -> Result<Vec<Session>> {
         .collect();
     sessions.sort_by_key(|s| Reverse(s.ended));
     Ok(merge_forks(sessions))
+}
+
+/// What was said in a session, oldest first. Read from the agent's own files each time, because
+/// nothing of it is kept. Empty when the agent has deleted them.
+pub fn turns(home: &Path, session: &Session) -> Result<Vec<Turn>> {
+    let mut turns = Vec::new();
+    for source in &session.sources {
+        let mut talk = Talk { turns: Some(Vec::new()), ..Talk::default() };
+        if let Some(database) = Database::open(session.tool, home)? {
+            let id = source.file_name().unwrap_or_default().to_string_lossy();
+            talk.listen(database.messages(&id)?);
+        } else if source.exists() {
+            read(source, std::slice::from_ref(&session.cwd), &mut talk)
+                .with_context(|| format!("can't read {}", source.display()))?;
+        }
+        turns.extend(talk.turns.unwrap_or_default());
+    }
+    // What a fork copied is there twice, or belongs to a session that is shown on its own.
+    turns.retain(|turn| session.active.iter().any(|p| (p.from..=p.to).contains(&turn.time)));
+    turns.sort_by_key(|turn| turn.time);
+    turns.dedup_by_key(|turn| turn.time);
+    Ok(turns)
 }
 
 /// Brings `archive` up to date with an agent's database. Returns what stands for the sessions in
@@ -240,15 +276,7 @@ fn from_database(
             let known = archive.transcripts.get(&path).is_some_and(|e| e.modified == listed.modified);
             if outdated || !known {
                 let mut talk = Talk::default();
-                for message in database.messages(&listed.id)? {
-                    if message.by_user {
-                        talk.user(&message.text, message.time)
-                    } else {
-                        talk.agent(&message.text)
-                    }
-                    message.time.into_iter().for_each(|time| talk.worked(time));
-                    talk.ended = message.time.or(talk.ended);
-                }
+                talk.listen(database.messages(&listed.id)?);
                 let session = talk.finish(tool, listed.title, listed.cwd);
                 archive
                     .transcripts
@@ -285,6 +313,7 @@ fn merge_forks(sessions: Vec<Session>) -> Vec<Session> {
             Some(newer) => {
                 newer.active.extend(session.active);
                 newer.committing.extend(session.committing);
+                newer.sources.extend(session.sources);
             }
             None => kept.push(session),
         }
@@ -440,6 +469,8 @@ struct Talk {
     committing: Vec<Period>,
     /// Calls without a result so far, by their place in `committing`.
     calls: HashMap<String, usize>,
+    /// What was said. `None` when nobody wants to know.
+    turns: Option<Vec<Turn>>,
 }
 
 impl Talk {
@@ -468,33 +499,77 @@ impl Talk {
     }
 
     fn user(&mut self, text: &str, time: Option<Timestamp>) {
-        if !text.trim().is_empty() {
-            self.user_spoke = true;
-            self.asked = time.or(self.asked);
+        if text.trim().is_empty() {
+            return;
+        }
+        self.user_spoke = true;
+        self.asked = time.or(self.asked);
+        if let (Some(turns), Some(time)) = (&mut self.turns, time) {
+            turns.push(Turn { time, question: shown(text), answer: String::new() });
         }
     }
 
     fn agent(&mut self, text: &str) {
-        self.agent_spoke |= !text.trim().is_empty();
+        if text.trim().is_empty() {
+            return;
+        }
+        self.agent_spoke = true;
+        if let Some(turn) = self.turns.as_mut().and_then(|turns| turns.last_mut()) {
+            turn.answer = shown(text);
+        }
+    }
+
+    /// Takes in what an agent keeps in a database.
+    fn listen(&mut self, messages: Vec<databases::Message>) {
+        for message in messages {
+            if message.by_user {
+                self.user(&message.text, message.time)
+            } else {
+                self.agent(&message.text)
+            }
+            message.time.into_iter().for_each(|time| self.worked(time));
+            self.ended = message.time.or(self.ended);
+        }
     }
 
     /// `None` when one side said nothing.
     fn finish(self, tool: Tool, title: Option<String>, cwd: PathBuf) -> Option<Session> {
         let ended = self.ended.filter(|_| self.user_spoke && self.agent_spoke)?;
-        let title = title.map(|title| text::redact(&text::clean(&title)).trim().to_owned());
-        let title = title.filter(|title| !title.is_empty());
+        let title = title.map(|title| shown(&title)).filter(|title| !title.is_empty());
         let (active, committing) = (join(self.active), self.committing);
-        Some(Session { tool, title, cwd, ended, asked: self.asked, active, committing, id: None })
+        Some(Session {
+            tool,
+            title,
+            cwd,
+            ended,
+            asked: self.asked,
+            active,
+            committing,
+            id: None,
+            sources: Vec::new(),
+        })
     }
 }
 
+/// `text` without what must not be on screen.
+fn shown(text: &str) -> String {
+    text::redact(&text::clean(text)).trim().to_owned()
+}
+
 fn digest(tool: Tool, file: &Path, scope: &[PathBuf]) -> Result<Option<Session>> {
+    let mut talk = Talk::default();
+    let about = read(file, scope, &mut talk)?;
+    Ok(about.and_then(|(cwd, title)| talk.finish(tool, title, cwd)))
+}
+
+/// Takes in a transcript. Returns the folder and title of the session, or `None` when it isn't the
+/// user's or not from a folder in `scope`.
+fn read(file: &Path, scope: &[PathBuf], talk: &mut Talk) -> Result<Option<(PathBuf, Option<String>)>> {
     let mut reader = BufReader::with_capacity(1 << 16, File::open(file)?);
     let mut buffer = Vec::new();
     let mut cwd: Option<PathBuf> = None;
     let mut began: Option<Timestamp> = None;
     let (mut custom_title, mut auto_title) = (None, None);
-    let mut talk = Talk::default();
     loop {
         buffer.clear();
         if reader.read_until(b'\n', &mut buffer)? == 0 {
@@ -561,5 +636,5 @@ fn digest(tool: Tool, file: &Path, scope: &[PathBuf]) -> Result<Option<Session>>
         }
         talk.ended = time.or(talk.ended);
     }
-    Ok(cwd.and_then(|cwd| talk.finish(tool, custom_title.or(auto_title), cwd)))
+    Ok(cwd.map(|cwd| (cwd, custom_title.or(auto_title))))
 }

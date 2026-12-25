@@ -158,8 +158,9 @@ are only there when they have something to show.
 - [x] The status and the buttons stay in place above the tabs, in one row when the window is wide enough
 - [x] README, or a button that has the LLM write one
 - [x] History: uncommitted files, then the sessions of each day with the commits they made, and those without a session.
-      Only the latest 50 commits, also from branches that aren't merged. A click continues a session; this replaces the
+      Only the latest 50 commits, also from branches that aren't merged. A button continues a session; this replaces the
       "Other sessions…" menu
+- [x] A click on a session in History shows what was asked and answered in it, with the commits that came of it
 - [x] Plan: open items first, then the whole file (changed in milestone 9). A folder of tickets shows only its open tickets
 - [x] AGENTS.md, and CLAUDE.md when it says more than where to find another file
 - [x] Links in these files and in plans open with a click: pages in the browser, files of the project in nvim or
@@ -169,7 +170,8 @@ Done when: the user finds what they need about a project without leaving Sidesta
 
 Pointers: `app/src/tabs.rs` decides which tabs there are and draws them. `crates/core/src/readme.rs` writes a README, and
 decides which files the LLM gets to see. `timeline` in `crates/core/src/describe.rs` makes the days of History, from what
-`digest` in `sessions.rs` notes of each transcript.
+`digest` in `sessions.rs` notes of each transcript. `app/src/details.rs` draws a session, from what `turns` in `sessions.rs`
+reads again.
 `markdown` in `app/src/view.rs` draws text with links, `follow` in `app/src/state.rs` opens them. A test clicks a link by its
 address, as in `window.click("https://a.dev")`.
 
