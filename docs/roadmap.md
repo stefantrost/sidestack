@@ -35,8 +35,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Since 2026-12-26, the insights know which module uses which: loops, rules, links, how far a change reaches, and modules that
   change together (decision 56). `sidestack gate` also fails for more modules in loops and for broken rules. The user asked for
   exactly these parts, but hasn't seen them yet.
-- Since 2026-12-26, a tab Map draws how the code is divided, where work piles up and how far a change goes (decision 58,
-  milestone 14). It is a first version, and the user hasn't seen it yet.
+- Since 2026-12-26, a tab Map draws how the code is divided and where work piles up (decision 58, milestone 14). The user found the
+  view of what a change reaches useless. In its place are Flows and Trace (decision 61), which they haven't seen yet.
 - Since 2026-12-26, git runs the gate before each commit in the user's projects (decision 60). It is on for the user, too. No agent
   has met it in real work yet: look whether they make the code simpler, or cut it in pieces that say nothing.
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
@@ -527,27 +527,37 @@ Found out (2026-12-25), on the user's projects:
 
 ## Milestone 14: a map of the code (first version)
 
-After this, the user sees at a glance what a project is made of, and what a change can reach.
+After this, the user sees at a glance what a project is made of, and how it works.
 
 - [x] A tab Map, also in the View menu with ⇧⌘M: packages, folders and modules as boxes above those they use
 - [x] A click leads from the whole project to a package, to a module with what is around it, and to its functions in nvim
-- [x] Colors for hotspots, and for what a commit or uncommitted work changed and what uses that
+- [x] Colors for hotspots
+- [x] Flows: what happens on a request or command, by the parts it passes and step by step
+- [x] Trace: a function with its code, and in it the code of those it calls. Also the way to another function or a text
 - [ ] The user finds the pictures useful, and says what is missing
 
-Done when: the user understood a project, or the reach of a change, from the picture without opening the code.
+Done when: the user understood a project from the picture without opening the code.
 
-Pointers: `crates/core/src/map.rs` decides which boxes there are and how far a change goes, `describe/map.rs` words it.
+Pointers: `crates/core/src/map.rs` decides which boxes there are and which of them a flow passes, `describe/map.rs` words it.
 `app/src/map.rs` draws it, `app/src/map/layout.rs` places boxes and lines, and `app/src/state/map.rs` keeps what is shown.
 `crates/metrics/src/about.rs` finds what a file says about itself.
+For Flows and Trace, `crates/flows` finds the calls. `crates/core/src/calls.rs` reads the code for it, `trace.rs` has the tree of
+functions that are open, and `describe/flows.rs` the words. In `app/src/map/`, `start.rs` is the list one starts with, `flow.rs`
+and `trace.rs` are the two pages.
 
 Found out (2026-12-26):
 
-- Reading takes 0.2 s here and for a Go project with 18,000 lines.
+- Reading takes 0.2 s here and for a Go project with 18,000 lines. The calls are read at the same time and take as long.
 - `rune::memo::layout_size` tells how much room an element had in the last frame, and builds the window again when that changes.
 - In scripts for the window, an event moves the pointer without a click only with `"type": "move"`. In a small window, tabs can be
   scrolled out of the bar. Then choose them from the menu, as in `{"t": 2, "menu": "map"}`.
-- Known from `code-viz` and not here: which function calls which. Its pages for a request or command, for one function and for a
-  change by functions need that.
+- `crates/flows` gave the same links as `code-viz` on seven projects before it was changed. Since then, it knows whole paths in Rust
+  (`crate::a::b()`), what is inside of an `Option`, `Result` or list, and commands that become an enum. All links that this
+  added or took away here were looked at. `sidestack list` had 97 steps, like each other command, and has 10 since.
+- In Rust, calls on what a closure gets are the most that is missing, as its type isn't known. They are only counted as unclear when
+  no library has a method with that name, or `map` and `iter` alone would be a quarter of all calls here.
+- In scripts for the window, `{"t": 3, "type": "type", "text": "..."}` types into the field that has the focus.
+- To render without touching the user's git config, give the app its own `HOME` with a `.config/sidestack/config.json`, too.
 
 ## Known problems
 

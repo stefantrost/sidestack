@@ -1,7 +1,10 @@
 //! The Map tab: the code as boxes, each above those it uses. A click on one shows what is inside. Colors show where
-//! work piles up, or how far a change goes. See decision 58.
+//! work piles up, or which boxes a request or command passes. See decisions 58 and 61.
 
+mod flow;
 mod layout;
+mod start;
+mod trace;
 
 use rune::{Color, Cursor, El, LineCap, Path, Shape, StrokeStyle, Tx, canvas, col, el, row, text};
 use rune_kit::{
@@ -9,10 +12,10 @@ use rune_kit::{
 };
 use sidestack_core::describe::insights::lines;
 use sidestack_core::describe::map as words;
-use sidestack_core::map::{Map, Part, Picture, Scope, Touch};
+use sidestack_core::map::{Map, Part, Picture, Scope};
 
 use crate::insights;
-use crate::state::{App, InsightsPage, Lens, MapPage};
+use crate::state::{App, FlowPage, InsightsPage, Lens, MapPage};
 use crate::view::{paragraph, reading, small};
 
 use layout::{Frame, Layout, layout};
@@ -32,26 +35,46 @@ fn all(code: &InsightsPage, map: &Map, k: &Kit) -> El {
     if map.modules.is_empty() {
         return paragraph(words::NOTHING, k.c.text_muted, k);
     }
-    let colors = Colors::new(page, map, k);
+    let body = col().w_full().gap(20.0).child(top(page, k));
+    match (page.lens, &page.flow, &page.trace) {
+        (Lens::Trace, _, Some(trace)) => body.child(trace::page(trace, map, k)),
+        (Lens::Trace, ..) | (Lens::Flows, None, _) => body.child(start::page(code, map, k)),
+        (Lens::Flows, flow, _) => body.children(picture(page, map, flow.as_ref(), k)).children(
+            flow.as_ref().map(|flow| col().w_full().pt(8.0).child(flow::steps(code, flow, map, k))),
+        ),
+        (Lens::Parts | Lens::Hotspots, ..) => {
+            body.children(picture(page, map, None, k)).children(inside(code, map, k))
+        }
+    }
+}
+
+/// What there is to see, and the boxes with what is around them.
+fn picture(page: &MapPage, map: &Map, flow: Option<&FlowPage>, k: &Kit) -> Vec<El> {
     let one = BOX.map(|points| k.text_size(points));
     // Known only once it was laid out.
     let width = rune::memo::layout_size(ROOM).map(|[width, _]| width);
-    let layout = width.map(|width| layout(&page.picture, one, width));
+    let shown = flow.map_or(&page.picture, |flow| &flow.picture);
+    let layout = width.map(|width| layout(shown, one, width));
 
-    let about = col().w_full().gap(6.0).children(about(page, map, layout.as_ref(), &colors, k));
-    let picture = layout.map(|layout| drawing(page, map, &layout, one, &colors, k));
-    let picture = el().key(ROOM).w_full().children(picture);
-    let Picture { used_by, uses, .. } = &page.picture;
-    let body = col().w_full().gap(20.0).child(top(page, k)).child(about);
-    let body = body.children(around("Used by", "map-users", used_by, k)).child(picture);
-    let body = body.children(around("Uses", "map-used", uses, k));
-    let inside = map.module(&page.scope).map(|module| insights::inside(code, module, k));
-    body.children(
-        inside.map(|lists| col().w_full().max_w(crate::view::WIDTH).gap(28.0).pt(8.0).children(lists)),
-    )
+    let about = match flow {
+        Some(flow) => flow::about(flow, map, &page.picture, layout.as_ref(), k),
+        None => about(page, map, layout.as_ref(), k),
+    };
+    let about = col().w_full().gap(6.0).children(about);
+    let drawn = layout.map(|layout| drawing(page, map, &layout, one, flow, k));
+    let drawn = el().key(ROOM).w_full().children(drawn);
+    let Picture { used_by, uses, .. } = shown;
+    let (users, used) = (around("Used by", "map-users", used_by, k), around("Uses", "map-used", uses, k));
+    [Some(about), users, Some(drawn), used].into_iter().flatten().collect()
 }
 
-/// The way back, and what the colors are about.
+/// What is in the module shown.
+fn inside(code: &InsightsPage, map: &Map, k: &Kit) -> Option<El> {
+    let lists = insights::inside(code, map.module(&code.map.scope)?, k);
+    Some(col().w_full().max_w(crate::view::WIDTH).gap(28.0).pt(8.0).children(lists))
+}
+
+/// The way back, and what else there is to see.
 fn top(page: &MapPage, k: &Kit) -> El {
     let trail = &page.picture.trail;
     let steps = trail.iter().enumerate().flat_map(|(at, (scope, name))| {
@@ -66,38 +89,41 @@ fn top(page: &MapPage, k: &Kit) -> El {
     });
     // In a small window, the choice goes into a line of its own.
     let steps = row().grow(1.0).min_w(k.text_size(180.0)).items_center().gap(8.0).children(steps);
-    let lenses = [Lens::Parts, Lens::Hotspots, Lens::Changes];
-    let selected = lenses.iter().position(|lens| *lens == page.lens);
-    let labels = ["Parts", "Hotspots", "Changes"];
+    row().w_full().flex_wrap().items_center().gap(16.0).child(steps).child(lenses(page, k).shrink_by(0.0))
+}
+
+/// Segments with room for the longest of them, as they are all as wide.
+fn choice(labels: &[&str], selected: Option<usize>, k: &Kit) -> SegmentedControl {
     let padding = 2.0 * SegmentedMetrics::kit(k).padding_x;
-    let widths = labels.map(|label| rune::text::measure(label, &[], k.ty.ui, None).0 + padding);
-    // They are all as wide as the longest.
-    let width = labels.len() as f32 * widths.into_iter().fold(0.0, f32::max);
-    let choice = SegmentedControl::new(&labels, selected)
-        .width(Some(width))
-        .label("Color the boxes by")
+    let widths = labels.iter().map(|label| rune::text::measure(label, &[], k.ty.ui, None).0 + padding);
+    let width = labels.len() as f32 * widths.fold(0.0, f32::max);
+    SegmentedControl::new(labels, selected).width(Some(width))
+}
+
+fn lenses(page: &MapPage, k: &Kit) -> El {
+    let lenses = [Lens::Parts, Lens::Hotspots, Lens::Flows, Lens::Trace];
+    let selected = lenses.iter().position(|lens| *lens == page.lens);
+    choice(&["Parts", "Hotspots", "Flows", "Trace"], selected, k)
+        .label("What to see of the code")
         .key("map-lens")
         .segment_key(0, "map-parts")
         .segment_key(1, "map-hotspots")
-        .segment_key(2, "map-changes")
+        .segment_key(2, "map-flows")
+        .segment_key(3, "map-trace")
         .on_pick(move |s: &mut App, picked, _: &mut Tx| s.change_map(|page| page.lens = lenses[picked]))
-        .build(k);
-    row().w_full().flex_wrap().items_center().gap(16.0).child(steps).child(choice.shrink_by(0.0))
+        .build(k)
 }
 
 /// What there is to see, and what isn't there.
-fn about(page: &MapPage, map: &Map, layout: Option<&Layout>, colors: &Colors, k: &Kit) -> Vec<El> {
+fn about(page: &MapPage, map: &Map, layout: Option<&Layout>, k: &Kit) -> Vec<El> {
     let picture = &page.picture;
     let mut lines = Vec::new();
-    match page.lens {
-        Lens::Parts => {
-            let module =
-                map.module(&page.scope).map(|module| &module.about).filter(|about| !about.is_empty());
-            lines.extend(module.map(|about| paragraph(about, k.c.text_base, k)));
-            lines.push(paragraph(&words::picture(map, &page.scope, picture), k.c.text_base, k));
-        }
-        Lens::Hotspots => lines.push(paragraph(&words::heat(map, picture), k.c.text_base, k)),
-        Lens::Changes => lines.extend(change(page, map, colors, k)),
+    if page.lens == Lens::Hotspots {
+        lines.push(paragraph(&words::heat(map, picture), k.c.text_base, k));
+    } else {
+        let module = map.module(&page.scope).map(|module| &module.about).filter(|about| !about.is_empty());
+        lines.extend(module.map(|about| paragraph(about, k.c.text_base, k)));
+        lines.push(paragraph(&words::picture(map, &page.scope, picture), k.c.text_base, k));
     }
     let how = "Each box is above those it uses, and thicker lines stand for more. Point at a box to see all its links: \
                blue ones lead to what it uses, yellow ones come from what uses it.";
@@ -108,27 +134,6 @@ fn about(page: &MapPage, map: &Map, layout: Option<&Layout>, colors: &Colors, k:
     }
     lines.extend(words::unknown(map).filter(|_| page.scope == Scope::All).map(small));
     lines
-}
-
-/// Which change is shown, how far it goes, and the way to others.
-fn change(page: &MapPage, map: &Map, colors: &Colors, k: &Kit) -> Vec<El> {
-    let Some((change, [has_newer, has_older])) = page.change(map) else {
-        return vec![paragraph("No commit has changed code yet.", k.c.text_muted, k)];
-    };
-    let step = |label: &str, key: &str, is_there: bool, step: fn(&mut MapPage)| {
-        let button = Button::new(label).variant(ButtonVariant::Outline).control_size(ControlSize::Small);
-        let button = button.disabled(!is_there).on_press(move |s: &mut App| s.change_map(step));
-        button.build(k).key(key).shrink_by(0.0)
-    };
-    let newer = step("Newer", "map-newer", has_newer, MapPage::show_newer);
-    let older = step("Older", "map-older", has_older, MapPage::show_older);
-    let (title, date) = words::change(change);
-    let title = text(title).font(k.ty.body_medium).color(k.c.text_base).truncate().min_w(0.0);
-    let date = date.map(|date| small(&date, k).single_line().shrink_by(0.0));
-    let title =
-        row().w_full().items_center().gap(8.0).child(newer).child(older).child(title.key("map-change"));
-    let title = title.children(date);
-    vec![title, paragraph(&words::reach(map, &colors.touched), k.c.text_base, k)]
 }
 
 /// Parts that aren't in the picture. A click leads there.
@@ -144,97 +149,81 @@ fn around(title: &str, key: &str, parts: &[(Part, usize)], k: &Kit) -> Option<El
     (!parts.is_empty()).then(|| line.key(key.to_owned()))
 }
 
-/// What each box looks like, for what the colors are about.
-struct Colors {
-    /// See [`Map::touched`]. Empty when no change is shown.
-    touched: Vec<Option<Touch>>,
-    k: Kit,
-}
-
+/// What a box looks like.
 struct Look {
     fill: Color,
     border: Color,
     words: String,
+    /// Behind the name, and its color.
+    aside: (String, Color),
     /// Whether it has nothing to do with what is shown.
     is_faint: bool,
 }
 
 impl Look {
-    fn plain(words: String, is_faint: bool, k: &Kit) -> Look {
-        Look { fill: k.c.text_base.alpha(0.05), border: k.c.border_base, words, is_faint }
+    fn plain(words: String, is_faint: bool, part: &Part, k: &Kit) -> Look {
+        let (fill, aside) = (k.c.text_base.alpha(0.05), (lines(part.lines), k.c.text_faint));
+        Look { fill, border: k.c.border_base, words, aside, is_faint }
     }
 
-    fn tinted(color: Color, strength: f32, words: String) -> Look {
-        Look {
-            fill: color.alpha(strength),
-            border: color.alpha((strength * 2.0).min(1.0)),
-            words,
-            is_faint: false,
+    fn tinted(self, color: Color, strength: f32) -> Look {
+        let border = color.alpha((strength * 2.0).min(1.0));
+        Look { fill: color.alpha(strength), border, is_faint: false, ..self }
+    }
+
+    /// `at` is the place of the part in its picture.
+    fn new(page: &MapPage, map: &Map, flow: Option<&FlowPage>, at: usize, part: &Part, k: &Kit) -> Look {
+        if let Some(flow) = flow {
+            let (numbers, words) = flow::words(map, flow, at);
+            return Look { aside: (numbers, k.c.text_accent), ..Look::plain(words, false, part, k) };
+        }
+        if page.lens != Lens::Hotspots {
+            return Look::plain(words::part(map, part), false, part, k);
+        }
+        let plain = Look::plain(words::hotspots(map, part), true, part, k);
+        match map.shade(part) {
+            0 => plain,
+            shade => plain.tinted(k.c.danger.icon, [0.08, 0.18, 0.32][shade - 1]),
         }
     }
 }
 
-impl Colors {
-    fn new(page: &MapPage, map: &Map, k: &Kit) -> Colors {
-        let change = page.change(map).filter(|_| page.lens == Lens::Changes);
-        let touched = change.map(|(change, _)| map.touched(change)).unwrap_or_default();
-        Colors { touched, k: k.clone() }
-    }
-
-    fn look(&self, page: &MapPage, map: &Map, part: &Part) -> Look {
-        let k = &self.k;
-        match page.lens {
-            Lens::Parts => Look::plain(words::part(map, part), false, k),
-            Lens::Hotspots => {
-                let words = words::hotspots(map, part);
-                match map.shade(part) {
-                    0 => Look::plain(words, true, k),
-                    shade => Look::tinted(k.c.danger.icon, [0.08, 0.18, 0.32][shade - 1], words),
-                }
-            }
-            Lens::Changes => {
-                let touch = part.modules.iter().filter_map(|at| *self.touched.get(*at)?).min();
-                let said = page.change(map).and_then(|(change, _)| words::touch(change, part, touch));
-                let words = said.unwrap_or_else(|| words::part(map, part));
-                match touch {
-                    None => Look::plain(words, true, k),
-                    Some(Touch::Changed) => Look::tinted(k.c.warning.icon, 0.32, words),
-                    Some(Touch::Direct) => Look::tinted(k.c.warning.icon, 0.15, words),
-                    Some(Touch::Further) => Look::tinted(k.c.warning.icon, 0.06, words),
-                }
-            }
-        }
-    }
-}
-
-fn drawing(page: &MapPage, map: &Map, layout: &Layout, one: [f32; 2], colors: &Colors, k: &Kit) -> El {
-    let picture = &page.picture;
+fn drawing(
+    page: &MapPage,
+    map: &Map,
+    layout: &Layout,
+    one: [f32; 2],
+    flow: Option<&FlowPage>,
+    k: &Kit,
+) -> El {
+    let picture = flow.map_or(&page.picture, |flow| &flow.picture);
     let [width, height] = layout.size;
     let sheet = |shape: Shape| canvas(shape).absolute(0.0, 0.0).size(width, height);
-    let pointed =
-        page.pointed.as_ref().and_then(|scope| picture.parts.iter().position(|p| p.scope == *scope));
-    let near = pointed.map(|at| Near::new(picture, at));
+    let pointed = page.pointed.as_ref();
+    let pointed = pointed.and_then(|scope| picture.parts.iter().position(|part| part.scope == *scope));
+    let near = pointed.map(|at| Near { picture, at });
 
     // The lines of the box pointed at are drawn anew above all others.
-    let color = k.c.icon_accent.alpha(if pointed.is_some() { 0.15 } else { 0.6 });
+    let color = k.c.icon_accent.alpha(if near.is_some() { 0.15 } else { 0.6 });
     let shape = with_frames(arrows(layout, color), layout, k);
-    let frames = layout.frames.iter().map(|Frame { place: [x, y], boxes, is_loop, .. }| {
-        let words = small(&words::frame(*boxes, *is_loop), k).single_line();
-        el().absolute(x + 14.0, y + 10.0).child(words)
-    });
-    let apart =
-        layout.apart.map(|top| el().absolute(0.0, top).child(small("Without a link to the others", k)));
-
     let boxes = picture.parts.iter().zip(&layout.boxes).enumerate().map(|(at, (part, place))| {
-        let look = colors.look(page, map, part);
+        let look = Look::new(page, map, flow, at, part, k);
         let is_faint = look.is_faint;
         let is_near = near.as_ref().is_none_or(|near| near.has(at));
-        let card = card(page, map, part, look, one, k);
-        dimmed(card, is_near, is_faint).absolute(place[0], place[1])
+        dimmed(card(page, map, part, look, one, k), is_near, is_faint).absolute(place[0], place[1])
     });
     let above = near.as_ref().map(|near| sheet(near.shape(layout, one, k)));
-    let body = el().w(width).h(height).child(sheet(shape)).children(frames).children(apart);
+    let body = el().w(width).h(height).child(sheet(shape)).children(labels(layout, k));
     body.children(boxes).children(above)
+}
+
+/// What the frames say, and above the boxes without links.
+fn labels(layout: &Layout, k: &Kit) -> Vec<El> {
+    let at = |x: f32, y: f32, words: &str| el().absolute(x, y).child(small(words, k).single_line());
+    let frames = layout.frames.iter().map(|Frame { place: [x, y], boxes, is_loop, .. }| {
+        at(x + 14.0, y + 10.0, &words::frame(*boxes, *is_loop))
+    });
+    frames.chain(layout.apart.map(|top| at(0.0, top, "Without a link to the others"))).collect()
 }
 
 /// All lines of the picture, with their tips.
@@ -283,17 +272,17 @@ fn card(page: &MapPage, map: &Map, part: &Part, look: Look, one: [f32; 2], k: &K
     let card = card.on_hover_change(move |s: &mut App, is_on, _: &mut Tx| {
         s.change_map(|page| page.point(&scope, is_on));
     });
-    card.child(name_and_size(part, k)).child(words)
+    card.child(first_line(part, look.aside, k)).child(words)
 }
 
-/// The first line in a box.
-fn name_and_size(part: &Part, k: &Kit) -> El {
+/// The name in a box, and what is behind it.
+fn first_line(part: &Part, (aside, color): (String, Color), k: &Kit) -> El {
     let name = text(part.name.clone()).font(k.ty.ui_medium).color(k.c.text_base);
     // The end of a path says more than its beginning.
     let name = if part.name.contains('/') { name.truncate_head() } else { name.truncate() };
-    let size = text(lines(part.lines)).font(k.ty.small).color(k.c.text_faint).single_line();
+    let aside = text(aside).font(k.ty.small).color(color).single_line();
     let line = row().w_full().items_center().justify_between().gap(8.0);
-    line.child(name.min_w(0.0)).child(size.shrink_by(0.0))
+    line.child(name.min_w(0.0)).child(aside.shrink_by(0.0))
 }
 
 /// Boxes that aren't linked with the one pointed at step back the most.
@@ -314,10 +303,6 @@ struct Near<'a> {
 }
 
 impl Near<'_> {
-    fn new(picture: &Picture, at: usize) -> Near<'_> {
-        Near { picture, at }
-    }
-
     fn has(&self, part: usize) -> bool {
         let mut arrows = self.picture.arrows.iter();
         part == self.at

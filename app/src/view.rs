@@ -18,14 +18,14 @@ pub fn button(label: &str, variant: ButtonVariant, press: fn(&mut App), k: &Kit)
 }
 
 /// Key of what scrolls. By project and tab, so that each one starts at the top, like the details of a
-/// session and each picture of the code.
+/// session and each picture of the code, flow and trace.
 pub fn page_key(s: &App, facts: &Facts, tab: &Tab) -> String {
     let project = facts.project.key();
     if let Some(details) = s.details.as_ref().filter(|_| *tab == Tab::History) {
         return format!("page/{project}/{}", details.headline);
     }
     if let Some(page) = s.insights.as_ref().filter(|_| *tab == Tab::Map) {
-        return format!("page/{project}/map/{}", page.map.scope.key());
+        return format!("page/{project}/map/{}", page.map.key());
     }
     format!("page/{project}/{}", tab.id())
 }

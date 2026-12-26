@@ -1,6 +1,7 @@
 //! Facts in words, shared by the command and the window.
 
 pub mod architecture;
+pub mod flows;
 pub mod insights;
 pub mod map;
 

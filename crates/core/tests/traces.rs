@@ -15,6 +15,7 @@ use sidestack_core::config::{Day, Provider, Reminder};
 use sidestack_core::describe::{Topic, signs, timeline};
 use sidestack_core::git::{Commit, Git};
 use sidestack_core::insights::Insights;
+use sidestack_core::map::Scope;
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::review::{Left, Review};
 use sidestack_core::sessions::Session;
@@ -566,45 +567,46 @@ fn insights_come_from_the_projects_own_code_and_its_commits() {
 }
 
 #[test]
-fn a_map_knows_what_changed_by_the_names_that_files_have_now() {
+fn a_map_follows_a_command_through_its_parts() {
     let world = World::new();
-    let dir = world.dir.path().join("Projects/personal/app");
     let write = |name: &str, text: &str| world.write(&format!("Projects/personal/app/{name}"), text);
-    let commit = |subject: &str| {
-        run_git(&dir, &["add", "."]);
-        run_git(&dir, &["commit", "-qm", subject]);
-    };
-    write("src/ä b.ts", "export const a = 1;\nexport const b = 2;\n");
-    write("src/page.ts", "import './ä b';\n");
-    let read = || world.sidestack.map(&world.facts("personal/app")).unwrap();
-    assert!(read().changes.is_empty(), "there is no git yet");
-    run_git(&dir, &["init", "-qb", "main"]);
-    commit("First");
-    run_git(&dir, &["mv", "src/ä b.ts", "src/c.ts"]);
-    write("src/page.ts", "import './c';\n");
-    commit("Move it");
-    write("README.md", "# App");
-    commit("Describe it");
-    // Git only names the folder of these.
-    write("new/d.ts", "import '../src/c';\n");
-    write("new/d.test.ts", "f();\n");
+    write("Cargo.toml", "[package]\nname = \"shop\"\n");
+    let main = "mod order;\nmod store;\n\nfn main() {\n    match std::env::args().nth(1).as_deref() {\n        Some(\"buy\") => order::buy(),\n        Some(\"list\") => store::list(),\n        _ => {}\n    }\n}\n";
+    write("src/main.rs", main);
+    write(
+        "src/order.rs",
+        "/// Takes an order.\npub fn buy() {\n    check();\n    crate::store::save();\n}\nfn check() {}\n",
+    );
+    let store = "pub fn list() {}\npub fn save() {\n    std::fs::write(\"x\", \"INSERT INTO orders\");\n}\n";
+    write("src/store.rs", store);
+    write("schema.sql", "create table orders (id int);\n");
 
-    let map = read();
-    let changes: Vec<(String, Vec<&str>)> = map
-        .changes
+    let map = world.sidestack.map(&world.facts("personal/app")).unwrap();
+    let picture = map.picture(&Scope::All);
+    let names: Vec<&str> = map.calls.flows.ways.iter().map(|way| &*way.name).collect();
+    assert_eq!(names, ["shop buy", "shop list"]);
+    assert_eq!(describe::flows::outcome(&map.calls.outcomes[0]), "changes orders, writes files");
+    let (flow, passed) = map.follow(&map.calls.flows.ways[0], &picture, false);
+    let steps: Vec<(&str, String)> = flow
+        .steps
         .iter()
-        .map(|change| {
-            let modules = change.modules.keys().map(|at| &*map.modules[*at].path).collect();
-            (describe::map::change(change).0, modules)
-        })
+        .map(|step| (&*passed.parts[step.part].name, describe::flows::step(&map, step)))
         .collect();
-    let both = || vec!["src/c.ts", "src/page.ts"];
-    let expected = [
-        ("What isn't committed".to_owned(), vec!["new/d.ts"]),
-        ("Move it".to_owned(), both()),
-        ("First".to_owned(), both()),
-    ];
-    assert_eq!(changes, expected);
+    let expected = [("main.rs", ""), ("order", "+1 inside"), ("store", "changes orders, writes files")];
+    assert_eq!(steps, expected.map(|(part, words)| (part, words.to_owned())));
+    let links = (passed.arrows.len(), &passed.groups);
+    assert_eq!(links, (2, &vec![vec![0], vec![1], vec![2]]));
+    let far = describe::flows::flow(&flow, &passed, &picture);
+    assert_eq!(far, "3 steps through 3 of the 3 parts. 1 more call stays inside of a part.");
+    let (flow, passed) = map.follow(&map.calls.flows.ways[1], &picture, false);
+    let far = describe::flows::flow(&flow, &passed, &picture);
+    assert_eq!(far, "2 steps through 2 of the 3 parts.");
+    write("src/alone.rs", "fn f() {}\n");
+    let map = world.sidestack.map(&world.facts("personal/app")).unwrap();
+    let alone = map.picture(&Scope::Module("src/alone.rs".into()));
+    let (flow, passed) = map.follow(&map.calls.flows.ways[1], &alone, false);
+    let far = describe::flows::flow(&flow, &passed, &alone);
+    assert_eq!(far, "2 steps through 0 of the 1 part and 2 outside of it.");
 }
 
 #[test]

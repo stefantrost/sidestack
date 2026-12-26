@@ -1,33 +1,33 @@
-//! The code as a picture: which parts it has, which of them use which, where work piles up, and how far a change
-//! goes. Why it is shown this way is in `docs/decisions.md`, number 58.
+//! The code as a picture: which parts it has, which of them use which, where work piles up, and what a request or
+//! command passes. Why it is shown this way is in `docs/decisions.md`, numbers 58 and 61.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::Path;
+use std::thread;
 
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use code_metrics::{File, Links, Manifest};
 
+use crate::calls::{self, Calls, Flow, Way};
 use crate::facts::Facts;
-use crate::git::Commit;
-use crate::insights::{self, Code, Place, Sources, Work};
+use crate::insights::{self, Code, Place, Sources};
 
 /// More boxes than this are too many to take in.
 pub const MOST: usize = 30;
-/// How many commits can be shown.
-const CHANGES: usize = 20;
 /// How much of the heat is in the modules of the strongest color, of the strongest two, and of all with a color.
 const SHARES: [usize; 3] = [50, 80, 95];
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct Map {
     /// The project's name.
     pub name: String,
     pub modules: Vec<Module>,
     /// Which module uses which, by their places.
     links: Vec<Arrow>,
-    /// What isn't committed, then the latest commits that change code, newest first.
-    pub changes: Vec<Change>,
+    /// Who calls whom, and what happens on a request or command.
+    pub calls: Calls,
+    /// By file, its module, by its place in the list.
+    of_files: HashMap<String, usize>,
     /// Languages that don't say in a file what it uses from others, with their lines of code.
     pub unknown: Vec<(&'static str, usize)>,
     /// The least heat for each color, the weakest first.
@@ -66,26 +66,6 @@ pub struct Arrow {
     pub things: usize,
 }
 
-/// A commit, or what isn't committed.
-#[derive(Debug, Clone)]
-pub struct Change {
-    /// `None` for what isn't committed.
-    pub commit: Option<Commit>,
-    /// The modules it changed, by their places, with how many files of each.
-    pub modules: BTreeMap<usize, usize>,
-}
-
-/// How a change gets to a module, the nearest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Touch {
-    /// It is changed itself.
-    Changed,
-    /// It uses something that is.
-    Direct,
-    /// Over others in between.
-    Further,
-}
-
 /// What a picture is about.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Scope {
@@ -100,7 +80,7 @@ pub enum Scope {
 }
 
 /// A box in a picture.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Part {
     /// The picture of what is inside.
     pub scope: Scope,
@@ -174,52 +154,17 @@ impl Module {
 
 /// Reads all code of the project and its history, so it takes a moment.
 pub fn read(facts: &Facts) -> Result<Map> {
-    let Sources { code: Code { files, manifests }, changes, by_function } = insights::sources(facts)?;
-    let (mut map, of_files) = Map::new(&facts.project.name, &files, &manifests, &by_function);
-    let uncommitted = facts.git.iter().flat_map(|git| &git.changed);
-    let uncommitted: Vec<&Path> = uncommitted.map(|path| path.as_path()).collect();
-    let (names, work) = insights::follow(changes);
-    map.changes = self::changes(&files, &of_files, &uncommitted, &names, work);
-    Ok(map)
-}
-
-/// See [`Map::changes`]. `of_files` has the module of each file, and `names` the paths by the numbers in `work`.
-fn changes(
-    files: &[File],
-    of_files: &[Option<usize>],
-    uncommitted: &[&Path],
-    names: &[String],
-    work: Vec<Work>,
-) -> Vec<Change> {
-    let tally = |modules: &mut dyn Iterator<Item = usize>| {
-        let mut tally = BTreeMap::new();
-        modules.for_each(|module| *tally.entry(module).or_default() += 1);
-        tally
-    };
-    let is_changed = |file: &File| uncommitted.iter().any(|path| Path::new(&file.path).starts_with(path));
-    let mut now = files.iter().zip(of_files).filter(|(file, _)| is_changed(file)).filter_map(|(_, at)| *at);
-    let now = Change { commit: None, modules: tally(&mut now) };
-
-    let mut there: HashMap<&str, usize> =
-        files.iter().zip(of_files).filter_map(|(file, at)| Some((&*file.path, (*at)?))).collect();
-    // The newest comes first. Others with its name are gone.
-    let of_names: Vec<Option<usize>> = names.iter().map(|name| there.remove(&**name)).collect();
-    let commits = work.into_iter().map(|Work { commit, files, .. }| {
-        let mut modules = files.iter().filter_map(|(file, ..)| of_names[*file]);
-        Change { commit: Some(commit), modules: tally(&mut modules) }
+    let (sources, calls) = thread::scope(|scope| {
+        let calls = scope.spawn(|| calls::read(facts));
+        (insights::sources(facts), calls.join().map_err(|_| anyhow!("following the calls crashed")))
     });
-    let is_seen = |change: &Change| !change.modules.is_empty();
-    std::iter::once(now).filter(is_seen).chain(commits.filter(is_seen).take(CHANGES)).collect()
+    let Sources { code: Code { files, manifests }, by_function, .. } = sources?;
+    Ok(Map { calls: calls??, ..Map::new(&facts.project.name, &files, &manifests, &by_function) })
 }
 
 impl Map {
-    /// Without changes, and with the module of each file.
-    fn new(
-        name: &str,
-        files: &[File],
-        manifests: &[Manifest],
-        by_function: &[Vec<usize>],
-    ) -> (Map, Vec<Option<usize>>) {
+    /// Without calls.
+    fn new(name: &str, files: &[File], manifests: &[Manifest], by_function: &[Vec<usize>]) -> Map {
         let links = code_metrics::links(files, manifests);
         let modules = links.modules();
         let mut of_files = modules.of_files;
@@ -239,7 +184,9 @@ impl Map {
         }
         map.connect(&links.between(), &of_files);
         map.measure();
-        (map, of_files)
+        let paths = files.iter().map(|file| file.path.clone()).zip(of_files);
+        map.of_files = paths.filter_map(|(path, module)| Some((path, module?))).collect();
+        map
     }
 
     /// Adds the files that crates begin with, which are in no module until now. See [`Module::begins`].
@@ -305,21 +252,65 @@ impl Map {
         heats.map(shade).max().unwrap_or(0)
     }
 
-    /// How a change gets to each module, by their places.
-    pub fn touched(&self, change: &Change) -> Vec<Option<Touch>> {
-        let mut used_by: Vec<Vec<usize>> = vec![Vec::new(); self.modules.len()];
-        self.links.iter().for_each(|link| used_by[link.to].push(link.from));
-        let mut touched = vec![None; self.modules.len()];
-        let mut next: Vec<usize> = change.modules.keys().copied().collect();
-        next.iter().for_each(|at| touched[*at] = Some(Touch::Changed));
-        let mut touch = Touch::Direct;
-        while !next.is_empty() {
-            let users: BTreeSet<usize> = next.iter().flat_map(|at| used_by[*at].iter().copied()).collect();
-            next = users.into_iter().filter(|at| touched[*at].is_none()).collect();
-            next.iter().for_each(|at| touched[*at] = Some(touch));
-            touch = Touch::Further;
+    /// What happens on a way through the code, and a picture of only the parts it passes. Each step visits one of
+    /// them, which it has by its place. These are the parts of `picture`, or single modules when they aren't in there.
+    pub fn follow(&self, way: &Way, picture: &Picture, errors: bool) -> (Flow, Picture) {
+        let Calls { code, flows, .. } = &self.calls;
+        let mut flow = flows.follow(code, way, &self.numbers(picture), errors);
+        let mut passed: Vec<usize> = Vec::new();
+        for step in &mut flow.steps {
+            let place = passed.iter().position(|part| *part == step.part);
+            step.part = place.unwrap_or_else(|| {
+                passed.push(step.part);
+                passed.len() - 1
+            });
         }
-        touched
+        let mut parts: Vec<Part> = passed.iter().map(|number| self.numbered(picture, *number)).collect();
+        let scope = picture.trail.last().map_or(&Scope::All, |(scope, _)| scope);
+        self.name(&mut parts, &self.members(scope));
+        let arrows = steps_between(&flow);
+        let picture = Picture { groups: groups(parts.len(), &arrows), parts, arrows, ..Picture::default() };
+        (flow, picture)
+    }
+
+    /// For each symbol of the code, a number for the part it is in: its place in the picture, or behind those one for
+    /// each module that isn't in there. The last one is for code that is in no module.
+    fn numbers(&self, picture: &Picture) -> Vec<usize> {
+        let part = |at: usize| picture.parts.iter().position(|part| part.holds(at, &self.modules[at]));
+        let of_modules: Vec<usize> =
+            (0..self.modules.len()).map(|at| part(at).unwrap_or(picture.parts.len() + at)).collect();
+        let code = &self.calls.code;
+        let of_files: Vec<usize> = code
+            .files
+            .iter()
+            .map(|file| {
+                let module = self.of_files.get(&file.path);
+                module.map_or(picture.parts.len() + self.modules.len(), |at| of_modules[*at])
+            })
+            .collect();
+        code.symbols.iter().map(|symbol| of_files[symbol.file]).collect()
+    }
+
+    /// The part with this number, see [`Map::numbers`].
+    fn numbered(&self, picture: &Picture, number: usize) -> Part {
+        match picture.parts.get(number) {
+            Some(part) => part.clone(),
+            None if number == picture.parts.len() + self.modules.len() => {
+                Part { name: "elsewhere".into(), ..Part::default() }
+            }
+            None => self.single(number - picture.parts.len()),
+        }
+    }
+
+    /// Whether a picture has the module that a function is in.
+    pub fn shows(&self, function: usize, picture: &Picture) -> bool {
+        let module = self.of_files.get(self.calls.code.path_of(function));
+        module.is_some_and(|at| picture.parts.iter().any(|part| part.holds(*at, &self.modules[*at])))
+    }
+
+    /// The function of the insights, in the code that calls are followed in.
+    pub fn function(&self, place: &Place) -> Option<usize> {
+        self.calls.code.function_at(&place.path, place.function.line - 1)
     }
 
     /// Whether there is something to show.
@@ -351,11 +342,7 @@ impl Map {
             let own = parts.iter().position(|part| part.scope == *scope);
             arrows.retain(|arrow| Some(arrow.from) == own || Some(arrow.to) == own);
         }
-        let mut next = vec![Vec::new(); parts.len()];
-        arrows.iter().for_each(|arrow| next[arrow.from].push(arrow.to));
-        let mut groups = code_metrics::circles(&next);
-        groups.reverse();
-        groups.iter_mut().for_each(|group| group.sort_unstable());
+        let groups = groups(parts.len(), &arrows);
         let trail = self.trail(scope);
         let (used_by, uses) = self.outside(scope, &trail);
         Picture { parts, arrows, groups, used_by, uses, trail }
@@ -541,6 +528,18 @@ impl Map {
     }
 }
 
+impl Part {
+    /// Whether it stands for this module, also for one that is in no picture itself. `at` is its place in the list.
+    fn holds(&self, at: usize, module: &Module) -> bool {
+        self.modules.contains(&at)
+            || match &self.scope {
+                Scope::Package(folder) => module.package == *folder,
+                Scope::Folder(folder) => below(folder, &module.path).is_some(),
+                Scope::All | Scope::Module(_) => false,
+            }
+    }
+}
+
 impl Module {
     fn add(&mut self, file: &File, changes: Option<&Vec<usize>>) {
         // The file to begin with says it best. In Go, it can be in any.
@@ -553,6 +552,24 @@ impl Module {
         self.functions
             .extend(functions.map(|(function, changes)| (insights::place(file, function), changes)));
     }
+}
+
+/// See [`Picture::groups`].
+fn groups(parts: usize, arrows: &[Arrow]) -> Vec<Vec<usize>> {
+    let mut next = vec![Vec::new(); parts];
+    arrows.iter().for_each(|arrow| next[arrow.from].push(arrow.to));
+    let mut groups = code_metrics::circles(&next);
+    groups.reverse();
+    groups.iter_mut().for_each(|group| group.sort_unstable());
+    groups
+}
+
+/// From which part to which the steps of a flow lead.
+fn steps_between(flow: &Flow) -> Vec<Arrow> {
+    let between = flow.steps.iter().filter_map(|step| {
+        Some(Arrow { from: flow.steps[step.from?].part, to: step.part, things: step.times })
+    });
+    joined(between)
 }
 
 /// The links between modules, as links between the parts they are in.
@@ -600,8 +617,6 @@ fn join(folder: &str, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use jiff::Timestamp;
-
     use super::*;
 
     fn map(files: &[(&str, &str)], manifests: &[(&str, &str)]) -> Map {
@@ -609,7 +624,7 @@ mod tests {
             files.iter().map(|(path, text)| code_metrics::read(path, text).unwrap().unwrap()).collect();
         let manifests =
             manifests.iter().map(|(path, text)| Manifest { path: (*path).into(), text: (*text).into() });
-        Map::new("shop", &files, &manifests.collect::<Vec<_>>(), &[]).0
+        Map::new("shop", &files, &manifests.collect::<Vec<_>>(), &[])
     }
 
     fn names(parts: &[Part]) -> Vec<&str> {
@@ -733,61 +748,6 @@ mod tests {
     }
 
     #[test]
-    fn a_change_goes_to_all_that_use_what_it_changed() {
-        let files = [
-            ("a.ts", "import './b';\n"),
-            ("b.ts", "import './c';\n"),
-            ("c.ts", "import './d';\n"),
-            ("d.ts", "f();\n"),
-            ("e.ts", "import './c';\nimport './b';\n"),
-        ];
-        let map = map(&files, &[]);
-        let change = Change { commit: None, modules: BTreeMap::from([(2, 1)]) };
-        use Touch::{Changed, Direct, Further};
-        assert_eq!(map.touched(&change), [Some(Further), Some(Direct), Some(Changed), None, Some(Direct)]);
-    }
-
-    #[test]
-    fn changes_are_what_is_not_committed_and_the_commits_with_code_that_is_there() {
-        let files = ["a.ts", "lib/b.ts", "lib/c.ts", "a.test.ts"]
-            .map(|path| code_metrics::read(path, "f();\n").unwrap().unwrap());
-        let (_, of_files) = Map::new("shop", &files, &[], &[]);
-        assert_eq!(of_files, [Some(0), Some(1), Some(2), None]);
-        let commit = |hash: &str| Commit {
-            hash: hash.into(),
-            time: Timestamp::UNIX_EPOCH,
-            authored: Timestamp::UNIX_EPOCH,
-            subject: "Work".into(),
-            branch: None,
-        };
-        let touched = |path: &str| {
-            let (from, path) = path.split_once(" > ").map_or((None, path), |(from, to)| (Some(from), to));
-            let from = from.map(str::to_owned);
-            crate::git::Touched { path: path.into(), from, added: 1, removed: 0, fate: None }
-        };
-        let changed = |hash: &str, paths: &[&str]| (commit(hash), paths.iter().map(|p| touched(p)).collect());
-        let many: Vec<String> =
-            (0..insights::BULK).map(|i| format!("{i}.ts")).chain(["a.ts".into()]).collect();
-        let many: Vec<&str> = many.iter().map(|path| &**path).collect();
-        let (names, work) = insights::follow(vec![
-            changed("4", &["old.ts > a.ts", "lib/b.ts"]),
-            changed("3", &["gone.ts", "a.test.ts"]),
-            changed("2", &["old.ts"]),
-            changed("1", &many),
-        ]);
-        let found = changes(&files, &of_files, &[Path::new("lib/")], &names, work);
-        let found: Vec<_> = found
-            .iter()
-            .map(|change| {
-                let hash = change.commit.as_ref().map_or("now", |commit| &*commit.hash);
-                (hash, change.modules.keys().copied().collect::<Vec<_>>())
-            })
-            .collect();
-        // Also a file that had another name then. That `a.ts` in the first one is another file.
-        assert_eq!(found, [("now", vec![1, 2]), ("4", vec![0, 1]), ("2", vec![0])]);
-    }
-
-    #[test]
     fn the_hottest_modules_have_the_strongest_color() {
         let hot = |depth: usize| {
             format!("function f() {{ {} x(); {} }}\n", "if (a) { ".repeat(depth), "} ".repeat(depth))
@@ -796,7 +756,7 @@ mod tests {
         let files = files.map(|(path, text)| code_metrics::read(path, &text).unwrap().unwrap());
         // Their heat is 108, 30 and 12, of 150 in all. The last one was changed too rarely.
         let changes = [vec![3], vec![2], vec![2], vec![1]];
-        let (map, _) = Map::new("shop", &files, &[], &changes);
+        let map = Map::new("shop", &files, &[], &changes);
         let picture = map.picture(&Scope::All);
         let shades: BTreeMap<&str, usize> =
             picture.parts.iter().map(|part| (&*part.name, map.shade(part))).collect();

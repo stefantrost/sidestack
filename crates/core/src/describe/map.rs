@@ -1,8 +1,8 @@
 //! What the pictures of a project's code come to, in a sentence.
 
-use super::insights::{date, day, lines, percent};
+use super::insights::lines;
 use super::{count, list};
-use crate::map::{Change, Map, Module, Part, Picture, Scope, Touch};
+use crate::map::{Map, Module, Part, Picture, Scope};
 
 /// How many names tell what is in a part that doesn't say so itself.
 const NAMES: usize = 3;
@@ -118,52 +118,8 @@ pub fn heat(map: &Map, picture: &Picture) -> String {
     }
 }
 
-/// Which change is shown, and when it was made.
-pub fn change(change: &Change) -> (String, Option<String>) {
-    match &change.commit {
-        Some(commit) => (commit.subject.clone(), Some(date(day(commit.authored)))),
-        None => ("What isn't committed".into(), None),
-    }
-}
-
-/// How far a change goes in all of the project. `touched` is from [`Map::touched`].
-pub fn reach(map: &Map, touched: &[Option<Touch>]) -> String {
-    let shown = map.modules.iter().zip(touched).filter(|(module, _)| !module.is_hidden);
-    let all = shown.clone().count();
-    let with = |touch: Touch| shown.clone().filter(|(_, other)| **other == Some(touch)).count();
-    let (changed, direct) = (with(Touch::Changed), with(Touch::Direct));
-    let further = with(Touch::Further);
-    // The only ones changed can be in no picture.
-    let changed = match changed {
-        0 => "It changed only what puts the modules of a package together.".into(),
-        n => format!("It changed {n} of {}.", count(all, "module")),
-    };
-    let use_ = |n: usize| if n == 1 { "uses" } else { "use" };
-    let reached = match (direct, further) {
-        (0, 0) => return format!("{changed} Nothing else uses that."),
-        (n, 0) => format!("{n} more {} that directly", use_(n)),
-        (0, n) => format!("{n} more {} that over others", use_(n)),
-        (n, more) => format!("{n} more {} that directly, and {more} over others", use_(n)),
-    };
-    let share = percent(all - with(Touch::Changed) - direct - further, all);
-    let rest = share.map_or_else(String::new, |share| format!(" It can't reach the other {share}."));
-    format!("{changed} {reached}.{rest}")
-}
-
-/// What a change means for a part, for its box. `None` when it can't reach it.
-pub fn touch(change: &Change, part: &Part, touch: Option<Touch>) -> Option<String> {
-    Some(match touch? {
-        Touch::Changed => {
-            let files: usize = part.modules.iter().filter_map(|at| change.modules.get(at)).sum();
-            format!("{} changed", count(files, "file"))
-        }
-        Touch::Direct => "Uses what changed".into(),
-        Touch::Further => "Uses it over others".into(),
-    })
-}
-
 /// The first few names, and how many more there are of `what`.
-fn named<'a>(what: &str, all: impl ExactSizeIterator<Item = &'a str>) -> String {
+pub(super) fn named<'a>(what: &str, all: impl ExactSizeIterator<Item = &'a str>) -> String {
     let more = all.len().saturating_sub(NAMES);
     let mut names: Vec<String> = all.take(NAMES).map(str::to_owned).collect();
     if more > 0 {
@@ -176,15 +132,13 @@ fn named<'a>(what: &str, all: impl ExactSizeIterator<Item = &'a str>) -> String 
     list(&names)
 }
 
-fn capital(words: &str) -> String {
+pub(super) fn capital(words: &str) -> String {
     let mut letters = words.chars();
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
-
     use super::*;
     use crate::insights::{Function, Place};
 
@@ -222,31 +176,5 @@ mod tests {
         assert!(heat(&map, &all).starts_with("There are no hotspots here"));
         assert_eq!((hidden(0, false), hidden(0, true).is_some()), (None, true));
         assert!(hidden(1, false).is_some_and(|said| said.starts_with("1 link is left out")));
-    }
-
-    #[test]
-    fn a_change_says_how_far_it_goes() {
-        let modules = ["a", "b", "c", "d"].map(|name| module(name, 1, &[]));
-        let mut map = Map::default();
-        map.modules = modules.into();
-        use Touch::{Changed, Direct, Further};
-        let said = |touched: [Option<Touch>; 4]| reach(&map, &touched);
-        assert_eq!(
-            said([Some(Changed), None, None, None]),
-            "It changed 1 of 4 modules. Nothing else uses that."
-        );
-        assert_eq!(
-            said([Some(Changed), Some(Direct), Some(Further), None]),
-            "It changed 1 of 4 modules. 1 more uses that directly, and 1 over others. It can't reach the other 25 %."
-        );
-        assert_eq!(
-            said([Some(Changed), Some(Changed), Some(Direct), Some(Direct)]),
-            "It changed 2 of 4 modules. 2 more use that directly."
-        );
-        let change = Change { commit: None, modules: BTreeMap::from([(0, 2)]) };
-        assert_eq!(self::change(&change), ("What isn't committed".into(), None));
-        let all = map.picture(&Scope::All);
-        assert_eq!(touch(&change, &all.parts[0], Some(Changed)).as_deref(), Some("2 files changed"));
-        assert_eq!(touch(&change, &all.parts[0], None), None);
     }
 }

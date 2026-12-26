@@ -22,7 +22,7 @@ use crate::state::{App, InsightsPage};
 use crate::view::{paragraph, reading, section, small};
 
 /// Lines of a list before the user asks for more.
-const FIRST: usize = 5;
+pub const FIRST: usize = 5;
 /// Places of a copy to name.
 const PLACES: usize = 8;
 /// Languages with a color of their own.
@@ -429,47 +429,54 @@ fn part(title: &str, conclusion: &str, about: &str, content: impl IntoIterator<I
     section(title, content, k).key(format!("insight-{title}"))
 }
 
-/// What a click on a line opens in nvim.
+/// What a click on a line opens.
 #[derive(Clone)]
-enum Open {
+pub enum Open {
+    /// In nvim, like the next ones.
     File(String),
     /// At this line.
     Function(String, usize),
     Both([String; 2]),
     /// Each at its line.
     Places([(String, usize); 2]),
+    /// A request, command or program in the Map tab, by its place.
+    Way(usize),
+    /// A flow or trace from this function on, by its place in the code.
+    Start(usize),
 }
 
 impl Open {
-    fn in_nvim(&self, s: &mut App) {
+    fn go(&self, s: &mut App) {
         match self {
             Open::File(path) => s.edit_file(path),
             Open::Function(path, line) => s.edit_line(path, *line),
             Open::Both(paths) => s.edit_both(paths),
             Open::Places(places) => s.edit_places(places),
+            Open::Way(way) => s.change_map(|page| page.follow(*way)),
+            Open::Start(function) => s.change_map(|page| page.start_at(*function)),
         }
     }
 }
 
 /// A line of a list.
-struct Entry {
-    name: String,
+pub struct Entry {
+    pub name: String,
     /// Where that is, in a few words.
-    place: String,
+    pub place: String,
     /// Instead of where: what is written there.
-    code: Option<String>,
-    value: String,
+    pub code: Option<String>,
+    pub value: String,
     /// Length of the bar, up to 1.
-    share: f32,
-    color: Color,
-    about: String,
+    pub share: f32,
+    pub color: Color,
+    pub about: String,
     /// In front of the value.
-    chart: Option<El>,
-    open: Open,
+    pub chart: Option<El>,
+    pub open: Open,
 }
 
 impl Entry {
-    fn file(path: &str, share: f32, k: &Kit) -> Entry {
+    pub fn file(path: &str, share: f32, k: &Kit) -> Entry {
         let (folder, name) = split(path);
         Entry {
             name: name.into(),
@@ -521,14 +528,14 @@ impl Entry {
         row().grow(1.0).min_w(0.0).items_center().gap(10.0).child(name).child(place)
     }
 
-    fn build(self, key: String, k: &Kit) -> El {
+    pub fn build(self, key: String, k: &Kit) -> El {
         let bar = el().absolute(0.0, 0.0).w_frac(self.share.clamp(0.0, 1.0)).h_full();
         let bar = bar.fill(self.color.alpha(0.22)).radius(k.radius.sm);
         let words = Entry::words(self.name.clone(), self.place, self.code, k);
-        let value = text(self.value).font(k.ty.small).color(k.c.text_muted).single_line().shrink_by(0.0);
+        let value = text(self.value).font(k.ty.small).color(k.c.text_muted).truncate().min_w(0.0).shrink();
         // All as wide, so that the charts are below each other.
         let width = if self.chart.is_some() { k.text_size(56.0) } else { 0.0 };
-        let value = row().min_w(width).shrink_by(0.0).justify_end().child(value);
+        let value = row().min_w(width).max_w_frac(0.6).shrink_by(0.0).justify_end().child(value);
         let chart = self.chart.map(|chart| row().w_frac(0.4).h_full().px(6.0).child(chart));
         let open = self.open;
         row()
@@ -544,7 +551,7 @@ impl Entry {
             .role("link")
             .label(self.name)
             .help(self.about)
-            .on_press(move |s: &mut App| open.in_nvim(s))
+            .on_press(move |s: &mut App| open.go(s))
             .child(bar)
             .child(words)
             .children(chart)
@@ -553,7 +560,7 @@ impl Entry {
 }
 
 /// The first of them, with a button for the others.
-fn entries(key: &'static str, entries: Vec<Entry>, page: &InsightsPage, k: &Kit) -> El {
+pub fn entries(key: &'static str, entries: Vec<Entry>, page: &InsightsPage, k: &Kit) -> El {
     let whole = page.whole.contains(key);
     let more = entries.len().saturating_sub(FIRST);
     let shown = entries.into_iter().take(if whole { usize::MAX } else { FIRST });

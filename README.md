@@ -135,10 +135,16 @@ that is around it, its hotspots and its functions, which open in nvim.
   see all of its links
 - **A red frame** is around modules that need each other, a gray one around boxes with the same links
 - **Hotspots** colors the boxes where work on code that is hard to follow piles up
-- **Changes** shows what isn't committed, or one of the latest commits: what it changed, and what uses that, directly or over others
+- **Flows** lists the requests, commands and programs in the code. Choose one to see which boxes it passes, and below them each step
+  with the tables, files and programs it uses. Any function can be followed, too: type its name. You can also look for what
+  happens, such as “runs git”
+- **Trace** shows a function with its code. A click on a call opens the code behind it right below. “Down to” finds the way from there
+  to another function or any text, such as `INSERT INTO`, and “Up to” finds what leads to it
 
-It knows the same languages as the insights do for modules. It shows what files take from each other, not which function calls which,
-and not what happens when a program runs.
+Flows and Trace know Rust, Go, Python, TypeScript and JavaScript. They tell what can happen, read from the code, not what did. A call
+that could lead to several places is left out. Requests are found for Go's own router, Express, axum and Flask, and commands where a
+word is compared in a `switch` or `match`, for clap and cobra, and in tables in Python. More is in
+[`crates/flows`](crates/flows/README.md).
 
 ## Tickets
 

@@ -124,6 +124,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "code-flows"
+version = "0.1.0"
+dependencies = [
+ "indexmap",
+ "regex",
+ "tree-sitter",
+ "tree-sitter-go",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-typescript",
+]
+
+[[package]]
 name = "code-metrics"
 version = "0.1.0"
 dependencies = [
@@ -1911,6 +1924,7 @@ name = "sidestack-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "code-flows",
  "code-metrics",
  "jiff",
  "regex",

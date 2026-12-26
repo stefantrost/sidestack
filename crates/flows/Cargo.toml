@@ -1,0 +1,17 @@
+[package]
+name = "code-flows"
+description = "Finds out who calls whom in source code, and what happens from a request or command on: text in, data out"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+indexmap.workspace = true
+regex.workspace = true
+tree-sitter.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-typescript.workspace = true

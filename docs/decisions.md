@@ -463,6 +463,7 @@ gone since decision 57, and the lists stay for comparing.
   same links share a frame and its lines. Without that, a module that 22 others use was a staircase of lines.
 - Two things can be colored, one at a time: hotspots, as the insights count them, and how far a change goes. For that, the user picks
   what isn't committed or one of the latest 20 commits. Also those with more than 30 files, which the insights leave out.
+  (Changed by decision 61: how far a change goes is gone.)
 - What a box is for is the first sentence of the comment at the top of its file. Nothing is made up: without one, its longest
   functions are named.
 - The file a crate begins with is in the picture, as the way into it, unless its own modules use it. Then it would be in a loop with
@@ -517,3 +518,26 @@ Not chosen:
 - `core.hooksPath` in the user's config: it would turn off the hooks that projects have.
 - A file in each project's `.git/hooks`: that writes to projects, misses new ones, and collides with hooks that are there.
 - Only telling agents: they forget, and it leaves out everybody else. The rules for agents say not to skip the check.
+
+## 61. Flows and Trace in the Map, on a library of our own (user, details by agent, 2026-12-26)
+The user found the view Changes useless. It followed links between whole modules, so in the last 20 commits here, one reached 80 % of
+the files in the middle. They chose Flows and Trace from `code-viz` in its place, and wanted what is needed for that in a package that can
+become a library later, not `code-viz` as a dependency.
+
+- `crates/flows` is that package. Like `crates/metrics`, it gets text and knows nothing about Sidestack. It doesn't use
+  `crates/metrics` either, so that each can go its own way. The price is that code is read and parsed twice, at the same time.
+- A step of a flow is a visit to one box of the picture. So one flow is short for the whole project and gets longer inside of a package.
+- Only the boxes that a flow passes are drawn, by its own calls. First, they were colored in the whole map. But of 30 boxes it
+  often passes 6, and those were a thousand points down the page.
+- In Trace, a call opens the code behind it right below its line. `code-viz` had boxes side by side on a sheet to move and zoom. That
+  needs more width than the window has, and here the text stays readable. On the way to something, only the lines that lead on are shown.
+- What a list says behind a request or command is what it changes and runs. Nearly all of them read tables and use the network.
+- A call that could lead to several places is left out, as in `code-viz`, and the page says so when it is more than 5 % of all. A wrong
+  step is worse than a missing one.
+- What is open stays when the code changes, found again by the name of each function.
+
+Not chosen:
+
+- Lists of tables and types, the page Things: only 2 of the 11 projects tried have tables.
+- Keeping Changes, by functions instead of modules. That is about one commit, so it belongs on its page in History, and is a ticket.
+- `serde` and `rayon`, which `code-viz` has: nothing here writes JSON, and threads of the standard library are enough.

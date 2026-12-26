@@ -1,0 +1,104 @@
+//! What happens on a request or command: which boxes it passes, and its steps one by one.
+
+use rune::{El, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, glyphs};
+use sidestack_core::calls::Step;
+use sidestack_core::describe::flows as words;
+use sidestack_core::describe::map::hidden;
+use sidestack_core::map::{Map, Picture};
+
+use super::layout::Layout;
+use crate::insights::{Entry, Open};
+use crate::state::{App, FlowPage, InsightsPage, MapPage};
+use crate::view::{paragraph, section, small};
+
+/// Steps of a long flow that are listed before the user asks for more.
+const FIRST: usize = 40;
+/// Key of whether all of them are.
+const STEPS: &str = "map-steps";
+
+/// The way back to the list, which one it is, and how far it goes.
+pub fn about(flow: &FlowPage, map: &Map, whole: &Picture, layout: Option<&Layout>, k: &Kit) -> Vec<El> {
+    let back = Link::new("All").variant(LinkVariant::Muted).leading_icon(&glyphs::CHEVRON_LEFT);
+    let back = back.on_press(|s: &mut App| s.change_map(|page| page.flow = None)).build(k);
+    let name = text(flow.way.name.clone()).font(k.ty.body_medium).color(k.c.text_base).truncate();
+    let name = name.min_w(0.0).role("heading").key("map-way");
+    let title =
+        row().w_full().items_center().gap(10.0).child(back.key("map-ways").shrink_by(0.0)).child(name);
+    let about = (!flow.way.about.is_empty()).then(|| paragraph(&flow.way.about, k.c.text_base, k));
+    let far = paragraph(&words::flow(&flow.flow, &flow.picture, whole), k.c.text_base, k);
+    let note = "This is what can happen, as far as the code tells. One run may skip steps or repeat them.";
+    let left_out = layout.and_then(|layout| hidden(layout.implied, layout.too_many));
+    let notes = [Some(note.to_owned()), left_out, words::unclear(map.calls.code.calls)];
+    let note = small(&notes.into_iter().flatten().collect::<Vec<_>>().join(" "), k);
+    let lines = [Some(title), about, Some(far), Some(note), errors(flow, k)];
+    lines.into_iter().flatten().collect()
+}
+
+/// Adds what only happens after an error, or leaves it out.
+fn errors(flow: &FlowPage, k: &Kit) -> Option<El> {
+    let label = match (flow.errors, flow.flow.left_out) {
+        (true, _) => "Leave out what only happens after an error".to_owned(),
+        (false, 0) => return None,
+        (false, n) => format!("Show {n} more after an error"),
+    };
+    let button = Button::new(label).variant(ButtonVariant::Outline).control_size(ControlSize::Small);
+    let button = button.on_press(|s: &mut App| s.change_map(MapPage::toggle_errors)).build(k);
+    Some(row().w_full().child(button.key("map-errors")))
+}
+
+/// What a box says about the steps that visit it: their numbers, and what they do.
+pub fn words(map: &Map, flow: &FlowPage, part: usize) -> (String, String) {
+    let steps = flow.flow.steps.iter().enumerate();
+    let visits: Vec<(usize, &Step)> = steps.filter(|(_, step)| step.part == part).collect();
+    (words::numbers(&visits), words::visits(map, &visits))
+}
+
+/// All steps from top to bottom.
+pub fn steps(code: &InsightsPage, flow: &FlowPage, map: &Map, k: &Kit) -> El {
+    let all = &flow.flow.steps;
+    let is_whole = code.whole.contains(STEPS);
+    let shown = all.iter().enumerate().take(if is_whole { usize::MAX } else { FIRST });
+    let rows = shown.map(|(at, step)| self::step(at, step, flow, map, k));
+    let rows = col().w_full().gap(2.0).children(rows);
+    let more = (all.len() > FIRST && !is_whole).then(|| {
+        let label = format!("Show {} more", all.len() - FIRST);
+        let button = Button::new(label).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small);
+        let show = |s: &mut App| {
+            s.insights.get_or_insert_default().whole.insert(STEPS);
+        };
+        row().pt(2.0).child(button.on_press(show).build(k).key("more-steps"))
+    });
+    section("Step by step", vec![rows.children(more)], k).key(STEPS)
+}
+
+/// A click opens it in nvim, and the button behind it shows its code right here.
+fn step(at: usize, step: &Step, flow: &FlowPage, map: &Map, k: &Kit) -> El {
+    let code = &map.calls.code;
+    let symbol = &code.symbols[step.function];
+    let (path, line, name) = (code.path_of(step.function), symbol.start + 1, symbol.label());
+    let inner = step.inner.iter().take(FIRST).map(|inner| code.symbols[inner.function].label());
+    let inner: Vec<String> = inner.collect();
+    let inside = if inner.is_empty() { String::new() } else { format!("Inside: {}", inner.join(", ")) };
+    let says = &flow.about[at];
+    let about =
+        [format!("{name}\n{path}, line {line}"), says.clone(), words::doubt(step.kind).into(), inside];
+    let about: Vec<String> = about.into_iter().filter(|words| !words.is_empty()).collect();
+    let place = &flow.picture.parts[step.part].name;
+    let entry = Entry {
+        name,
+        code: Some(if says.is_empty() { place.clone() } else { format!("{place} · {says}") }),
+        value: words::step(map, step),
+        about: about.join("\n"),
+        open: Open::Function(path.to_owned(), line),
+        ..Entry::file(path, 0.0, k)
+    };
+    let number = text((at + 1).to_string()).font(k.ty.small).color(k.c.icon_accent).single_line();
+    let number = row().w(k.text_size(24.0)).shrink_by(0.0).justify_end().child(number);
+    let trace = Button::new("Trace").variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small);
+    let function = step.function;
+    let trace = trace.on_press(move |s: &mut App| s.change_map(|page| page.trace(function))).build(k);
+    let entry = entry.build(format!("map-step-row-{at}"), k).min_w(0.0).shrink();
+    let row = row().w_full().items_center().gap(4.0).child(number).child(entry);
+    row.child(trace.key(format!("map-trace-{at}")).shrink_by(0.0))
+}

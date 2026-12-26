@@ -1305,15 +1305,9 @@ mod tests {
 
         window.click("map-hotspots");
         assert!(window.shows("Work on code that is hard to follow piles up in shop.ts."));
-        window.click("map-changes");
-        assert!(window.shows("What isn't committed") && window.shows("It changed 1 of 4 modules."));
-        window.click("map-older");
-        assert!(window.shows("Sell more"));
-        assert!(window.shows("1 of 4 modules. 2 more use that directly. It can't reach the other 25 %."));
-
         window.click("map-module/shop.ts");
         window.settle();
-        assert!(window.rt.find("map-module/other.ts").is_none() && window.shows("Sell more"));
+        assert!(window.rt.find("map-module/other.ts").is_none() && window.shows("Work on code"));
         window.click("map-parts");
         assert!(window.shows("1 line of code. 2 others use it, and it uses nothing."));
         // A new scan leaves it as it is. The box of the module itself opens it.
@@ -1338,6 +1332,88 @@ mod tests {
         window.click("map-step-0");
         window.settle();
         assert!(window.shows("3 modules with"));
+    }
+
+    #[test]
+    fn a_flow_goes_from_box_to_box_and_a_trace_along_the_code() {
+        let mut window = Window::open(REPLY, RECORD);
+        let alpha = window.home.path().join("Projects/playground/alpha");
+        let write = |name: &str, text: &str| {
+            fs::create_dir_all(alpha.join(name).parent().unwrap()).unwrap();
+            fs::write(alpha.join(name), text).unwrap();
+        };
+        write("go.mod", "module x.org/shop\n");
+        write(
+            "main.go",
+            "package main\n\nimport \"x.org/shop/order\"\n\nfunc main() {\n\tswitch os.Args[1] {\n\tcase \"buy\":\n\t\torder.Buy()\n\tcase \"list\":\n\t\torder.List()\n\t}\n}\n",
+        );
+        write(
+            "order/order.go",
+            "// Package order sells.\npackage order\n\nimport \"x.org/shop/store\"\n\n// Buy takes an order.\nfunc Buy() {\n\tcheck()\n\tstore.Save()\n}\n\nfunc check() {}\n\nfunc List() {}\n",
+        );
+        write("store/store.go", "package store\n\nfunc Save() {\n\tos.WriteFile(\"x\", nil, 0)\n}\n");
+        write("other/other.go", "package other\n\nfunc Rest() {}\n");
+        window.click("playground/alpha");
+        window.pick("map");
+        window.wait("the picture", |w| w.rt.find("map-module/order").is_some());
+
+        window.click("map-flows");
+        window.settle();
+        assert!(window.shows("2 commands found.") && window.shows("Commands of shop"));
+        assert!(window.shows("Takes an order."));
+        window.click("map-way-0");
+        window.settle();
+        assert!(window.shows("3 steps through 3 of the 4 parts. 1 more call stays inside of a part."));
+        assert!(window.shows("Save · writes files") && window.shows("+1 inside"));
+        let opened = window.opens("a step", |window| window.scroll_and_click("map-step-row-2"));
+        assert_eq!(opened.1, Some("nvim +3 -- 'store/store.go'".into()));
+        window.click("tab-map");
+        window.settle();
+        assert!(window.shows("Step by step"), "it is still there on the way back");
+        window.click("map-ways");
+        window.settle();
+        assert!(window.shows("Commands of shop"));
+
+        window.click("map-trace");
+        window.settle();
+        assert!(window.shows("Called from the most places"));
+        window.click("map-search");
+        window.write("sav");
+        window.settle();
+        window.click("map-start-0");
+        window.settle();
+        assert!(window.shows("No other function can run because of it, and 2 functions can lead to it."));
+        assert!(window.shows("os.WriteFile("));
+        // The caller, with what was shown before opened in there.
+        window.click("map-caller-0");
+        window.settle();
+        assert!(window.shows("store.Save()") && window.shows("os.WriteFile("));
+        let call =
+            window.rt.state.insights.as_ref().unwrap().map.trace.as_ref().unwrap().found.roots[0].open.len();
+        assert_eq!(call, 1);
+        window.click("map-trace-back");
+        window.settle();
+        assert!(!window.shows("store.Save()"));
+
+        window.click("map-up");
+        window.settle();
+        assert!(window.shows("1 function where it all begins.") && window.shows("order.Buy()"));
+        window.click("map-trace-text");
+        window.write("nowhere");
+        window.settle();
+        assert!(window.shows("There are no functions with “nowhere” that lead to it."));
+
+        // It stays when the code changes, also in another place of the file.
+        window.click("map-around");
+        write(
+            "store/store.go",
+            "package store\n\n// New.\nfunc First() {}\n\nfunc Save() {\n\tremove()\n}\n",
+        );
+        window.rt.state.scan();
+        window.wait("the new code", |w| w.shows("remove()"));
+        fs::remove_file(alpha.join("store/store.go")).unwrap();
+        window.rt.state.scan();
+        window.wait("where else it is named", |w| w.rt.find("map-line-0").is_some());
     }
 
     #[test]

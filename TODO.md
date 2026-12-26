@@ -119,10 +119,13 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [ ] Finish or drop the split of `crates/metrics/src/uses.rs` by language
       It was begun on 2026-12-26 and is in `git stash`, together with an example `probe`. The files are written, but `uses.rs`
       doesn't use them yet. Its functions `rust` and `names` were split since, so the files in there have older versions.
-- [ ] Follow a command or a request through the code, as the page Flows of `code-viz` does
+- [x] Follow a command or a request through the code, as the page Flows of `code-viz` does
       Needs to know which function calls which. `crates/metrics` only knows what files take from each other.
       Question: should that come over from `code-viz` into `crates/metrics`, about 2,000 lines for Rust, Go, Python and TypeScript?
-- [ ] Show a commit in the Map tab from its page in History
+      Answer: yes, but into a package of its own that can become a library later, together with Trace. It is `crates/flows`.
+- [ ] Show on a commit's page in History which functions use what it changed and stayed the same
+      The view Changes in the Map tab went by modules, where nearly everything was reached. By functions, a commit here is used by
+      20 others in the middle, tried with `code-viz` on 2026-12-26. Its `changes/` compares two versions, about 850 lines.
 - [x] Have git run the gate before each commit in the user's projects
       Nothing runs it now. Since 2.54, git takes hooks from its config: one entry for the user's folders in `~/.gitconfig`, tried on
       2026-12-26. It ran next to a project's own hook, and not outside of the folders. First needed: fail only for functions that
@@ -131,6 +134,9 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       Question: on by default for new users, with a switch on the welcome page and in the settings, and off for those who have
       Sidestack already? Suggested: yes.
       Answer: yes, and turn it on for me, too.
+- [ ] Start flows of the app itself at clicks and keys
+      The window is one flow of hundreds of steps, because functions handed to `on_press` and the like aren't known as ways in. In
+      `crates/flows/src/flows/marks.rs`, `hands` already has functions that are handed over next to a text.
 
 ## To try
 
@@ -138,7 +144,8 @@ Only the user can do these.
 
 - [ ] The tabs of a project, above all Plan: is anything missing or in the way?
 - [ ] The Insights tab: which parts tell you something, and which can go?
-- [ ] The Map tab: can you tell from it what a project is made of, and what a change can reach? What is missing?
+- [ ] The Map tab: can you tell from it what a project is made of? What is missing?
+- [ ] Flows and Trace in the Map tab, best in a project that you haven't touched for a while: do they tell you how it works?
 - [ ] The top bar: are the icons clear without pointing at them?
 - [ ] The Project menu in the menu bar and its keys: ⌘↩, ⌘E, ⌘T and ⇧⌘R. Also with the window closed, which should come back
 - [ ] The terminal with a real agent for a day, and through an update of Sidestack

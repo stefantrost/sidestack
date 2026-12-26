@@ -1,20 +1,26 @@
 //! The Map tab: which part of the code it shows, and what of it stands out.
 
 use anyhow::Result;
-use sidestack_core::map::{Change, Map, Picture, Scope};
+use rune::TextEdit;
+use sidestack_core::calls::{Flow, Way};
+use sidestack_core::describe::flows::ways_with;
+use sidestack_core::map::{Map, Picture, Scope};
+use sidestack_core::trace::{self, Call, Found, Node, Site};
 
 use super::page::Answer;
 use super::{App, News};
 
-/// What the colors of the boxes are about.
+/// What there is to see of the code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Lens {
     #[default]
     Parts,
     /// Where work piles up.
     Hotspots,
-    /// What a change goes to.
-    Changes,
+    /// What happens on a request or command.
+    Flows,
+    /// The code of a function, with that of those it calls.
+    Trace,
 }
 
 #[derive(Default)]
@@ -27,34 +33,112 @@ pub struct MapPage {
     /// What there is to see of it.
     pub picture: Picture,
     pub lens: Lens,
-    /// The change shown, by its place in [`Map::changes`].
-    change: usize,
     /// The box that the pointer is on.
     pub pointed: Option<Scope>,
+    /// What is typed to find something to start with, and what that finds.
+    pub search: TextEdit,
+    pub results: Results,
+    /// `None` while the user has yet to choose one.
+    pub flow: Option<FlowPage>,
+    /// The same for a function.
+    pub trace: Option<TracePage>,
+}
+
+/// What the text typed is in. The ways and functions go by their places.
+#[derive(Default)]
+pub struct Results {
+    pub ways: Vec<usize>,
+    pub functions: Vec<usize>,
+    /// Lines, with the function around them.
+    pub lines: Vec<(usize, usize)>,
+}
+
+pub struct FlowPage {
+    pub way: Way,
+    pub flow: Flow,
+    /// The parts that its steps visit, out of those in [`MapPage::picture`].
+    pub picture: Picture,
+    /// By step, what its function says about itself.
+    pub about: Vec<String>,
+    /// Whether it also has what only happens after an error.
+    pub errors: bool,
+}
+
+/// Which functions a trace is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Direction {
+    /// One, with those next to it.
+    #[default]
+    Around,
+    /// What it leads to.
+    Down,
+    /// What leads to it.
+    Up,
+}
+
+pub struct TracePage {
+    /// By its place in the code.
+    pub start: usize,
+    pub direction: Direction,
+    /// What is looked for along the calls.
+    pub text: TextEdit,
+    pub found: Found,
+    /// Where it started before, for the way back.
+    pub past: Vec<usize>,
+}
+
+impl TracePage {
+    fn new(start: usize, past: Vec<usize>) -> TracePage {
+        let found = Found { roots: vec![Node::new(start)], places: 0 };
+        TracePage { start, direction: Direction::Around, text: TextEdit::default(), found, past }
+    }
+
+    fn look(&mut self, map: &Map) {
+        let code = &map.calls.code;
+        self.found = match self.direction {
+            Direction::Around => Found { roots: vec![Node::new(self.start)], places: 0 },
+            Direction::Down => trace::down(code, self.start, &self.text.text),
+            Direction::Up => trace::up(code, self.start, &self.text.text),
+        };
+    }
+
+    /// The same in the code as it is by now. `None` when the function is gone.
+    fn again(self, before: &Map, now: &Map) -> Option<TracePage> {
+        let (old, new) = (&before.calls.code, &now.calls.code);
+        let place = |symbol: usize| new.find(&old.key(symbol));
+        let roots = self.found.roots.iter().filter_map(|root| root.again(old, new)).collect();
+        Some(TracePage {
+            start: place(self.start)?,
+            found: Found { roots, ..self.found },
+            past: self.past.into_iter().filter_map(place).collect(),
+            ..self
+        })
+    }
 }
 
 impl MapPage {
+    fn map(&self) -> Option<&Map> {
+        self.read.as_ref()?.as_ref().ok()
+    }
+
     pub fn show(&mut self, scope: Scope) {
         if let Some(Ok(map)) = &self.read {
             // It may be gone since the code was read last.
             self.scope = if map.has(&scope) { scope } else { Scope::All };
             self.picture = map.picture(&self.scope);
             self.pointed = None;
+            self.follow_again();
         }
     }
 
-    /// The change to show, and whether there are newer and older ones.
-    pub fn change<'a>(&self, map: &'a Map) -> Option<(&'a Change, [bool; 2])> {
-        let change = map.changes.get(self.change)?;
-        Some((change, [self.change > 0, self.change + 1 < map.changes.len()]))
-    }
-
-    pub fn show_older(&mut self) {
-        self.change += 1;
-    }
-
-    pub fn show_newer(&mut self) {
-        self.change = self.change.saturating_sub(1);
+    /// A name for what is shown that nothing else has.
+    pub fn key(&self) -> String {
+        let scope = self.scope.key();
+        match (self.lens, &self.flow, &self.trace) {
+            (Lens::Flows, Some(FlowPage { way, .. }), _) => format!("{scope}/{}/{}", way.group, way.name),
+            (Lens::Trace, _, Some(trace)) => format!("trace/{}", trace.start),
+            _ => scope,
+        }
     }
 
     pub fn point(&mut self, scope: &Scope, is_on: bool) {
@@ -64,20 +148,103 @@ impl MapPage {
         }
     }
 
+    /// Finds what has the text typed.
+    pub fn look(&mut self) {
+        let Some(Ok(map)) = &self.read else { return };
+        let (functions, lines) = trace::search(&map.calls.code, &self.search.text);
+        self.results = Results { ways: ways_with(&map.calls, &self.search.text), functions, lines };
+    }
+
+    /// Follows a request, command or program, by its place in the list.
+    pub fn follow(&mut self, way: usize) {
+        self.follow_way(|map| map.calls.flows.ways.get(way).cloned());
+    }
+
+    /// Starts at any function: a flow or a trace, whatever is shown.
+    pub fn start_at(&mut self, function: usize) {
+        if self.lens == Lens::Trace {
+            let past = self.trace.take().map(|trace| [trace.past, vec![trace.start]].concat());
+            self.trace = Some(TracePage::new(function, past.unwrap_or_default()));
+        } else {
+            self.follow_way(|map| Some(Way::from(&map.calls.code, function)));
+        }
+    }
+
+    pub fn trace(&mut self, function: usize) {
+        self.lens = Lens::Trace;
+        self.start_at(function);
+    }
+
+    fn follow_way(&mut self, way: impl FnOnce(&Map) -> Option<Way>) {
+        if let Some(way) = self.map().and_then(way) {
+            let (flow, picture, about) = Default::default();
+            self.flow = Some(FlowPage { way, flow, picture, about, errors: false });
+            self.follow_again();
+        }
+    }
+
+    /// Follows the same way once more, because something about it is different.
+    fn follow_again(&mut self) {
+        if let (Some(Ok(map)), Some(page)) = (&self.read, &mut self.flow) {
+            (page.flow, page.picture) = map.follow(&page.way, &self.picture, page.errors);
+            page.about = page.flow.steps.iter().map(|step| map.calls.code.about(step.function)).collect();
+        }
+    }
+
+    pub fn toggle_errors(&mut self) {
+        if let Some(page) = &mut self.flow {
+            page.errors = !page.errors;
+        }
+        self.follow_again();
+    }
+
+    /// Changes what is looked for in a trace.
+    pub fn change_trace(&mut self, change: impl FnOnce(&mut TracePage)) {
+        if let (Some(Ok(map)), Some(trace)) = (&self.read, &mut self.trace) {
+            change(trace);
+            trace.look(map);
+        }
+    }
+
+    /// Changes a function in a trace. `way` are the calls that lead there from the root with this place.
+    pub fn change_node(&mut self, root: usize, way: &[Call], change: impl FnOnce(&mut Node)) {
+        let root = self.trace.as_mut().and_then(|trace| trace.found.roots.get_mut(root));
+        if let Some(node) = root.and_then(|root| root.at(way)) {
+            change(node);
+        }
+    }
+
+    /// Starts where the function shown is called, with that call opened.
+    pub fn trace_caller(&mut self, caller: usize) {
+        let Some(callee) = self.trace.as_ref().map(|trace| trace.start) else { return };
+        self.start_at(caller);
+        let sites = self.map().map(|map| trace::sites(&map.calls.code, caller));
+        let site = sites.into_iter().flatten().find(|site: &Site| site.to.contains(&callee));
+        if let Some(site) = site {
+            self.change_node(0, &[], |node| node.toggle(&site));
+        }
+    }
+
+    /// Goes to where the trace started before.
+    pub fn trace_back(&mut self) {
+        self.trace = self.trace.take().and_then(|mut trace| {
+            let start = trace.past.pop()?;
+            Some(TracePage::new(start, trace.past))
+        });
+    }
+
     fn take(&mut self, read: Result<Map, String>) {
-        let hash =
-            |map: &Map, at: usize| map.changes.get(at).and_then(|c| Some(c.commit.as_ref()?.hash.clone()));
-        let shown = self.read.as_ref().and_then(|read| hash(read.as_ref().ok()?, self.change));
-        // Stays at an older commit when there are new ones, and otherwise follows the newest.
-        let same = read
-            .as_ref()
-            .ok()
-            .filter(|_| self.change > 0)
-            .and_then(|map| (0..map.changes.len()).find(|at| shown.is_some() && hash(map, *at) == shown));
-        self.change = same.unwrap_or(0);
-        self.read = Some(read);
+        let before = self.read.replace(read);
         let pointed = self.pointed.take();
+        if let (Some(Ok(before)), Some(Ok(now))) = (&before, &self.read) {
+            let way = |page: FlowPage| {
+                Some(FlowPage { way: now.calls.again(&page.way, &before.calls.code)?, ..page })
+            };
+            self.flow = self.flow.take().and_then(way);
+            self.trace = self.trace.take().and_then(|trace| trace.again(before, now));
+        }
         self.show(self.scope.clone());
+        self.look();
         self.pointed = pointed;
     }
 }

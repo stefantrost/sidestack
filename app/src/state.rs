@@ -44,7 +44,7 @@ use reminders::Remind;
 use tickets::Planning;
 
 pub use commit::{Opened, diff_key};
-pub use map::{Lens, MapPage};
+pub use map::{Direction, FlowPage, Lens, MapPage, TracePage};
 pub use menus::Offers;
 pub use news::News;
 pub use page::{Details, InsightsPage, can_follow};

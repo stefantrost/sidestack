@@ -7,6 +7,7 @@ pub mod agents;
 pub mod architecture;
 pub mod arrangement;
 mod blobs;
+pub mod calls;
 pub mod config;
 mod databases;
 pub mod describe;
@@ -33,6 +34,7 @@ pub mod text;
 pub mod tmux;
 pub mod todo;
 pub mod tools;
+pub mod trace;
 pub mod trend;
 pub mod turns;
 

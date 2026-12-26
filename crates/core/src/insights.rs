@@ -301,7 +301,7 @@ pub(crate) fn code(facts: &Facts) -> Result<Code> {
 }
 
 /// `None` when there is nothing to measure.
-fn read_text(facts: &Facts, name: &str) -> Result<Option<String>> {
+pub(crate) fn read_text(facts: &Facts, name: &str) -> Result<Option<String>> {
     match text(&facts.project.path.join(name)) {
         Ok(text) => Ok(text),
         // It was deleted just now, or it isn't text.

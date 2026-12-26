@@ -1,0 +1,187 @@
+//! What happens in the code on a request or command, in a few words.
+
+use code_flows::{CallStats, LinkKind, WayKind};
+
+use super::map::{capital, named};
+use super::{count, list};
+use crate::calls::{Calls, Effect, Flow, Outcome, Step, Way};
+use crate::map::{Map, Part, Picture};
+use crate::trace::{Found, NEAREST};
+
+/// With so many calls in a hundred that aren't clear, one should know.
+const UNCLEAR: usize = 5;
+
+/// What some steps do outside of the code, such as "changes issue, runs git". Empty when it is nothing.
+pub fn outcome(Outcome { writes, reads, programs, effects }: &Outcome) -> String {
+    let some = |names: &[String]| named("", names.iter().map(String::as_str));
+    let tables = [("changes", writes), ("reads", reads)].into_iter();
+    let tables = tables.filter(|(_, names)| !names.is_empty());
+    let tables = tables.map(|(verb, names)| format!("{verb} {}", some(names)));
+    let effects = effects.iter().map(|effect| match effect {
+        Effect::Runs if programs.is_empty() => "runs a program".into(),
+        Effect::Runs => format!("runs {}", some(programs)),
+        Effect::Database => "opens a database".into(),
+        Effect::Network => "uses the network".into(),
+        Effect::Writes => "writes files".into(),
+        Effect::Reads => "reads files".into(),
+    });
+    tables.chain(effects).collect::<Vec<String>>().join(", ")
+}
+
+/// The part of it that tells one way from others: what it changes and what it runs.
+pub fn changes(Outcome { writes, programs, effects, .. }: &Outcome) -> String {
+    let telling = |effect: &Effect| matches!(effect, Effect::Runs | Effect::Writes);
+    let effects = effects.iter().copied().filter(telling).collect();
+    outcome(&Outcome { writes: writes.clone(), programs: programs.clone(), effects, ..Outcome::default() })
+}
+
+/// Ways of the same kind and group, with a title.
+pub fn groups(calls: &Calls) -> Vec<(String, Vec<usize>)> {
+    let mut groups: Vec<(String, Vec<usize>)> = Vec::new();
+    for (at, way) in calls.flows.ways.iter().enumerate() {
+        let title = title(way);
+        match groups.iter_mut().find(|(known, _)| *known == title) {
+            Some((_, ways)) => ways.push(at),
+            None => groups.push((title, vec![at])),
+        }
+    }
+    groups
+}
+
+fn title(way: &Way) -> String {
+    match way.kind {
+        WayKind::Request if way.group.is_empty() => "Requests".into(),
+        WayKind::Request => format!("Requests to {}", way.group),
+        WayKind::Command => format!("Commands of {}", way.group),
+        WayKind::Program | WayKind::Function => "Programs".into(),
+    }
+}
+
+/// What there is to follow.
+pub fn ways(calls: &Calls) -> String {
+    let of = |kind: WayKind| calls.flows.ways.iter().filter(|way| way.kind == kind).count();
+    let kinds = [(WayKind::Request, "request"), (WayKind::Command, "command"), (WayKind::Program, "program")];
+    let kinds = kinds.map(|(kind, name)| (of(kind), name)).into_iter().filter(|(n, _)| *n > 0);
+    let kinds: Vec<String> = kinds.map(|(n, name)| count(n, name)).collect();
+    match kinds.is_empty() {
+        true => {
+            "No requests, commands or programs were found here. Any function can be followed: type its name."
+                .into()
+        }
+        false => format!(
+            "{} found. Choose one to see which parts of the code it passes, or type the name of any function.",
+            list(&kinds)
+        ),
+    }
+}
+
+/// Those with all of these words in their name, or in what they do. By their places.
+pub fn ways_with(calls: &Calls, words: &str) -> Vec<usize> {
+    let words = words.to_lowercase();
+    let has_all = |(way, outcome): (&Way, &Outcome)| {
+        let text = format!("{} {} {}", way.name, way.about, self::outcome(outcome)).to_lowercase();
+        words.split_whitespace().all(|word| text.contains(word))
+    };
+    let ways = calls.flows.ways.iter().zip(&calls.outcomes).enumerate();
+    ways.filter(|(_, way)| has_all(*way)).map(|(at, _)| at).collect()
+}
+
+/// In how many places a function is called.
+pub fn called(places: usize) -> String {
+    match places {
+        0 => "no call found".into(),
+        n => format!("called in {}", count(n, "place")),
+    }
+}
+
+/// How far a flow goes. `passed` has only the parts on the way, and `whole` all that there are.
+pub fn flow(flow: &Flow, passed: &Picture, whole: &Picture) -> String {
+    let is_known = |part: &&Part| whole.parts.iter().any(|other| other.scope == part.scope);
+    let known = passed.parts.iter().filter(is_known).count();
+    let beyond = match passed.parts.len() - known {
+        0 => String::new(),
+        n => format!(" and {n} outside of it"),
+    };
+    let inner: usize = flow.steps.iter().map(|step| step.inner.len()).sum();
+    let inner = match inner {
+        0 => String::new(),
+        1 => " 1 more call stays inside of a part.".into(),
+        n => format!(" {n} more calls stay inside of a part."),
+    };
+    let (steps, parts) = (count(flow.steps.len(), "step"), count(whole.parts.len(), "part"));
+    format!("{steps} through {known} of the {parts}{beyond}.{inner}")
+}
+
+/// What comes behind the steps that a box stands for.
+pub fn visits(map: &Map, steps: &[(usize, &Step)]) -> String {
+    let label = |step: &Step| map.calls.code.symbols[step.function].label();
+    let mut names: Vec<String> = steps.iter().map(|(_, step)| label(step)).collect();
+    names.dedup();
+    let outcome = outcome(&Outcome::new(&map.calls.flows, steps.iter().map(|(_, step)| *step)));
+    let names = named("", names.iter().map(String::as_str));
+    if outcome.is_empty() { names } else { format!("{names} · {outcome}") }
+}
+
+/// The numbers of the steps in a box, such as "2, 5 and 3 more".
+pub fn numbers(steps: &[(usize, &Step)]) -> String {
+    let numbers: Vec<String> = steps.iter().map(|(at, _)| (at + 1).to_string()).collect();
+    named("", numbers.iter().map(String::as_str))
+}
+
+/// What one has to know about a step besides its name.
+pub fn step(map: &Map, step: &Step) -> String {
+    let inside = match step.inner.len() {
+        _ if step.same.is_some() => String::new(),
+        0 => String::new(),
+        n => format!("+{n} inside"),
+    };
+    let same = step.same.map(|same| format!("like step {}", same + 1)).unwrap_or_default();
+    let times = if step.times > 1 { format!("{}×", step.times) } else { String::new() };
+    let outcome = outcome(&Outcome::new(&map.calls.flows, std::iter::once(step)));
+    let words = [times, inside, same, outcome];
+    words.into_iter().filter(|words| !words.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+/// Why it isn't certain that a call leads there. Empty when it is.
+pub fn doubt(kind: LinkKind) -> &'static str {
+    match kind {
+        LinkKind::Direct => "",
+        LinkKind::Value => "Handed over, to be called later.",
+        LinkKind::Dispatch => "One of several that can run in its place.",
+        LinkKind::Guess => "Found by its name only.",
+    }
+}
+
+/// How much is missing because it isn't clear what a call leads to. `None` when that is little.
+pub fn unclear(CallStats { resolved, guessed, ambiguous, .. }: CallStats) -> Option<String> {
+    let all = resolved + guessed + ambiguous;
+    let share = ambiguous * 100 / all.max(1);
+    (share >= UNCLEAR).then(|| {
+        format!(
+            "For {share} % of the calls, it isn't clear which of several functions they lead to. They are left out, so \
+             something can be missing."
+        )
+    })
+}
+
+/// How much a function is connected with.
+pub fn reached([down, up]: [usize; 2]) -> String {
+    let functions = |n: usize| if n == 0 { "no other function".into() } else { count(n, "function") };
+    format!("{} can run because of it, and {} can lead to it.", capital(&functions(down)), functions(up))
+}
+
+/// What a search along the calls came to.
+pub fn found(found: &Found, text: &str, down: bool) -> String {
+    let text = text.trim();
+    let what = match (text.is_empty(), down) {
+        (true, _) => "where it all begins".to_owned(),
+        (_, true) => format!("with “{text}” that it leads to"),
+        (_, false) => format!("with “{text}” that lead to it"),
+    };
+    match found.places {
+        0 if text.is_empty() => "Nothing else calls it, so it all begins here.".into(),
+        0 => format!("There are no functions {what}."),
+        n if n > NEAREST => format!("{n} functions {what}. These are the {NEAREST} nearest."),
+        n => format!("{} {what}.", count(n, "function")),
+    }
+}
