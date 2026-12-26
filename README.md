@@ -102,7 +102,7 @@ that Sidestack starts are told about it. Tell others in their global instruction
 `sidestack gate` keeps functions small and modules apart. Run it with your other checks before a commit, and list it in the
 project's instructions for agents. It fails, and names the places, when
 
-- a function has more than 60 lines or a complexity above 10
+- a function has more than 30 lines, a complexity above 10 or a cognitive complexity above 15
 - more modules are in dependency loops, or more places reach past a boundary, than at the last commit
 - a rule is broken. That is a sentence in `AGENTS.md` or `CLAUDE.md` such as this one, with files, folders or packages:
 

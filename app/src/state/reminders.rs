@@ -23,7 +23,7 @@ impl App {
     }
 
     pub(super) fn check_notifications(&self) {
-        let outbox = self.outbox.clone();
+        let outbox = self.mail.outbox.clone();
         rune_notify::permission(move |permission| {
             outbox.send(News::Notifications(permission));
         });
@@ -44,7 +44,7 @@ impl App {
 
     /// Ticks until the app ends.
     pub(super) fn watch_time(&mut self) {
-        let outbox = self.outbox.clone();
+        let outbox = self.mail.outbox.clone();
         let ticks = move || {
             while outbox.send(News::Tick) {
                 thread::sleep(TICK);

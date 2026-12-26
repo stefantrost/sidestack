@@ -62,14 +62,8 @@ pub fn read(home: &Path, facts: &Facts, session: &Session) -> Result<Review> {
     if let (Some(State::Asked), Some(turn)) = (recalled.state, recalled.turns.last()) {
         left.push(Left::Question(last_question(&turn.answer).to_owned()));
     }
-    let mut tickets = Vec::new();
-    if dir.is_dir()
-        && let Some((name, text)) = todo::file(dir)?
-    {
-        let diffs = diffs(dir, &name, &recalled.edits, &commits)?;
-        left.extend(noted(&todo::read(&text).unwrap_or_default(), &diffs));
-        tickets = finished(&text, &diffs);
-    }
+    let (notes, tickets) = from_tickets(dir, &recalled.edits, &commits)?;
+    left.extend(notes);
     left.extend(unmerged(&commits));
     if !files.is_empty() {
         left.push(Left::Uncommitted(files));
@@ -98,6 +92,18 @@ fn commits(dir: &Path, git: &Git, facts: &Facts, session: &Session) -> Result<Ve
         maker(&facts.sessions, commit).is_some_and(|maker| maker.sources == session.sources)
     });
     Ok(commits)
+}
+
+/// What the session noted for the user in the file with the tickets, and the titles of those it finished.
+fn from_tickets(dir: &Path, edits: &[Edit], commits: &[Commit]) -> Result<(Vec<Left>, Vec<String>)> {
+    if dir.is_dir()
+        && let Some((name, text)) = todo::file(dir)?
+    {
+        let diffs = diffs(dir, &name, edits, commits)?;
+        let notes = noted(&todo::read(&text).unwrap_or_default(), &diffs);
+        return Ok((notes, finished(&text, &diffs)));
+    }
+    Ok((Vec::new(), Vec::new()))
 }
 
 /// What the session did to the file `name`, with its tools and in its commits.

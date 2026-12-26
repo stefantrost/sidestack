@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::Result;
-use code_metrics::{File, Manifest};
+use code_metrics::{File, Links, Manifest};
 
 use crate::facts::Facts;
 use crate::git::Commit;
@@ -228,22 +228,8 @@ impl Map {
             let package = modules.packages[module.package].folder.clone();
             Module { name: module.name, path: module.path, file: module.file, package, ..Module::default() }
         }));
+        map.add_beginnings(files, &links, &mut of_files);
         for (at, file) in files.iter().enumerate().filter(|(_, file)| file.lines > 0) {
-            if of_files[at].is_none()
-                && let Some(package) = links.package(at)
-            {
-                of_files[at] = Some(map.modules.len());
-                let (path, name) = (file.path.clone(), last(&file.path).to_owned());
-                let package = package.to_owned();
-                map.modules.push(Module {
-                    name,
-                    file: path.clone(),
-                    path,
-                    package,
-                    begins: true,
-                    ..Module::default()
-                });
-            }
             match of_files[at] {
                 Some(module) => map.modules[module].add(file, by_function.get(at)),
                 // Style sheets and the like use nothing that one would look for.
@@ -254,6 +240,27 @@ impl Map {
         map.connect(&links.between(), &of_files);
         map.measure();
         (map, of_files)
+    }
+
+    /// Adds the files that crates begin with, which are in no module until now. See [`Module::begins`].
+    fn add_beginnings(&mut self, files: &[File], links: &Links, of_files: &mut [Option<usize>]) {
+        for (at, file) in files.iter().enumerate().filter(|(_, file)| file.lines > 0) {
+            if of_files[at].is_none()
+                && let Some(package) = links.package(at)
+            {
+                of_files[at] = Some(self.modules.len());
+                let (path, name) = (file.path.clone(), last(&file.path).to_owned());
+                let package = package.to_owned();
+                self.modules.push(Module {
+                    name,
+                    file: path.clone(),
+                    path,
+                    package,
+                    begins: true,
+                    ..Module::default()
+                });
+            }
+        }
     }
 
     fn miss(&mut self, file: &File) {

@@ -74,9 +74,8 @@ pub fn write(llm: &Llm, facts: &Facts) -> Result<()> {
 /// Everything the LLM gets to see.
 fn request(facts: &Facts, files: &[PathBuf]) -> String {
     let mut request = format!("Project: {}\n\n=== Files ===\n", facts.project.name);
-    let name = |path: &Path| text::clean(&path.to_string_lossy());
     for path in files.iter().take(PATHS) {
-        let _ = writeln!(request, "{}", name(path));
+        let _ = writeln!(request, "{}", shown(path));
     }
     if files.len() > PATHS {
         let _ = writeln!(request, "and {} more", files.len() - PATHS);
@@ -88,6 +87,30 @@ fn request(facts: &Facts, files: &[PathBuf]) -> String {
             let _ = writeln!(request, "{day} {}", text::redact(&commit.subject));
         }
     }
+    add_starts(&mut request, &facts.project.path, files);
+    request
+}
+
+fn shown(path: &Path) -> String {
+    text::clean(&path.to_string_lossy())
+}
+
+/// Adds how the files in `dir` start, until there are [`ALL_CHARS`] of them.
+fn add_starts(request: &mut String, dir: &Path, files: &[PathBuf]) {
+    let mut left = ALL_CHARS;
+    for path in in_turns(files) {
+        let Some(start) = start(&dir.join(path)) else { continue };
+        let start = text::clip(&start, left);
+        let _ = writeln!(request, "\n=== {} ===\n{start}", shown(path));
+        left = left.saturating_sub(start.chars().count());
+        if left == 0 {
+            break;
+        }
+    }
+}
+
+/// The files to show, in an order in which each folder first gives [`ALIKE`] of each kind.
+fn in_turns(files: &[PathBuf]) -> impl Iterator<Item = &PathBuf> {
     let (mut turns, mut alike) = (Vec::new(), HashMap::new());
     for path in files.iter().filter(|path| !is_left_out(path)) {
         let before: &mut usize = alike.entry((path.parent(), path.extension())).or_default();
@@ -95,17 +118,7 @@ fn request(facts: &Facts, files: &[PathBuf]) -> String {
         *before += 1;
     }
     turns.sort_by_key(|(turn, _)| *turn);
-    let mut left = ALL_CHARS;
-    for (_, path) in turns {
-        let Some(start) = start(&facts.project.path.join(path)) else { continue };
-        let start = text::clip(&start, left);
-        let _ = writeln!(request, "\n=== {} ===\n{start}", name(path));
-        left = left.saturating_sub(start.chars().count());
-        if left == 0 {
-            break;
-        }
-    }
-    request
+    turns.into_iter().map(|(_, path)| path)
 }
 
 /// Whether a file says nothing about the project, or may hold credentials. Only its name is listed.

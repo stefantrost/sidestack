@@ -3,7 +3,7 @@
 use sidestack_core::architecture::{Architecture, Breach, Link, Module, Modules};
 use sidestack_core::describe::architecture as words;
 use sidestack_core::describe::insights::percent;
-use sidestack_core::insights::{Gate, Insights, MOST};
+use sidestack_core::insights::{Gate, Insights, MOST, Pair};
 use sidestack_core::trend::Measure;
 
 use super::{Part, share_of_changes, with_trend};
@@ -11,50 +11,54 @@ use super::{Part, share_of_changes, with_trend};
 /// Without modules, a note why there is nothing to tell.
 pub fn parts(read: &Insights) -> Result<Vec<Part>, String> {
     words::about(read)?;
-    let Architecture { modules, .. } = &read.architecture;
-    let size = |module: &Module| read.architecture.package(module).modules;
-    let linked = read.architecture.most_linked().into_iter().take(MOST).map(|module| {
-        let (uses, used_by) = (module.uses.len(), module.used_by.len());
-        format!("{}, uses {uses} and is used by {used_by} of {} others", module.path, size(module) - 1)
-    });
-    let reach = read.architecture.furthest().into_iter().take(MOST).map(|module| {
-        let share = percent(module.reach, size(module)).unwrap_or_default();
-        let (reach, others, directly) = (module.reach - 1, size(module) - 1, module.used_by.len());
-        format!("{}, {share}: {reach} of {others} others, {directly} of them directly", module.path)
-    });
+    let architecture = &read.architecture;
+    let modules = &architecture.modules;
+    let looped = with_trend(read, Measure::Looped, words::loops(read));
+    let linked = with_trend(read, Measure::Linked, words::links(read));
+    let reached = with_trend(read, Measure::Reach, words::reach(read));
     let mut parts = vec![
-        Part {
-            name: "loops",
-            conclusion: with_trend(read, Measure::Looped, words::loops(read)),
-            lines: loops(modules, &modules.loops),
-        },
-        Part {
-            name: "rules",
-            conclusion: words::rules(&read.architecture),
-            lines: rules(&read.architecture),
-        },
-        Part {
-            name: "links",
-            conclusion: with_trend(read, Measure::Linked, words::links(read)),
-            lines: linked.collect(),
-        },
-        Part {
-            name: "reach",
-            conclusion: with_trend(read, Measure::Reach, words::reach(read)),
-            lines: reach.collect(),
-        },
+        Part { name: "loops", conclusion: looped, lines: loops(modules, &modules.loops) },
+        Part { name: "rules", conclusion: words::rules(architecture), lines: rules(architecture) },
+        Part { name: "links", conclusion: linked, lines: links(architecture) },
+        Part { name: "reach", conclusion: reached, lines: reach(architecture) },
     ];
     let history = sidestack_core::describe::insights::history(read).ok();
-    if let Some(pairs) = history.and_then(|history| history.pairs.as_ref()) {
-        let lines = pairs.iter().map(|pair| {
-            let [one, other] = pair.modules.map(|at| &*modules.all[at].path);
-            let apart = if pair.is_linked { "" } else { ", neither uses the other" };
-            format!("{one} + {other}, {}{apart}", share_of_changes(pair.together, pair.share))
-        });
-        let (conclusion, lines) = (words::pairs(modules, pairs), lines.collect());
-        parts.push(Part { name: "pairs", conclusion, lines });
+    if let Some(together) = history.and_then(|history| history.pairs.as_ref()) {
+        let conclusion = words::pairs(modules, together);
+        parts.push(Part { name: "pairs", conclusion, lines: pairs(modules, together) });
     }
     Ok(parts)
+}
+
+/// The modules with the most links.
+fn links(architecture: &Architecture) -> Vec<String> {
+    let linked = architecture.most_linked().into_iter().take(MOST).map(|module| {
+        let (uses, used_by) = (module.uses.len(), module.used_by.len());
+        let others = architecture.package(module).modules - 1;
+        format!("{}, uses {uses} and is used by {used_by} of {others} others", module.path)
+    });
+    linked.collect()
+}
+
+/// The modules whose changes can reach the most others.
+fn reach(architecture: &Architecture) -> Vec<String> {
+    let furthest = architecture.furthest().into_iter().take(MOST).map(|module| {
+        let size = architecture.package(module).modules;
+        let share = percent(module.reach, size).unwrap_or_default();
+        let (reach, others, directly) = (module.reach - 1, size - 1, module.used_by.len());
+        format!("{}, {share}: {reach} of {others} others, {directly} of them directly", module.path)
+    });
+    furthest.collect()
+}
+
+/// The modules that change in the same commits.
+fn pairs(modules: &Modules, pairs: &[Pair]) -> Vec<String> {
+    let lines = pairs.iter().map(|pair| {
+        let [one, other] = pair.modules.map(|at| &*modules.all[at].path);
+        let apart = if pair.is_linked { "" } else { ", neither uses the other" };
+        format!("{one} + {other}, {}{apart}", share_of_changes(pair.together, pair.share))
+    });
+    lines.collect()
 }
 
 /// Each loop, and behind them the links that close them.

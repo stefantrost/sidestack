@@ -26,8 +26,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Since 2026-12-25, `sidestack insights` prints the same for agents, who are told about it in their rules (decision 52). No agent
   was seen to use it because of those rules yet.
 - On 2026-12-25 and 26, the code was cleaned up by its own insights, from the worst hotspot to the last function over the user's
-  limits: 60 lines and a complexity of 10. `sidestack gate`, one of the checks, fails above them (decision 53). `App::new` in
-  `app/src/state.rs` has exactly 60. A field that belongs to others goes into their struct, such as `Arranging` or `Planning`.
+  limits. `sidestack gate`, one of the checks, fails above them (decision 53). Since 2026-12-26, these are 30 lines, a complexity of
+  10 and a cognitive complexity of 15 (decision 59). `App::new` in `app/src/state.rs` only names what doesn't start empty.
 - Since 2026-12-26, code is measured by `crates/metrics`, a library that knows nothing about Sidestack (decision 54). The
   insights also have cognitive complexity, duplicated code and ignored errors, and hotspots go by what changed in the function
   itself. The user missed the duplicates that mattered, so functions that are almost the same are in that list, too. Each part
@@ -483,6 +483,7 @@ After this, the user knows which code of a project is worth cleaning up before g
 - [x] A line in each part about the code that shows whether it gets better or worse
 - [x] Modules: dependency loops, rules from `AGENTS.md`, links in and out, propagation cost, and which change together
 - [x] `sidestack gate` fails for broken rules, and when more modules are in loops than at the last commit
+- [x] `sidestack gate` fails above 30 lines, and for code that is hard to follow
 - [ ] The user finds the page useful, and says which parts to keep
 
 Done when: the user cleaned something up because of this page.

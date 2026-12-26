@@ -42,7 +42,6 @@ struct Dragged(String);
 
 pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     let mut sidebar = Sidebar::new().label("Projects");
-    let projects = s.projects.as_deref().unwrap_or_default();
     let arrangement = s.arrangement.as_ref().filter(|_| s.projects.is_some());
     if let Some(arrangement) = arrangement {
         let header = row().w_full().items_center().gap(6.0);
@@ -52,15 +51,34 @@ pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if s.projects.is_some() {
         sidebar = sidebar.header_gap(6.0).header(ideas(s, k));
     }
-    let Some(arrangement) = arrangement.filter(|a| a.by_group) else {
-        for group in projects.chunk_by(|a, b| a.status == b.status) {
-            let mut title = group[0].status.label().to_owned();
-            title[..1].make_ascii_uppercase();
-            let rows = group.iter().map(|facts| project(s, facts, k));
-            sidebar = sidebar.section(SidebarSection::new(title).rows(rows));
-        }
-        return sidebar.build(k);
+    let sidebar = match arrangement.filter(|a| a.by_group) {
+        Some(arrangement) => by_group(s, arrangement, sidebar, k, layer),
+        None => by_activity(s, sidebar, k),
     };
+    sidebar.build(k)
+}
+
+/// Adds the projects to `sidebar`, with a section for each status.
+fn by_activity(s: &App, mut sidebar: Sidebar, k: &Kit) -> Sidebar {
+    let projects = s.projects.as_deref().unwrap_or_default();
+    for group in projects.chunk_by(|a, b| a.status == b.status) {
+        let mut title = group[0].status.label().to_owned();
+        title[..1].make_ascii_uppercase();
+        let rows = group.iter().map(|facts| project(s, facts, k));
+        sidebar = sidebar.section(SidebarSection::new(title).rows(rows));
+    }
+    sidebar
+}
+
+/// Adds the user's groups to `sidebar`, then the folders with the other projects.
+fn by_group(
+    s: &App,
+    arrangement: &Arrangement,
+    mut sidebar: Sidebar,
+    k: &Kit,
+    layer: &mut Vec<El>,
+) -> Sidebar {
+    let projects = s.projects.as_deref().unwrap_or_default();
     let mut new = matches!(s.arranging.naming, Some(Naming::New { .. }))
         .then(|| name_field(s, k).key("new-group-name"));
     for (section, projects) in arrangement.sections(projects) {
@@ -70,7 +88,7 @@ pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         sidebar = sidebar.child(part(s, arrangement, section, &projects, k, layer));
     }
-    new.into_iter().fold(sidebar, Sidebar::child).build(k)
+    new.into_iter().fold(sidebar, Sidebar::child)
 }
 
 /// Leads to the user's ideas, and says how many there are.
@@ -141,10 +159,29 @@ fn part(
     k: &Kit,
     layer: &mut Vec<El>,
 ) -> El {
-    let title = section.title().to_owned();
-    let closed = arrangement.is_closed(&section);
+    let mut part = titled_rows(s, arrangement, &section, projects, k, layer);
+    if s.arranging.drop.as_ref() == Some(&section) {
+        part = part.fill(k.c.hover);
+    }
+    if matches!(&s.arranging.naming, Some(Naming::Rename(name)) if name == section.title()) {
+        part = row().w_full().child(name_field(s, k)).key("rename-group");
+    }
+    accept_projects(part, section)
+}
+
+/// The title of a group or a folder, and its projects unless it is closed.
+fn titled_rows(
+    s: &App,
+    arrangement: &Arrangement,
+    section: &Section,
+    projects: &[&Arc<Facts>],
+    k: &Kit,
+    layer: &mut Vec<El>,
+) -> El {
+    let title = section.title();
+    let closed = arrangement.is_closed(section);
     let rows = projects.iter().map(|facts| project(s, facts, k).drag_payload(Dragged(facts.project.key())));
-    let mut part = SidebarSection::new(title.clone()).collapsed(closed).rows(rows).on_toggle({
+    let mut part = SidebarSection::new(title).collapsed(closed).rows(rows).on_toggle({
         let section = section.clone();
         move |s: &mut App, _: &mut Tx| s.arrange(|a| a.toggle(&section))
     });
@@ -152,20 +189,18 @@ fn part(
         part = part.count(projects.len());
     }
     let mut key = format!("folder-{title}");
-    if let Section::Group(name) = &section {
+    if let Section::Group(name) = section {
         key = format!("group-{title}");
         if projects.is_empty() && !closed {
             part = part.row(small("Drag projects here, or right-click one.", k).px(8.0).py(4.0));
         }
         part = part.action(group_menu(s, arrangement, name, k, layer));
     }
-    let mut part = part.key(key).build(k).radius(k.radius.md);
-    if s.arranging.drop.as_ref() == Some(&section) {
-        part = part.fill(k.c.hover);
-    }
-    if s.arranging.naming.as_ref().is_some_and(|n| matches!(n, Naming::Rename(name) if *name == title)) {
-        part = row().w_full().child(name_field(s, k)).key("rename-group");
-    }
+    part.key(key).build(k).radius(k.radius.md)
+}
+
+/// Has the projects that are dropped on `part` go to `section`.
+fn accept_projects(part: El, section: Section) -> El {
     let over = section.clone();
     part.on_payload_hover(move |s: &mut App, hover: &PayloadHover, _| {
         if hover.over() {
@@ -212,11 +247,6 @@ fn group_menu(s: &App, arrangement: &Arrangement, name: &str, k: &Kit, layer: &m
             act(s, &name);
         }
     };
-    let trigger = {
-        let name = name.to_owned();
-        let press = move |s: &mut App| s.arranging.group_menu = (!open).then(|| name.clone());
-        icon_button(&MORE, "Change group", press, k)
-    };
     let first = arrangement.groups().next() == Some(name);
     let last = arrangement.groups().last() == Some(name);
     let rename = act(|s, name| s.start_naming(Naming::Rename(name.to_owned())));
@@ -224,7 +254,7 @@ fn group_menu(s: &App, arrangement: &Arrangement, name: &str, k: &Kit, layer: &m
     let down = act(|s, name| s.arrange(|a| a.shift(name, false)));
     let remove = act(|s, name| s.arrange(|a| a.remove(name)));
     Menu::new(format!("group-menu-{name}"))
-        .trigger(trigger)
+        .trigger(group_menu_button(name, open, k))
         .open(open)
         .on_close(|s: &mut App| s.arranging.group_menu = None)
         .item(MenuItem::new("Rename").key("rename").on_select(rename))
@@ -233,6 +263,13 @@ fn group_menu(s: &App, arrangement: &Arrangement, name: &str, k: &Kit, layer: &m
         .separator()
         .item(MenuItem::new("Remove group").key("remove-group").on_select(remove))
         .build(k, layer)
+}
+
+/// Opens the menu of the group `name`, or closes it when it is open.
+fn group_menu_button(name: &str, open: bool, k: &Kit) -> El {
+    let name = name.to_owned();
+    let press = move |s: &mut App| s.arranging.group_menu = (!open).then(|| name.clone());
+    icon_button(&MORE, "Change group", press, k)
 }
 
 /// Opened with the right mouse button on a project.
@@ -273,11 +310,8 @@ fn project(s: &App, facts: &Facts, k: &Kit) -> El {
     let mut about = vec![facts.project.group.clone()];
     about.extend(risks(facts));
     let mut item = SidebarRow::new(facts.project.name.clone());
-    // Agents come sorted: the one that needs the user most is marked at the edge.
-    let mut states: Vec<State> = agents.iter().filter(|a| !is_old_news(a, s.now)).map(|a| a.state).collect();
-    // Both are a question to the user.
-    states.dedup_by_key(|state| if *state == State::Asked { State::Waiting } else { *state });
-    let mut marks = states.into_iter().filter_map(|state| mark(state, k));
+    // The one that needs the user most is marked at the edge.
+    let mut marks = marks(&agents, s.now, k);
     if let Some(first) = marks.next() {
         item = item.status(RowStatus::Other(first));
     }
@@ -300,6 +334,14 @@ fn project(s: &App, facts: &Facts, k: &Kit) -> El {
         .description(format!("{last}\n{agents}").trim_end())
         .help(agents)
         .key(key)
+}
+
+/// The marks for what the agents of a project do. Agents come sorted: the first needs the user most.
+fn marks(agents: &[&Agent], now: Timestamp, k: &Kit) -> impl Iterator<Item = El> {
+    let mut states: Vec<State> = agents.iter().filter(|a| !is_old_news(a, now)).map(|a| a.state).collect();
+    // Both are a question to the user.
+    states.dedup_by_key(|state| if *state == State::Asked { State::Waiting } else { *state });
+    states.into_iter().filter_map(|state| mark(state, k))
 }
 
 /// The mark for one agent, unless it finished long ago.

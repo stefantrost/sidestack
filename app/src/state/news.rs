@@ -1,7 +1,7 @@
 //! What runs in the background, and what comes of it when it reports back.
 
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::Duration;
 
@@ -83,6 +83,19 @@ impl Outbox {
         if let Some(wake) = &self.waker {
             wake();
         }
+    }
+}
+
+/// Where news from the background arrive, and the way there.
+pub(super) struct Mail {
+    pub outbox: Outbox,
+    inbox: Receiver<News>,
+}
+
+impl Default for Mail {
+    fn default() -> Mail {
+        let (news, inbox) = mpsc::channel();
+        Mail { outbox: Outbox { news, waker: None }, inbox }
     }
 }
 
@@ -234,7 +247,7 @@ impl App {
         name: &str,
         work: impl FnOnce() -> Option<News> + Send + 'static,
     ) -> bool {
-        let outbox = self.outbox.clone();
+        let outbox = self.mail.outbox.clone();
         let started = rune::task::spawn(name.to_owned(), move || {
             if let Some(news) = work() {
                 outbox.send(news);
@@ -249,7 +262,7 @@ impl App {
     /// Takes in what the background work found. True when something other than the terminal's rows changed.
     pub fn receive(&mut self) -> bool {
         let mut changed = self.refresh_terminal();
-        while let Ok(news) = self.inbox.try_recv() {
+        while let Ok(news) = self.mail.inbox.try_recv() {
             changed |= self.take(news);
         }
         changed

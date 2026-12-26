@@ -251,7 +251,7 @@ impl App {
 
     fn prepare_terminal(&mut self) {
         let (Some(size), Some(waker), Some(session)) =
-            (self.terminal_size, self.outbox.waker.clone(), self.session())
+            (self.terminal_size, self.mail.outbox.waker.clone(), self.session())
         else {
             return;
         };

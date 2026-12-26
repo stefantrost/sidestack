@@ -120,6 +120,19 @@ impl Facts {
         changed.filter_map(|path| modified(&dir.join(path))).max()
     }
 
+    /// Finds out when something last happened, and the status that follows from it. Until now,
+    /// `last_activity` is that of the sessions.
+    fn note_activity(&mut self, now: Timestamp) {
+        let file = self.newest_change();
+        let commit = self.git.as_ref().and_then(|g| g.last_commit);
+        self.last_activity = [self.last_activity, file, commit].into_iter().flatten().max();
+        self.status = match self.last_activity {
+            _ if self.git.is_none() && file.is_none() && self.problems.is_empty() => Status::Empty,
+            Some(last) => status(last, now),
+            None => Status::Dormant,
+        };
+    }
+
     /// Whether the project was worked on lately and that work exists only on this computer.
     pub fn work_at_risk(&self) -> bool {
         let only_here = match &self.git {
@@ -133,10 +146,25 @@ impl Facts {
 /// Facts for `projects` and for vanished projects found in `sessions`, most active first.
 pub fn collect(
     projects: Vec<Project>,
-    mut sessions: Vec<Session>,
+    sessions: Vec<Session>,
     places: &Places,
     now: Timestamp,
 ) -> Result<Vec<Facts>> {
+    let mut facts = read_all(with_sessions(projects, sessions, places), now)?;
+    facts.sort_by(|a, b| {
+        (a.status.cmp(&b.status))
+            .then(b.last_activity.cmp(&a.last_activity))
+            .then_with(|| a.project.key().cmp(&b.project.key()))
+    });
+    Ok(facts)
+}
+
+/// Each project with its own sessions, then the vanished ones that the other sessions are from.
+fn with_sessions(
+    projects: Vec<Project>,
+    mut sessions: Vec<Session>,
+    places: &Places,
+) -> Vec<(Project, Vec<Session>)> {
     let mut work: Vec<(Project, Vec<Session>)> = projects
         .into_iter()
         .map(|project| {
@@ -152,32 +180,26 @@ pub fn collect(
             None => work.push((project, vec![session])),
         }
     }
+    work
+}
 
-    let mut facts = thread::scope(|scope| {
+/// Reads all projects at once.
+fn read_all(work: Vec<(Project, Vec<Session>)>, now: Timestamp) -> Result<Vec<Facts>> {
+    thread::scope(|scope| {
         let readers: Vec<_> = work
             .into_iter()
             .map(|(project, sessions)| scope.spawn(move || read(project, sessions, now)))
             .collect();
-        readers
-            .into_iter()
-            .map(|r| r.join().map_err(|_| anyhow!("reading a project crashed")))
-            .collect::<Result<Vec<Facts>>>()
-    })?;
-    facts.sort_by(|a, b| {
-        (a.status.cmp(&b.status))
-            .then(b.last_activity.cmp(&a.last_activity))
-            .then_with(|| a.project.key().cmp(&b.project.key()))
-    });
-    Ok(facts)
+        readers.into_iter().map(|r| r.join().map_err(|_| anyhow!("reading a project crashed"))).collect()
+    })
 }
 
 pub(crate) fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> Facts {
     let dir = project.path.clone();
-    let session = sessions.first().map(|s| s.ended);
     let mut facts = Facts {
         project,
         status: Status::Gone,
-        last_activity: session,
+        last_activity: sessions.first().map(|s| s.ended),
         git: None,
         docs: Vec::new(),
         plans: Vec::new(),
@@ -195,15 +217,7 @@ pub(crate) fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> 
     facts.docs = or_note(docs::main_docs(&dir), &mut facts.problems);
     facts.plans = or_note(docs::plans(&dir), &mut facts.problems);
     facts.date_plans();
-
-    let file = facts.newest_change();
-    let commit = facts.git.as_ref().and_then(|g| g.last_commit);
-    facts.last_activity = [session, file, commit].into_iter().flatten().max();
-    facts.status = match facts.last_activity {
-        _ if facts.git.is_none() && file.is_none() && facts.problems.is_empty() => Status::Empty,
-        Some(last) => status(last, now),
-        None => Status::Dormant,
-    };
+    facts.note_activity(now);
     facts
 }
 

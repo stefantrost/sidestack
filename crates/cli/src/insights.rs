@@ -10,8 +10,8 @@ use anyhow::{Context, Result, bail};
 use sidestack_core::describe::count;
 use sidestack_core::describe::insights::{self as words, files, lines, number, spell, times};
 use sidestack_core::insights::{
-    Copied, CopyPlace, Coupled, Function, History, Insights, MAX_COMPLEXITY, MAX_LINES, MOST, Past, Place,
-    Single,
+    Copied, CopyPlace, Coupled, Function, History, Insights, MAX_COGNITIVE, MAX_COMPLEXITY, MAX_LINES, MOST,
+    Past, Place, Single,
 };
 use sidestack_core::scope::{COGNITIVE, COMPLEXITIES, LENGTHS, class};
 use sidestack_core::trend::Measure;
@@ -80,7 +80,9 @@ fn here() -> Result<PathBuf> {
 /// modules is broken, or when more of them need each other than before. Names all of those.
 pub fn gate(sidestack: &Sidestack) -> Result<String> {
     let gate = sidestack.gate(&sidestack.facts_at(&here()?)?)?;
-    let limits = format!("more than {MAX_LINES} lines or a complexity above {MAX_COMPLEXITY}");
+    let limits = format!(
+        "more than {MAX_LINES} lines, a complexity above {MAX_COMPLEXITY} or a cognitive complexity above {MAX_COGNITIVE}"
+    );
     let all = number(gate.functions);
     if gate.is_passed() {
         return Ok(format!(
@@ -131,17 +133,10 @@ fn project(facts: &Facts, read: &Insights, name: Option<&str>, style: &Style) ->
         let _ = writeln!(out, "{}", style.bold(&text::clean(&facts.project.key())));
     }
     for part in parts.iter().filter(|part| name.is_none_or(|name| part.name == name)) {
-        let shown = if name.is_some() { MOST } else { FIRST };
         heading(&mut out, part.name, style);
-        list(&mut out, &part.conclusion, part.lines.iter().take(shown));
-        match part.lines.len().saturating_sub(shown) {
-            0 => {}
-            more if name.is_some() => {
-                let _ = writeln!(out, "{more} more. `sidestack insights FILE` has those of a file.");
-            }
-            more => {
-                let _ = writeln!(out, "{more} more: sidestack insights {}", part.name);
-            }
+        match name {
+            Some(_) => list_most(&mut out, part, MOST, ". `sidestack insights FILE` has those of a file."),
+            None => list_most(&mut out, part, FIRST, &format!(": sidestack insights {}", part.name)),
         }
     }
     if name.is_none_or(|name| parts.iter().all(|part| part.name != name)) {
@@ -160,6 +155,15 @@ fn missing(name: Option<&str>, modules: Option<String>, history: Option<String>)
         Some("pairs") => vec![modules.or(history).unwrap_or_else(same)],
         Some("loops" | "rules" | "links" | "reach") => modules.into_iter().collect(),
         Some(_) => history.into_iter().collect(),
+    }
+}
+
+/// The first lines of a part. If there are more, says how many, and `rest`: where they are.
+fn list_most(out: &mut String, part: &Part, most: usize, rest: &str) {
+    list(out, &part.conclusion, part.lines.iter().take(most));
+    let more = part.lines.len().saturating_sub(most);
+    if more > 0 {
+        let _ = writeln!(out, "{more} more{rest}");
     }
 }
 
@@ -282,22 +286,8 @@ fn file(single: &Single, style: &Style) -> String {
 /// What the code of one file tells as it is now. Only what there is.
 fn now(Single { file, changes, copies, modules, module, .. }: &Single) -> Vec<Part> {
     let mut parts = Vec::new();
-    let is_large = |f: &Function| {
-        class(f.lines, LENGTHS) + class(f.complexity, COMPLEXITIES) + class(f.cognitive, COGNITIVE) > 0
-    };
-    let mut large: Vec<_> = file.functions.iter().zip(changes).filter(|(f, _)| is_large(f)).collect();
-    large.sort_by_key(|(function, _)| std::cmp::Reverse(function.lines));
     if !file.functions.is_empty() {
-        let conclusion = format!(
-            "{} with more than {} lines or a complexity of either kind above {}, and {} smaller.",
-            large.len(),
-            LENGTHS[0],
-            COMPLEXITIES[0],
-            file.functions.len() - large.len()
-        );
-        let changed = |n: usize| if n > 0 { format!(", changed {}", times(n)) } else { String::new() };
-        let large = large.iter().map(|(f, n)| format!("line {}: {}{}", f.line, function(f), changed(**n)));
-        parts.push(Part { name: "functions", conclusion, lines: large.collect() });
+        parts.push(functions(&file.functions, changes));
     }
     if !copies.is_empty() {
         let conclusion = "Code that is there more than once.".into();
@@ -311,6 +301,25 @@ fn now(Single { file, changes, copies, modules, module, .. }: &Single) -> Vec<Pa
     }
     parts.extend(module.map(|at| architecture::of_file(modules, &modules.all[at], at)));
     parts
+}
+
+/// The functions of a file that aren't small, the longest first, with how often each was changed.
+fn functions(all: &[Function], changes: &[usize]) -> Part {
+    let is_large = |f: &Function| {
+        class(f.lines, LENGTHS) + class(f.complexity, COMPLEXITIES) + class(f.cognitive, COGNITIVE) > 0
+    };
+    let mut large: Vec<_> = all.iter().zip(changes).filter(|(f, _)| is_large(f)).collect();
+    large.sort_by_key(|(function, _)| std::cmp::Reverse(function.lines));
+    let conclusion = format!(
+        "{} with more than {} lines or a complexity of either kind above {}, and {} smaller.",
+        large.len(),
+        LENGTHS[0],
+        COMPLEXITIES[0],
+        all.len() - large.len()
+    );
+    let changed = |n: usize| if n > 0 { format!(", changed {}", times(n)) } else { String::new() };
+    let lines = large.iter().map(|(f, n)| format!("line {}: {}{}", f.line, function(f), changed(**n)));
+    Part { name: "functions", conclusion, lines: lines.collect() }
 }
 
 /// What the commits tell about one file. Only what there is.

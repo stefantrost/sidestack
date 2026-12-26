@@ -12,7 +12,7 @@ use sidestack_core::describe::insights::{
 use sidestack_core::describe::{count, list};
 use sidestack_core::git::Commit;
 use sidestack_core::insights::{
-    CopyPlace, Coupled, Function, History, Insights, Language, MOST, Place, Rewritten, Span, Step,
+    Copied, CopyPlace, Coupled, Function, History, Insights, Language, MOST, Place, Rewritten, Span, Step,
 };
 use sidestack_core::map::Module;
 use sidestack_core::scope::{COGNITIVE, COMPLEXITIES, LENGTHS, class};
@@ -78,6 +78,18 @@ pub fn inside(page: &InsightsPage, module: &Module, k: &Kit) -> Vec<El> {
 
 /// What the code tells as it is now.
 fn code(page: &InsightsPage, read: &Insights, k: &Kit) -> Vec<El> {
+    let size = size(page, read, k);
+    let copies = copies(page, read, k);
+    // Nothing is known of functions in languages of which only the lines are counted.
+    if read.longest.is_empty() {
+        return vec![size, copies];
+    }
+    let [length, complexity] = sizes(page, read, k);
+    vec![size, length, complexity, cognitive(page, read, k), copies, ignored(page, read, k)]
+}
+
+/// How much code there is, in which languages, and the largest files.
+fn size(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
     let mut about = "Without empty lines and comments. Tests are left out of everything below.".to_owned();
     // A few lines of one aren't worth the words.
     let counted = read.languages.iter().filter(|l| !l.is_parsed && l.lines * 100 >= read.now.lines);
@@ -90,25 +102,9 @@ fn code(page: &InsightsPage, read: &Insights, k: &Kit) -> Vec<El> {
         let about = format!("{path}\n{}", words::lines(*lines));
         Entry { value: number(*lines), about, ..Entry::file(path, share(*lines, most), k) }
     });
-    let size = part(
-        "Size",
-        &words::size(read),
-        &about,
-        with_trend(
-            read,
-            Measure::Lines,
-            [languages(&read.languages, k), self::entries("largest", largest.collect(), page, k)],
-            k,
-        ),
-        k,
-    );
-    let copies = copies(page, read, k);
-    // Nothing is known of functions in languages of which only the lines are counted.
-    if read.longest.is_empty() {
-        return vec![size, copies];
-    }
-    let [length, complexity] = sizes(page, read, k);
-    vec![size, length, complexity, cognitive(page, read, k), copies, ignored(page, read, k)]
+    let bar = languages(&read.languages, k);
+    let list = entries("largest", largest.collect(), page, k);
+    part("Size", &words::size(read), &about, with_trend(read, Measure::Lines, [bar, list], k), k)
 }
 
 /// How a number became what it is: a line from the first version to now, and what it comes to.
@@ -183,39 +179,53 @@ fn cognitive(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
 
 fn copies(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
     let most = read.copies.iter().map(|copy| copy.lines).max().unwrap_or(0);
-    let entries = read.copies.iter().take(MOST).filter_map(|copy| {
-        let [one, other, ..] = &copy.places[..] else { return None };
-        let name = |copy: &CopyPlace| copy.function.clone().unwrap_or_else(|| split(&copy.path).1.into());
-        let mut names = match (name(one), name(other)) {
-            (one, other) if one == other => format!("{one} twice"),
-            (one, other) => format!("{one} + {other}"),
-        };
-        if copy.places.len() > 2 {
-            names += &format!(" + {} more", copy.places.len() - 2);
-        }
-        let files =
-            if one.path == other.path { one.path.clone() } else { format!("{} + {}", one.path, other.path) };
-        let mut places: String =
-            copy.places.iter().take(PLACES).map(|at| format!("\n{}, line {}", at.path, at.line)).collect();
-        if copy.places.len() > PLACES {
-            places += &format!("\nand {} more", copy.places.len() - PLACES);
-        }
-        let value = words::copied(copy);
-        Some(Entry {
-            name: names.clone(),
-            place: files,
-            about: format!("{names}\n{value} are the same{places}"),
-            value,
-            color: if copy.differs() { k.c.warning.icon } else { k.c.icon_muted },
-            open: Open::Places([one, other].map(|at| (at.path.clone(), at.line))),
-            ..Entry::file(&one.path, share(copy.lines, most), k)
-        })
-    });
+    let entries = read.copies.iter().take(MOST).filter_map(|copied| copy(copied, most, k));
     let about = "The same lines in several places, at least 6. Yellow ones are functions that are almost the same: a \
                  change to one may be missing in the other. A click opens two of them side by side.";
     let about = if read.copies.is_empty() { "" } else { about };
     let list = self::entries("copies", entries.collect(), page, k);
     part("Duplicated code", &words::copies(read), about, with_trend(read, Measure::Copied, [list], k), k)
+}
+
+/// `most` is how many lines the longest copy has.
+fn copy(copied: &Copied, most: usize, k: &Kit) -> Option<Entry> {
+    let [one, other, more @ ..] = &copied.places[..] else { return None };
+    let names = copy_names(one, other, more.len());
+    let files =
+        if one.path == other.path { one.path.clone() } else { format!("{} + {}", one.path, other.path) };
+    let value = words::copied(copied);
+    Some(Entry {
+        name: names.clone(),
+        place: files,
+        about: format!("{names}\n{value} are the same{}", copy_places(&copied.places)),
+        value,
+        color: if copied.differs() { k.c.warning.icon } else { k.c.icon_muted },
+        open: Open::Places([one, other].map(|at| (at.path.clone(), at.line))),
+        ..Entry::file(&one.path, share(copied.lines, most), k)
+    })
+}
+
+/// The functions with the same lines, or the files where it isn't a whole function. `more` are only counted.
+fn copy_names(one: &CopyPlace, other: &CopyPlace, more: usize) -> String {
+    let name = |copy: &CopyPlace| copy.function.clone().unwrap_or_else(|| split(&copy.path).1.into());
+    let mut names = match (name(one), name(other)) {
+        (one, other) if one == other => format!("{one} twice"),
+        (one, other) => format!("{one} + {other}"),
+    };
+    if more > 0 {
+        names += &format!(" + {more} more");
+    }
+    names
+}
+
+/// Each place on a line of its own, up to [`PLACES`].
+fn copy_places(all: &[CopyPlace]) -> String {
+    let mut places: String =
+        all.iter().take(PLACES).map(|at| format!("\n{}, line {}", at.path, at.line)).collect();
+    if all.len() > PLACES {
+        places += &format!("\nand {} more", all.len() - PLACES);
+    }
+    places
 }
 
 fn ignored(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
@@ -430,6 +440,17 @@ enum Open {
     Places([(String, usize); 2]),
 }
 
+impl Open {
+    fn in_nvim(&self, s: &mut App) {
+        match self {
+            Open::File(path) => s.edit_file(path),
+            Open::Function(path, line) => s.edit_line(path, *line),
+            Open::Both(paths) => s.edit_both(paths),
+            Open::Places(places) => s.edit_places(places),
+        }
+    }
+}
+
 /// A line of a list.
 struct Entry {
     name: String,
@@ -485,20 +506,25 @@ impl Entry {
         }
     }
 
-    fn build(self, key: String, k: &Kit) -> El {
-        let bar = el().absolute(0.0, 0.0).w_frac(self.share.clamp(0.0, 1.0)).h_full();
-        let bar = bar.fill(self.color.alpha(0.22)).radius(k.radius.sm);
+    /// The name, and behind it the code or else the place.
+    fn words(name: String, place: String, code: Option<String>, k: &Kit) -> El {
         // In a small window, only the place gives way until there is none left.
-        let name = text(self.name.clone()).font(k.ty.body).color(k.c.text_base).truncate();
+        let name = text(name).font(k.ty.body).color(k.c.text_base).truncate();
         let name = name.max_w_full().shrink_by(0.0);
-        let place = match self.code {
+        let place = match code {
             Some(code) => text(code).truncate(),
             // The end of a path says more than its beginning.
-            None => text(self.place).truncate_head(),
+            None => text(place).truncate_head(),
         };
         let place = place.font(k.ty.small).color(k.c.text_faint);
         let place = place.min_w(0.0).shrink();
-        let words = row().grow(1.0).min_w(0.0).items_center().gap(10.0).child(name).child(place);
+        row().grow(1.0).min_w(0.0).items_center().gap(10.0).child(name).child(place)
+    }
+
+    fn build(self, key: String, k: &Kit) -> El {
+        let bar = el().absolute(0.0, 0.0).w_frac(self.share.clamp(0.0, 1.0)).h_full();
+        let bar = bar.fill(self.color.alpha(0.22)).radius(k.radius.sm);
+        let words = Entry::words(self.name.clone(), self.place, self.code, k);
         let value = text(self.value).font(k.ty.small).color(k.c.text_muted).single_line().shrink_by(0.0);
         // All as wide, so that the charts are below each other.
         let width = if self.chart.is_some() { k.text_size(56.0) } else { 0.0 };
@@ -518,12 +544,7 @@ impl Entry {
             .role("link")
             .label(self.name)
             .help(self.about)
-            .on_press(move |s: &mut App| match &open {
-                Open::File(path) => s.edit_file(path),
-                Open::Function(path, line) => s.edit_line(path, *line),
-                Open::Both(paths) => s.edit_both(paths),
-                Open::Places(places) => s.edit_places(places),
-            })
+            .on_press(move |s: &mut App| open.in_nvim(s))
             .child(bar)
             .child(words)
             .children(chart)

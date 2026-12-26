@@ -192,30 +192,48 @@ impl Source {
     }
 }
 
+/// A folder that is searched for plans.
+struct Folder {
+    at: PathBuf,
+    /// Relative to the project. Ends in `/`, except for the project's own, where it is empty.
+    path: String,
+    /// Whether its name says that it holds tickets.
+    tickets: bool,
+}
+
+impl Folder {
+    /// Adds the plans among its `entries` to `found`, and the folders to search next to `deeper`.
+    fn search(self, entries: Vec<DirEntry>, found: &mut Vec<Source>, deeper: &mut Vec<Folder>) {
+        let Folder { at: folder, path: prefix, tickets } = self;
+        let frozen = entries.iter().any(|e| lower_name(e) == FROZEN);
+        if tickets {
+            found.push(Source { at: folder, path: prefix, tickets, frozen });
+            return;
+        }
+        for entry in entries {
+            let (at, name, lower) = (entry.path(), name(&entry), lower_name(&entry));
+            if PLANS.contains(&lower.as_str()) && at.is_file() {
+                found.push(Source { at, path: prefix.clone() + &name, tickets, frozen });
+            } else if !is_noise(&name) && entry.file_type().is_ok_and(|t| t.is_dir()) {
+                let tickets = TICKET_DIRS.contains(&lower.as_str());
+                deeper.push(Folder { at, path: format!("{prefix}{name}/"), tickets });
+            }
+        }
+    }
+}
+
 fn sources(dir: &Path) -> Result<Vec<Source>> {
     let mut found = Vec::new();
-    let mut folders = vec![(dir.to_owned(), String::new(), false)];
+    let mut folders = vec![Folder { at: dir.to_owned(), path: String::new(), tickets: false }];
     for depth in 0..=PLAN_DEPTH {
         let mut deeper = Vec::new();
-        for (folder, prefix, tickets) in folders {
-            let entries = match list(&folder) {
+        for folder in folders {
+            let entries = match list(&folder.at) {
                 // Such as the files of a database, which belong to another user.
                 Err(_) if depth == PLAN_DEPTH => continue,
                 entries => entries?,
             };
-            let frozen = entries.iter().any(|e| lower_name(e) == FROZEN);
-            if tickets {
-                found.push(Source { at: folder, path: prefix, tickets, frozen });
-                continue;
-            }
-            for entry in entries {
-                let (at, name, lower) = (entry.path(), name(&entry), lower_name(&entry));
-                if PLANS.contains(&lower.as_str()) && at.is_file() {
-                    found.push(Source { at, path: prefix.clone() + &name, tickets, frozen });
-                } else if !is_noise(&name) && entry.file_type().is_ok_and(|t| t.is_dir()) {
-                    deeper.push((at, format!("{prefix}{name}/"), TICKET_DIRS.contains(&lower.as_str())));
-                }
-            }
+            folder.search(entries, &mut found, &mut deeper);
         }
         folders = deeper;
     }
@@ -297,34 +315,41 @@ struct Ticket {
     line: String,
 }
 
+impl Ticket {
+    /// Reads a Markdown file. `None` when its front matter has no `status`.
+    fn read(entry: &DirEntry) -> Result<Option<Ticket>> {
+        let ticket = read(&entry.path())?;
+        let Some(front) = ticket.strip_prefix("---\n").and_then(|s| s.split_once("\n---")).map(|s| s.0)
+        else {
+            return Ok(None);
+        };
+        let Some(status) = field(front, "status") else { return Ok(None) };
+        let priority = field(front, "priority").unwrap_or("none");
+        let rank = ["highest", "high", "medium", "low", "lowest"].iter().position(|p| *p == priority);
+        let file = name(entry);
+        let title = field(front, "title").unwrap_or(&file);
+        Ok(Some(Ticket {
+            status: status.to_lowercase(),
+            rank: rank.unwrap_or(5),
+            line: format!("{file}: {title} (status {status}, priority {priority})"),
+        }))
+    }
+}
+
+/// What the front matter says for `key`, without quotes and comments.
+fn field<'a>(front: &'a str, key: &str) -> Option<&'a str> {
+    front.lines().find_map(|line| {
+        let value = line.strip_prefix(key)?.strip_prefix(':')?;
+        Some(value.split(" #").next().unwrap_or_default().trim().trim_matches('"'))
+    })
+}
+
 /// Markdown files with a `status` in their front matter, or `None` when there are none.
 fn tickets(source: Source) -> Result<Option<Plan>> {
     let changed = source.changed().and_then(|time| Timestamp::try_from(time).ok());
     let mut all = Vec::new();
     for entry in list(&source.at)?.iter().filter(|e| lower_name(e).ends_with(".md")) {
-        let ticket = read(&entry.path())?;
-        let Some(front) = ticket.strip_prefix("---\n").and_then(|s| s.split_once("\n---")).map(|s| s.0)
-        else {
-            continue;
-        };
-        let field = |key: &str| {
-            front.lines().find_map(|line| {
-                let value = line.strip_prefix(key)?.strip_prefix(':')?;
-                Some(value.split(" #").next().unwrap_or_default().trim().trim_matches('"'))
-            })
-        };
-        let Some(status) = field("status") else { continue };
-        let priority = field("priority").unwrap_or("none");
-        let rank = ["highest", "high", "medium", "low", "lowest"].iter().position(|p| *p == priority);
-        let file = name(entry);
-        all.push(Ticket {
-            status: status.to_lowercase(),
-            rank: rank.unwrap_or(5),
-            line: format!(
-                "{file}: {} (status {status}, priority {priority})",
-                field("title").unwrap_or(&file)
-            ),
-        });
+        all.extend(Ticket::read(entry)?);
     }
     if all.is_empty() {
         return Ok(None);

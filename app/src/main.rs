@@ -52,10 +52,9 @@ fn poll(s: &mut App, time: f64, tx: &mut Tx) -> bool {
     changed
 }
 
-fn app(state: App) -> rune::App<App> {
+/// The window with its keys and its menu bar.
+fn main_window(state: App) -> rune::App<App> {
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 17.0)), drag_regions: true };
-    let outbox = state.outbox();
-    let placement = state.placement;
     let spec = AppSpec {
         setup: Some(App::start),
         poll: Some(poll),
@@ -63,8 +62,13 @@ fn app(state: App) -> rune::App<App> {
         ..AppSpec::new("Sidestack", (1040.0, 680.0), || unreachable!("started with a state"), window::view)
     };
     let app = spec.with_state(state).chrome(chrome);
-    let app = menu::items(&Offers::default()).into_iter().fold(app, |app, item| app.menu_item(item));
-    let app = app
+    menu::items(&Offers::default()).into_iter().fold(app, |app, item| app.menu_item(item))
+}
+
+fn app(state: App) -> rune::App<App> {
+    let outbox = state.outbox();
+    let placement = state.placement;
+    let app = main_window(state)
         // The icon in the top bar stays when the window is closed.
         .keep_running()
         .release_gpu_when_closed()

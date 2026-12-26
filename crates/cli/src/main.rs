@@ -29,10 +29,10 @@ Usage:
     of its modules   loops, rules, links, reach or pairs
     of the commits   hotspots, churn, fixes, coupling or focus
 
-  gate fails when a function of the project in this folder has more than 60 lines or a
-  complexity above 10, when a rule such as \"`core` must not use `ui`\" in its AGENTS.md is
-  broken, or when more modules need each other than at the last commit. It names all of
-  those, and is made for checks before a commit.
+  gate fails when a function of the project in this folder has more than 30 lines, a
+  complexity above 10 or a cognitive complexity above 15, when a rule such as \"`core` must
+  not use `ui`\" in its AGENTS.md is broken, or when more modules need each other than at the
+  last commit. It names all of those, and is made for checks before a commit.
 ";
 
 fn main() -> ExitCode {

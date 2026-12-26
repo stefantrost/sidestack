@@ -476,3 +476,22 @@ Not chosen:
   which, so its other pages, such as Flows and Trace, need it or something like it.
 - Rune's `NodeGraph`, an editor whose boxes the user places, and its Mermaid diagrams, whose boxes can't be clicked.
 - Zooming and moving a large sheet. Rows as wide as the window only need scrolling, and the text stays readable.
+
+## 59. The gate wants at most 30 lines, and code that is easy to follow (user, 2026-12-26)
+This replaces the limits of decision 53. A function fails above 30 lines, a complexity of 10 or a cognitive complexity of 15: where
+it gets yellow in the insights. Before, 60 lines passed, and cognitive complexity didn't count. The user found 30 to 60 lines too
+much, and wanted the lower limit unless there is evidence that functions of up to 30 lines are too small. There is none that holds:
+
+- For it: in 785,000 Java methods, those of up to 24 lines, without comments and blank lines, were changed less often and had fewer
+  bugs. Several small ones together also needed less work than a large one that could have been split like them (Chowdhury, Uddin
+  and Holmes, 2022). It shows that they go together, not that one causes the other.
+- Against it, the studies that `Code Complete` lists: in Fortran of the 1980s, small modules had more errors for each line, and those
+  of up to 32 lines weren't cheaper (Basili and Perricone, 1984; Card, Church and Agresti, 1986). El Emam and others showed in 2002
+  for classes that more errors per line in small ones come from the arithmetic: lines are on both sides of the comparison.
+- Too small does exist, but far below 30: with something trivial in a method of its own, such as the area of a square, beginners
+  looked at the code more than twice as long. For other tasks, such a method saved them time (an eye-tracking study with Java, 2026).
+  So a split needs a name that saves reading what is inside.
+- Cognitive complexity goes together with the time people need to understand code (Muñoz Barón, Wyrich and Wagner, 2020). The limit
+  of 15 is SonarQube's, not theirs.
+
+59 functions here were over and have been split. Most were pages of the window, long but simple.

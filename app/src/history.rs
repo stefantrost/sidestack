@@ -17,20 +17,7 @@ use crate::view::{paragraph, section, small};
 const FILES: usize = 20;
 
 pub fn page(s: &App, facts: &Facts, k: &Kit) -> El {
-    let mut body = col().gap(22.0);
-    let changed = facts.git.iter().flat_map(|g| &g.changed);
-    let mut files: Vec<El> = changed
-        .clone()
-        .take(FILES)
-        .map(|path| paragraph(&plain::clean(&path.to_string_lossy()), k.c.text_base, k))
-        .collect();
-    let more = changed.count() - files.len();
-    if more > 0 {
-        files.push(small(&format!("and {more} more"), k));
-    }
-    if !files.is_empty() {
-        body = body.child(section("Uncommitted", files, k).key("uncommitted"));
-    }
+    let mut body = col().gap(22.0).children(uncommitted(facts, k));
     for day in timeline(facts, &s.now.to_zoned_datetime(TimeZone::system())) {
         let stints = day.stints.iter().map(|stint| {
             let source = stint.session.sources.first().cloned().unwrap_or_default();
@@ -49,6 +36,21 @@ pub fn page(s: &App, facts: &Facts, k: &Kit) -> El {
         body = body.child(small(&format!("Older commits than the latest {COMMITS} are not listed."), k));
     }
     body
+}
+
+/// The files with changes that aren't committed, if there are any.
+fn uncommitted(facts: &Facts, k: &Kit) -> Option<El> {
+    let changed = facts.git.iter().flat_map(|g| &g.changed);
+    let mut files: Vec<El> = changed
+        .clone()
+        .take(FILES)
+        .map(|path| paragraph(&plain::clean(&path.to_string_lossy()), k.c.text_base, k))
+        .collect();
+    let more = changed.count() - files.len();
+    if more > 0 {
+        files.push(small(&format!("and {more} more"), k));
+    }
+    (!files.is_empty()).then(|| section("Uncommitted", files, k).key("uncommitted"))
 }
 
 /// A session with the commits it made that day. `key` is for its headline.

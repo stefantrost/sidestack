@@ -31,6 +31,43 @@ struct Place {
     alone: bool,
 }
 
+/// The group of each folder that holds projects.
+#[derive(Default)]
+struct Groups(Vec<(PathBuf, String)>);
+
+impl Groups {
+    /// The group of the projects in `dir`. Two folders of the same name get longer ones, to tell them apart.
+    fn of(&mut self, dir: &Path) -> String {
+        if let Some((_, group)) = self.0.iter().find(|(known, _)| known == dir) {
+            return group.clone();
+        }
+        let mut parts = dir.iter().rev().map(|part| part.to_string_lossy());
+        let mut group = parts.next().unwrap_or_default().into_owned();
+        while self.0.iter().any(|(_, taken)| *taken == group)
+            && let Some(part) = parts.next()
+        {
+            group = format!("{part}/{group}");
+        }
+        self.0.push((dir.to_owned(), group.clone()));
+        group
+    }
+}
+
+/// Fails when `path` is one of the places `listed`, inside one or around one. All come with their text in
+/// the config.
+fn check_apart(text: &str, path: &Path, listed: &[(&str, Place)]) -> Result<()> {
+    for (other, place) in listed {
+        if path == place.path {
+            bail!("{text} is already there");
+        } else if path.starts_with(&place.path) {
+            bail!("{text} is inside {other}, which is already there");
+        } else if place.path.starts_with(path) {
+            bail!("{other}, which is already there, is inside {text}. Remove it first");
+        }
+    }
+    Ok(())
+}
+
 impl Places {
     /// `folders` hold projects, and `projects` are some themselves, both as written in the config. Fails when a
     /// place is inside another one: its projects would be there twice.
@@ -38,36 +75,16 @@ impl Places {
         let folders = folders.iter().map(|text| (text, false));
         let projects = projects.iter().map(|text| (text, true));
         let mut listed: Vec<(&str, Place)> = Vec::new();
-        // The folder behind each group. Two of the same name get longer names, to tell them apart.
-        let mut groups: Vec<(PathBuf, String)> = Vec::new();
+        let mut groups = Groups::default();
         for (text, alone) in folders.chain(projects) {
             let path = expand(text, home);
             ensure!(
                 path.is_absolute() && path.file_name().is_some(),
                 "{text:?} can't be used: name a folder"
             );
-            for (other, place) in &listed {
-                if path == place.path {
-                    bail!("{text} is already there");
-                } else if path.starts_with(&place.path) {
-                    bail!("{text} is inside {other}, which is already there");
-                } else if place.path.starts_with(&path) {
-                    bail!("{other}, which is already there, is inside {text}. Remove it first");
-                }
-            }
+            check_apart(text, &path, &listed)?;
             let dir = if alone { path.parent().unwrap_or(&path) } else { &path };
-            let known = groups.iter().find(|(known, _)| known == dir).map(|(_, group)| group.clone());
-            let group = known.unwrap_or_else(|| {
-                let mut parts = dir.iter().rev().map(|part| part.to_string_lossy());
-                let mut group = parts.next().unwrap_or_default().into_owned();
-                while groups.iter().any(|(_, taken)| *taken == group)
-                    && let Some(part) = parts.next()
-                {
-                    group = format!("{part}/{group}");
-                }
-                groups.push((dir.to_owned(), group.clone()));
-                group
-            });
+            let group = groups.of(dir);
             listed.push((text, Place { path, group, alone }));
         }
         Ok(Places(listed.into_iter().map(|(_, place)| place).collect()))

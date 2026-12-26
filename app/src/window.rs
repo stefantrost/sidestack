@@ -3,6 +3,7 @@
 use rune::{Cx, El, col};
 use rune_kit::Kit;
 use rune_kit::shell::{SidebarToggle, SplitPane, SplitView};
+use sidestack_core::Facts;
 
 use crate::split::Side;
 use crate::state::{App, Tab};
@@ -40,16 +41,25 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     if let Some(config) = s.config().filter(|_| s.welcome) {
         return welcome::page(s, config, top, k, layer);
     }
-    let Some(facts) = s.project() else {
-        if s.error.is_none() {
-            let note = match s.projects {
-                None => "Reading your projects…",
-                Some(_) => "No projects found. The settings (⌘,) say where Sidestack looks for them.",
-            };
-            top = top.child(paragraph(note, k.c.text_muted, k).key("note"));
-        }
-        return top;
+    match s.project() {
+        Some(facts) => project_page(s, facts, top, k),
+        // The error says why there is none.
+        None if s.error.is_some() => top,
+        None => top.child(no_project(s, k)),
+    }
+}
+
+/// Says why no project is shown.
+fn no_project(s: &App, k: &Kit) -> El {
+    let note = match s.projects {
+        None => "Reading your projects…",
+        Some(_) => "No projects found. The settings (⌘,) say where Sidestack looks for them.",
     };
+    paragraph(note, k.c.text_muted, k).key("note")
+}
+
+/// The tab that is chosen for a project, or one of its commits. `top` is what stays above it.
+fn project_page(s: &App, facts: &Facts, top: El, k: &Kit) -> El {
     let tab = s.shown_tab(facts);
     if let Some(opened) = s.commit.as_ref().filter(|_| s.shows_commit()) {
         let page = commit::page(s, top, opened, k);

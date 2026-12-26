@@ -49,6 +49,12 @@ impl Outside {
     }
 }
 
+impl Default for Outside {
+    fn default() -> Outside {
+        Outside::real()
+    }
+}
+
 fn browse(page: &str) -> Result<()> {
     let command = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     let status = Command::new(command).arg(page).status().with_context(|| format!("can't run {command}"))?;

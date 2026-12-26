@@ -1,8 +1,8 @@
 //! A session in the History tab: what came of it and what is left for the user, with the conversation
 //! folded below.
 
-use jiff::ZonedDateTime;
 use jiff::tz::TimeZone;
+use jiff::{Timestamp, ZonedDateTime};
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, Kit, Link, LinkVariant, Spinner, glyphs};
 use sidestack_core::describe::{came_out, count, left, session_days, standing, times};
@@ -24,18 +24,8 @@ const SAID: &str = "said";
 
 pub fn page(s: &App, facts: &Facts, session: &Session, details: &Details, k: &Kit) -> El {
     let now = s.now.to_zoned_datetime(TimeZone::system());
-    let headline = details.headline.clone();
-    let back = Link::new("History")
-        .variant(LinkVariant::Muted)
-        .leading_icon(&glyphs::CHEVRON_LEFT)
-        .on_press(move |s: &mut App, tx: &mut Tx| {
-            s.details = None;
-            tx.scroll_into_view(headline.clone());
-        })
-        .build(k)
-        .key("back-to-history");
     let review = details.review.as_ref().and_then(|review| review.as_ref().ok());
-    let body = col().w_full().gap(24.0).child(row().child(back));
+    let body = col().w_full().gap(24.0).child(row().child(back(details, k)));
     let body = body.child(top(s, facts, session, review, &now, k));
     let review = match &details.review {
         None => {
@@ -58,6 +48,20 @@ pub fn page(s: &App, facts: &Facts, session: &Session, details: &Details, k: &Ki
     body.child(asked(review, details, &now, k))
         .children(outcome(session, review, k))
         .child(conversation(session, review, details, &now, k))
+}
+
+/// Leads to the session's headline in the list of all.
+fn back(details: &Details, k: &Kit) -> El {
+    let headline = details.headline.clone();
+    Link::new("History")
+        .variant(LinkVariant::Muted)
+        .leading_icon(&glyphs::CHEVRON_LEFT)
+        .on_press(move |s: &mut App, tx: &mut Tx| {
+            s.details = None;
+            tx.scroll_into_view(headline.clone());
+        })
+        .build(k)
+        .key("back-to-history")
 }
 
 /// The title, and how the session stands.
@@ -238,20 +242,25 @@ fn turn(turn: &Turn, commits: &[&Commit], time: &str, whole: bool, k: &Kit) -> E
         body = body.child(document(answer, "", k));
     }
     if is_long {
-        let more = Button::new(if whole { "Show less" } else { "Show all" })
-            .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Small)
-            .on_press(move |s: &mut App| {
-                if let Some(details) = &mut s.details
-                    && !details.whole.remove(&at)
-                {
-                    details.whole.insert(at);
-                }
-            })
-            .build(k);
-        body = body.child(row().child(more.key(format!("whole-{at}"))));
+        body = body.child(row().child(length_button(at, whole, k)));
     }
     let made = (!commits.is_empty())
         .then(|| col().w_full().gap(6.0).children(commits.iter().map(|c| commit(c, SAID, k))));
     body.children(made).key(format!("turn-{at}"))
+}
+
+/// Shows all of the turn at this time, or only its beginning again.
+fn length_button(at: Timestamp, whole: bool, k: &Kit) -> El {
+    Button::new(if whole { "Show less" } else { "Show all" })
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .on_press(move |s: &mut App| {
+            if let Some(details) = &mut s.details
+                && !details.whole.remove(&at)
+            {
+                details.whole.insert(at);
+            }
+        })
+        .build(k)
+        .key(format!("whole-{at}"))
 }

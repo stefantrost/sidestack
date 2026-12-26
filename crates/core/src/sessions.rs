@@ -268,31 +268,14 @@ pub fn recall(home: &Path, session: &Session) -> Result<Recalled> {
     let mut all = Recalled { cost: Some(0.0), ..Recalled::default() };
     let database = Database::open(session.tool, home)?;
     for (i, source) in session.sources.iter().enumerate() {
-        let mut notes = Notes::default();
-        let mut state = None;
-        if let Some(database) = &database {
-            let id = source.file_name().unwrap_or_default().to_string_lossy();
-            let mut talk = Talk { notes: Some(notes), ..Talk::default() };
-            talk.listen(database.messages(&id)?);
-            notes = talk.notes.unwrap_or_default();
-            // Its layout may change with any update, and the rest is worth showing without it.
-            state = database.state_of(&id).ok().flatten();
+        let (notes, state) = if let Some(database) = &database {
+            recall_stored(database, source)?
         } else if source.exists() {
-            let error = || format!("can't read {}", source.display());
-            notes = Notes::read(source, std::slice::from_ref(&session.cwd), false).with_context(error)?;
-            for helper in helpers(&source.with_extension(""), 2) {
-                let helper = Notes::read(&helper, &["/".into()], true).with_context(error)?;
-                all.edits.extend(helper.edits);
-                if !notes.is_added_up {
-                    // Otherwise that includes them.
-                    (notes.cost, notes.is_unpriced) =
-                        (notes.cost + helper.cost, notes.is_unpriced || helper.is_unpriced);
-                }
-            }
-            state = turns::last(source).with_context(error)?.map(|(state, _)| state);
+            recall_transcript(source, &session.cwd)
+                .with_context(|| format!("can't read {}", source.display()))?
         } else {
-            notes.is_unpriced = true;
-        }
+            (Notes { is_unpriced: true, ..Notes::default() }, None)
+        };
         if i == 0 {
             (all.state, all.questions) = (state, notes.asks.into_iter().flat_map(|(_, asks)| asks).collect());
         }
@@ -300,16 +283,50 @@ pub fn recall(home: &Path, session: &Session) -> Result<Recalled> {
         all.edits.extend(notes.edits);
         all.cost = all.cost.filter(|_| !notes.is_unpriced).map(|cost| cost + notes.cost);
     }
-    // What a fork copied is there twice, or belongs to a session that is shown on its own.
-    all.turns.retain(|turn| session.active.iter().any(|p| (p.from..=p.to).contains(&turn.time)));
-    all.turns.sort_by_key(|turn| turn.time);
-    all.turns.dedup_by_key(|turn| turn.time);
-    for turn in &mut all.turns {
-        (turn.question, turn.answer) = (shown(&turn.question), shown(&turn.answer));
-    }
+    all.turns = tidy(all.turns, &session.active);
     // One that costs nothing isn't worth a word, and maybe nobody counted.
     all.cost = all.cost.filter(|cost| *cost > 0.0);
     Ok(all)
+}
+
+/// What an agent's database tells about the session that `source` stands for, and how its last turn went.
+fn recall_stored(database: &Database, source: &Path) -> Result<(Notes, Option<State>)> {
+    let id = source.file_name().unwrap_or_default().to_string_lossy();
+    let mut talk = Talk { notes: Some(Notes::default()), ..Talk::default() };
+    talk.listen(database.messages(&id)?);
+    // Its layout may change with any update, and the rest is worth showing without it.
+    let state = database.state_of(&id).ok().flatten();
+    Ok((talk.notes.unwrap_or_default(), state))
+}
+
+/// What a transcript and those of its subagents tell about the session, and how its last turn went.
+fn recall_transcript(source: &Path, cwd: &PathBuf) -> Result<(Notes, Option<State>)> {
+    let mut notes = Notes::read(source, std::slice::from_ref(cwd), false)?;
+    let mut edits = Vec::new();
+    for helper in helpers(&source.with_extension(""), 2) {
+        let helper = Notes::read(&helper, &["/".into()], true)?;
+        edits.extend(helper.edits);
+        if !notes.is_added_up {
+            // Otherwise that includes them.
+            notes.cost += helper.cost;
+            notes.is_unpriced |= helper.is_unpriced;
+        }
+    }
+    notes.edits.splice(..0, edits);
+    let state = turns::last(source)?.map(|(state, _)| state);
+    Ok((notes, state))
+}
+
+/// The turns of a session that was worked in at the times `active`, oldest first and as they may be shown.
+fn tidy(mut turns: Vec<Turn>, active: &[Period]) -> Vec<Turn> {
+    // What a fork copied is there twice, or belongs to a session that is shown on its own.
+    turns.retain(|turn| active.iter().any(|p| (p.from..=p.to).contains(&turn.time)));
+    turns.sort_by_key(|turn| turn.time);
+    turns.dedup_by_key(|turn| turn.time);
+    for turn in &mut turns {
+        (turn.question, turn.answer) = (shown(&turn.question), shown(&turn.answer));
+    }
+    turns
 }
 
 /// Transcripts of subagents, which agents keep in a folder named after the session's own.
@@ -542,21 +559,28 @@ fn join(mut periods: Vec<Period>) -> Vec<Period> {
     periods
 }
 
-/// Transcripts in folders named after a working directory in scope, so that other projects'
-/// transcripts are never opened. Agents name the folder after the path with separators replaced,
-/// which makes `techscene-x` look like `techscene/x`: `others`, folders known to be out of scope,
-/// are left out. Any other look-alike is opened, then dropped by [`digest`].
-fn transcripts(dir: &Path, home: &Path, scope: &[PathBuf], others: &[PathBuf]) -> Result<Vec<PathBuf>> {
+/// What agents' names for `dirs` and the folders in them begin with, also when written from `home`.
+fn prefixes(dirs: &[PathBuf], home: &Path) -> Vec<String> {
     let encode = |path: &Path| -> String {
         let path = path.to_string_lossy();
         let encoded: String = path.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
         format!("{}-", encoded.trim_matches('-'))
     };
-    let prefixes = |dirs: &[PathBuf]| -> Vec<String> {
-        let names = dirs.iter().flat_map(|d| [Some(encode(d)), d.strip_prefix(home).ok().map(encode)]);
-        names.flatten().collect()
-    };
-    let (scope, others) = (prefixes(scope), prefixes(others));
+    let names = dirs.iter().flat_map(|d| [Some(encode(d)), d.strip_prefix(home).ok().map(encode)]);
+    names.flatten().collect()
+}
+
+/// The length of the longest prefix that `name` begins with.
+fn fit(name: &str, prefixes: &[String]) -> Option<usize> {
+    prefixes.iter().filter(|p| name.starts_with(p.as_str())).map(String::len).max()
+}
+
+/// Transcripts in folders named after a working directory in scope, so that other projects'
+/// transcripts are never opened. Agents name the folder after the path with separators replaced,
+/// which makes `techscene-x` look like `techscene/x`: `others`, folders known to be out of scope,
+/// are left out. Any other look-alike is opened, then dropped by [`digest`].
+fn transcripts(dir: &Path, home: &Path, scope: &[PathBuf], others: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let (scope, others) = (prefixes(scope, home), prefixes(others, home));
     let folders = match fs::read_dir(dir) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         folders => folders.with_context(|| format!("can't read {}", dir.display()))?,
@@ -567,10 +591,7 @@ fn transcripts(dir: &Path, home: &Path, scope: &[PathBuf], others: &[PathBuf]) -
         let name = folder.file_name().to_string_lossy().into_owned();
         let name = format!("{}-", name.trim_matches('-'));
         // The longest one fits best: with `my-app` in scope, its transcripts aren't those of `my`.
-        let fit = |prefixes: &[String]| {
-            prefixes.iter().filter(|p| name.starts_with(p.as_str())).map(String::len).max()
-        };
-        if fit(&scope) <= fit(&others) || !folder.path().is_dir() {
+        if fit(&name, &scope) <= fit(&name, &others) || !folder.path().is_dir() {
             continue;
         }
         for file in fs::read_dir(folder.path())? {

@@ -368,6 +368,31 @@ impl Screen {
 
     /// Builds the rows that changed. True when there were any.
     pub fn build(&mut self) -> bool {
+        let Some(mut changed) = self.read_lines() else {
+            self.look_again();
+            return false;
+        };
+        changed.extend(self.follow_cursor().into_iter().flatten().map(|cursor| usize::from(cursor.row)));
+        if self.rows.len() < self.lines.len() {
+            self.rows.clear();
+            changed = (0..self.lines.len()).collect();
+        }
+        changed.sort_unstable();
+        changed.dedup();
+        for y in &changed {
+            let Some(line) = self.lines.get(*y) else { continue };
+            let cursor = self.cursor.filter(|c| usize::from(c.row) == *y);
+            let row = Rc::new(draw::row(line, cursor, &FONT, Theme::of(self.dark)));
+            match self.rows.get_mut(*y) {
+                Some(old) => *old = row,
+                None => self.rows.push(row),
+            }
+        }
+        !changed.is_empty()
+    }
+
+    /// Takes over the lines that changed and says which. `None` while the program holds drawing back.
+    fn read_lines(&mut self) -> Option<Vec<usize>> {
         let mut changed = Vec::new();
         let lines = &mut self.lines;
         let drawn = self.engine.draw(&mut |y, line| {
@@ -380,39 +405,28 @@ impl Screen {
                 changed.push(y);
             }
         });
-        if !drawn {
-            // Nothing else may arrive to end the wait.
-            let wake = self.waker.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(HOLD);
-                wake();
-            });
-            return false;
-        }
+        drawn.then_some(changed)
+    }
+
+    /// Has the window come back soon: nothing else may arrive to end the wait.
+    fn look_again(&self) {
+        let wake = self.waker.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(HOLD);
+            wake();
+        });
+    }
+
+    /// Moves the caret to where the cursor is now. Returns the cursor before and after when it changed.
+    fn follow_cursor(&mut self) -> [Option<Cursor>; 2] {
         let cursor = self.engine.cursor();
-        if cursor != self.cursor {
-            changed.extend([self.cursor, cursor].into_iter().flatten().map(|c| usize::from(c.row)));
-            self.cursor = cursor;
-            if let Some(Cursor { col, row, .. }) = cursor {
-                self.caret.set([f32::from(col) * FONT.width, f32::from(row) * FONT.height]);
-            }
+        if cursor == self.cursor {
+            return [None; 2];
         }
-        if self.rows.len() < self.lines.len() {
-            self.rows.clear();
-            changed = (0..self.lines.len()).collect();
+        if let Some(Cursor { col, row, .. }) = cursor {
+            self.caret.set([f32::from(col) * FONT.width, f32::from(row) * FONT.height]);
         }
-        changed.sort_unstable();
-        changed.dedup();
-        for y in &changed {
-            let Some(line) = self.lines.get(*y) else { continue };
-            let cursor = cursor.filter(|c| usize::from(c.row) == *y);
-            let row = Rc::new(draw::row(line, cursor, &FONT, Theme::of(self.dark)));
-            match self.rows.get_mut(*y) {
-                Some(old) => *old = row,
-                None => self.rows.push(row),
-            }
-        }
-        !changed.is_empty()
+        [std::mem::replace(&mut self.cursor, cursor), cursor]
     }
 
     /// For input that makes the program answer: back to the last line, nothing selected.

@@ -159,6 +159,21 @@ struct Look {
     is_faint: bool,
 }
 
+impl Look {
+    fn plain(words: String, is_faint: bool, k: &Kit) -> Look {
+        Look { fill: k.c.text_base.alpha(0.05), border: k.c.border_base, words, is_faint }
+    }
+
+    fn tinted(color: Color, strength: f32, words: String) -> Look {
+        Look {
+            fill: color.alpha(strength),
+            border: color.alpha((strength * 2.0).min(1.0)),
+            words,
+            is_faint: false,
+        }
+    }
+}
+
 impl Colors {
     fn new(page: &MapPage, map: &Map, k: &Kit) -> Colors {
         let change = page.change(map).filter(|_| page.lens == Lens::Changes);
@@ -167,22 +182,14 @@ impl Colors {
     }
 
     fn look(&self, page: &MapPage, map: &Map, part: &Part) -> Look {
-        let c = &self.k.c;
-        let plain =
-            |words, is_faint| Look { fill: c.text_base.alpha(0.05), border: c.border_base, words, is_faint };
-        let tinted = |color: Color, strength: f32, words| Look {
-            fill: color.alpha(strength),
-            border: color.alpha((strength * 2.0).min(1.0)),
-            words,
-            is_faint: false,
-        };
+        let k = &self.k;
         match page.lens {
-            Lens::Parts => plain(words::part(map, part), false),
+            Lens::Parts => Look::plain(words::part(map, part), false, k),
             Lens::Hotspots => {
                 let words = words::hotspots(map, part);
                 match map.shade(part) {
-                    0 => plain(words, true),
-                    shade => tinted(c.danger.icon, [0.08, 0.18, 0.32][shade - 1], words),
+                    0 => Look::plain(words, true, k),
+                    shade => Look::tinted(k.c.danger.icon, [0.08, 0.18, 0.32][shade - 1], words),
                 }
             }
             Lens::Changes => {
@@ -190,10 +197,10 @@ impl Colors {
                 let said = page.change(map).and_then(|(change, _)| words::touch(change, part, touch));
                 let words = said.unwrap_or_else(|| words::part(map, part));
                 match touch {
-                    None => plain(words, true),
-                    Some(Touch::Changed) => tinted(c.warning.icon, 0.32, words),
-                    Some(Touch::Direct) => tinted(c.warning.icon, 0.15, words),
-                    Some(Touch::Further) => tinted(c.warning.icon, 0.06, words),
+                    None => Look::plain(words, true, k),
+                    Some(Touch::Changed) => Look::tinted(k.c.warning.icon, 0.32, words),
+                    Some(Touch::Direct) => Look::tinted(k.c.warning.icon, 0.15, words),
+                    Some(Touch::Further) => Look::tinted(k.c.warning.icon, 0.06, words),
                 }
             }
         }
@@ -210,17 +217,7 @@ fn drawing(page: &MapPage, map: &Map, layout: &Layout, one: [f32; 2], colors: &C
 
     // The lines of the box pointed at are drawn anew above all others.
     let color = k.c.icon_accent.alpha(if pointed.is_some() { 0.15 } else { 0.6 });
-    let mut shape = Shape::new();
-    for line in &layout.lines {
-        shape = shape.stroke_path(&line.path, line.width, LineCap::Round, color);
-        shape = tip(shape, line.tip, [0.0, 1.0], color);
-    }
-    let dashes = StrokeStyle::new().with_dash_array([4.0, 4.0]);
-    for Frame { place: [x, y], size: [width, height], is_loop, .. } in &layout.frames {
-        let corners = [[*x, *y], [x + width, *y], [x + width, y + height], [*x, y + height]];
-        let color = if *is_loop { k.c.danger.icon } else { k.c.icon_muted }.alpha(0.6);
-        shape = shape.stroke_styled(corners, true, 1.0, dashes.clone(), color);
-    }
+    let shape = with_frames(arrows(layout, color), layout, k);
     let frames = layout.frames.iter().map(|Frame { place: [x, y], boxes, is_loop, .. }| {
         let words = small(&words::frame(*boxes, *is_loop), k).single_line();
         el().absolute(x + 14.0, y + 10.0).child(words)
@@ -230,22 +227,37 @@ fn drawing(page: &MapPage, map: &Map, layout: &Layout, one: [f32; 2], colors: &C
 
     let boxes = picture.parts.iter().zip(&layout.boxes).enumerate().map(|(at, (part, place))| {
         let look = colors.look(page, map, part);
+        let is_faint = look.is_faint;
         let is_near = near.as_ref().is_none_or(|near| near.has(at));
-        card(page, map, part, look, is_near, one, k).absolute(place[0], place[1])
+        let card = card(page, map, part, look, one, k);
+        dimmed(card, is_near, is_faint).absolute(place[0], place[1])
     });
     let above = near.as_ref().map(|near| sheet(near.shape(layout, one, k)));
     let body = el().w(width).h(height).child(sheet(shape)).children(frames).children(apart);
     body.children(boxes).children(above)
 }
 
+/// All lines of the picture, with their tips.
+fn arrows(layout: &Layout, color: Color) -> Shape {
+    layout.lines.iter().fold(Shape::new(), |shape, line| {
+        let shape = shape.stroke_path(&line.path, line.width, LineCap::Round, color);
+        tip(shape, line.tip, [0.0, 1.0], color)
+    })
+}
+
+/// Adds the dashed borders around boxes that belong together.
+fn with_frames(mut shape: Shape, layout: &Layout, k: &Kit) -> Shape {
+    let dashes = StrokeStyle::new().with_dash_array([4.0, 4.0]);
+    for Frame { place: [x, y], size: [width, height], is_loop, .. } in &layout.frames {
+        let corners = [[*x, *y], [x + width, *y], [x + width, y + height], [*x, y + height]];
+        let color = if *is_loop { k.c.danger.icon } else { k.c.icon_muted }.alpha(0.6);
+        shape = shape.stroke_styled(corners, true, 1.0, dashes.clone(), color);
+    }
+    shape
+}
+
 /// A box, `one` large.
-fn card(page: &MapPage, map: &Map, part: &Part, look: Look, is_near: bool, one: [f32; 2], k: &Kit) -> El {
-    let name = text(part.name.clone()).font(k.ty.ui_medium).color(k.c.text_base);
-    // The end of a path says more than its beginning.
-    let name = if part.name.contains('/') { name.truncate_head() } else { name.truncate() };
-    let size = text(lines(part.lines)).font(k.ty.small).color(k.c.text_faint).single_line();
-    let head = row().w_full().items_center().justify_between().gap(8.0);
-    let head = head.child(name.min_w(0.0)).child(size.shrink_by(0.0));
+fn card(page: &MapPage, map: &Map, part: &Part, look: Look, one: [f32; 2], k: &Kit) -> El {
     let words = text(look.words).font(k.ty.small).color(k.c.text_muted).max_lines(2);
 
     let (scope, own) = (part.scope.clone(), page.scope == part.scope);
@@ -271,10 +283,24 @@ fn card(page: &MapPage, map: &Map, part: &Part, look: Look, is_near: bool, one: 
     let card = card.on_hover_change(move |s: &mut App, is_on, _: &mut Tx| {
         s.change_map(|page| page.point(&scope, is_on));
     });
-    let card = card.child(head).child(words);
+    card.child(name_and_size(part, k)).child(words)
+}
+
+/// The first line in a box.
+fn name_and_size(part: &Part, k: &Kit) -> El {
+    let name = text(part.name.clone()).font(k.ty.ui_medium).color(k.c.text_base);
+    // The end of a path says more than its beginning.
+    let name = if part.name.contains('/') { name.truncate_head() } else { name.truncate() };
+    let size = text(lines(part.lines)).font(k.ty.small).color(k.c.text_faint).single_line();
+    let line = row().w_full().items_center().justify_between().gap(8.0);
+    line.child(name.min_w(0.0)).child(size.shrink_by(0.0))
+}
+
+/// Boxes that aren't linked with the one pointed at step back the most.
+fn dimmed(card: El, is_near: bool, is_faint: bool) -> El {
     if !is_near {
         card.dim(0.35)
-    } else if look.is_faint {
+    } else if is_faint {
         card.dim(0.6)
     } else {
         card

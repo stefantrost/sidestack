@@ -292,6 +292,20 @@ impl<'a> Day<'a> {
         });
         &mut self.stints[at]
     }
+
+    /// Puts the sessions in order and compares each with those above it. `seen` has the sessions of later
+    /// days.
+    fn arrange(&mut self, zone: &TimeZone, seen: &mut Vec<*const Session>) {
+        self.stints.sort_by_key(|stint| Reverse(stint.periods.iter().map(|period| period.to).max()));
+        for i in 0..self.stints.len() {
+            let (above, rest) = self.stints.split_at_mut(i);
+            let stint = &mut rest[0];
+            stint.is_parallel = above.iter().any(|other| other.overlaps(stint));
+            stint.is_latest = !seen.contains(&std::ptr::from_ref(stint.session));
+            seen.push(stint.session);
+            stint.hours = hours(&stint.periods, zone);
+        }
+    }
 }
 
 impl Stint<'_> {
@@ -321,11 +335,7 @@ pub fn timeline<'a>(facts: &'a Facts, now: &ZonedDateTime) -> Vec<Day<'a>> {
             days.entry(date).or_default().stint(session).periods.push(period);
         }
     }
-    let mut commits: Vec<&Commit> =
-        facts.git.iter().flat_map(|git| git.commits.iter().chain(&git.elsewhere)).collect();
-    commits.sort_by_key(|commit| Reverse(commit.authored));
-    commits.truncate(COMMITS);
-    for commit in commits {
+    for commit in latest_commits(facts) {
         let day = days.entry(commit.authored.to_zoned_datetime(zone.clone()).date()).or_default();
         match maker(&facts.sessions, commit) {
             Some(session) => day.stint(session).commits.push(commit),
@@ -336,18 +346,19 @@ pub fn timeline<'a>(facts: &'a Facts, now: &ZonedDateTime) -> Vec<Day<'a>> {
     let mut seen: Vec<*const Session> = Vec::new();
     let days = days.into_iter().rev().map(|(date, mut day)| {
         (day.date, day.title) = (date, day_title(date, now.date()));
-        day.stints.sort_by_key(|stint| Reverse(stint.periods.iter().map(|period| period.to).max()));
-        for i in 0..day.stints.len() {
-            let (above, rest) = day.stints.split_at_mut(i);
-            let stint = &mut rest[0];
-            stint.is_parallel = above.iter().any(|other| other.overlaps(stint));
-            stint.is_latest = !seen.contains(&std::ptr::from_ref(stint.session));
-            seen.push(stint.session);
-            stint.hours = hours(&stint.periods, zone);
-        }
+        day.arrange(zone, &mut seen);
         day
     });
     days.collect()
+}
+
+/// On any branch, newest first.
+fn latest_commits(facts: &Facts) -> Vec<&Commit> {
+    let mut commits: Vec<&Commit> =
+        facts.git.iter().flat_map(|git| git.commits.iter().chain(&git.elsewhere)).collect();
+    commits.sort_by_key(|commit| Reverse(commit.authored));
+    commits.truncate(COMMITS);
+    commits
 }
 
 /// A day of a single session. Everything in it is newest first.

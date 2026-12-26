@@ -155,8 +155,8 @@ fn the_gate_wants_no_more_loops_than_at_the_last_commit_and_no_broken_rule() {
     let home = home.path();
     let gate = || run(home, "code/app/src", &["gate"]);
     let passed =
-        Ok("Passed: none of the 3 functions has more than 60 lines or a complexity above 10. No rule is \
-                     broken, and no more modules need each other than at the last commit.\n"
+        Ok("Passed: none of the 3 functions has more than 30 lines, a complexity above 10 or a cognitive complexity \
+                     above 15. No rule is broken, and no more modules need each other than at the last commit.\n"
             .to_owned());
     let commit = || {
         git(home, &["add", "."]);
@@ -292,26 +292,35 @@ fn the_gate_names_the_functions_over_a_limit() {
     let long = |name: &str, lines: usize| format!("fn {name}() {{\n{}}}\n", "    a();\n".repeat(lines - 2));
     let complex =
         |name: &str, complexity: usize| format!("fn {name}() {{ {}}}\n", "if a {} ".repeat(complexity - 1));
-    let limits = "more than 60 lines or a complexity above 10";
-    let fits = long("full", 60) + &complex("dense", 10);
+    // Each `if` counts one more than the one around it, which makes 15 with five of them.
+    let nested = |name: &str, depth: usize| {
+        format!("fn {name}() {{ {}{}}}\n", "if a { ".repeat(depth), "} ".repeat(depth))
+    };
+    let limits = "more than 30 lines, a complexity above 10 or a cognitive complexity above 15";
+    let fits = long("full", 30) + &complex("dense", 10) + &nested("deep", 5);
     write(home, "code/app/src/a.rs", &fits);
     write(home, "code/app/tests/t.rs", &long("test", 90));
     let rest = "No rule is broken, and no more modules need each other than at the last commit.";
-    assert_eq!(gate(), Ok(format!("Passed: none of the 2 functions has {limits}. {rest}\n")));
+    assert_eq!(gate(), Ok(format!("Passed: none of the 3 functions has {limits}. {rest}\n")));
 
-    write(home, "code/app/src/a.rs", &(fits.clone() + &long("long", 61)));
+    write(home, "code/app/src/a.rs", &(fits.clone() + &long("long", 31)));
     let one = format!(
-        "sidestack: 1 of the 3 functions has {limits}:\n- src/a.rs:62 long, 61 lines, complexity 1, cognitive 0\n"
+        "sidestack: 1 of the 4 functions has {limits}:\n- src/a.rs:33 long, 31 lines, complexity 1, cognitive 0\n"
     );
     assert_eq!(gate(), Err(one));
-    write(home, "code/app/src/a.rs", &(fits + &long("long", 61) + &complex("tangled", 11)));
-    let both = format!(
-        "sidestack: 2 of the 4 functions have {limits}:\n- src/a.rs:123 tangled, 1 line, complexity 11, cognitive 10\n\
-         - src/a.rs:62 long, 61 lines, complexity 1, cognitive 0\n"
+    write(
+        home,
+        "code/app/src/a.rs",
+        &(fits + &long("long", 31) + &complex("tangled", 11) + &nested("deeper", 6)),
     );
-    assert_eq!(gate(), Err(both));
+    let all = format!(
+        "sidestack: 3 of the 6 functions have {limits}:\n- src/a.rs:65 deeper, 1 line, complexity 7, cognitive 21\n\
+         - src/a.rs:64 tangled, 1 line, complexity 11, cognitive 10\n\
+         - src/a.rs:33 long, 31 lines, complexity 1, cognitive 0\n"
+    );
+    assert_eq!(gate(), Err(all));
 
-    let many: String = (0..25).map(|i| long(&format!("f{i}"), 61)).collect();
+    let many: String = (0..25).map(|i| long(&format!("f{i}"), 31)).collect();
     write(home, "code/app/src/a.rs", &many);
     let many = gate().unwrap_err();
     assert!(many.matches("\n- ").count() == 20 && many.ends_with("\n5 more.\n"), "{many}");

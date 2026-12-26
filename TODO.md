@@ -118,11 +118,18 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       project is hidden that way: a script that looks at the text found as many links.
 - [ ] Finish or drop the split of `crates/metrics/src/uses.rs` by language
       It was begun on 2026-12-26 and is in `git stash`, together with an example `probe`. The files are written, but `uses.rs`
-      doesn't use them yet.
+      doesn't use them yet. Its functions `rust` and `names` were split since, so the files in there have older versions.
 - [ ] Follow a command or a request through the code, as the page Flows of `code-viz` does
       Needs to know which function calls which. `crates/metrics` only knows what files take from each other.
       Question: should that come over from `code-viz` into `crates/metrics`, about 2,000 lines for Rust, Go, Python and TypeScript?
 - [ ] Show a commit in the Map tab from its page in History
+- [ ] Have git run the gate before each commit in the user's projects
+      Nothing runs it now. Since 2.54, git takes hooks from its config: one entry for the user's folders in `~/.gitconfig`, tried on
+      2026-12-26. It ran next to a project's own hook, and not outside of the folders. First needed: fail only for functions that
+      are new above a limit or got worse, as all six other projects have old ones, up to 156. Measure what is staged, not what is
+      on disk. Let commits pass when Sidestack is gone, and say so when git is too old.
+      Question: on by default for new users, with a switch on the welcome page and in the settings, and off for those who have
+      Sidestack already? Suggested: yes.
 
 ## To try
 

@@ -5,8 +5,8 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use super::count;
-use crate::insights::{BULK, Copied, Coupled, History, Insights, LONG, Rewritten, Step};
-use crate::scope::{CHANGES, COGNITIVE, COMPLEXITIES};
+use crate::insights::{BULK, Copied, Coupled, History, Insights, Rewritten, Step};
+use crate::scope::{CHANGES, COGNITIVE, COMPLEXITIES, LENGTHS};
 use crate::trend::{Change, Measure, Trend};
 
 pub fn size(read: &Insights) -> String {
@@ -18,9 +18,10 @@ pub fn size(read: &Insights) -> String {
 }
 
 pub fn length(read: &Insights) -> String {
+    let limit = LENGTHS[1];
     match share_above(&read.now.lengths) {
-        Some(share) => format!("{share} is in long ones, with more than {LONG} lines."),
-        None => format!("No function has more than {LONG} lines."),
+        Some(share) => format!("{share} is in long ones, with more than {limit} lines."),
+        None => format!("No function has more than {limit} lines."),
     }
 }
 

@@ -23,11 +23,10 @@ use crate::trend::{self, Earlier, Measure, Numbers, Trend};
 use code_metrics::Manifest;
 pub use code_metrics::{File, Function, Spot};
 
-/// A function with more lines than that is long.
-pub const LONG: usize = LENGTHS[1];
-/// The most lines and the highest complexity that pass the [`gate`].
-pub const MAX_LINES: usize = LENGTHS[2];
+/// The most lines and the highest complexities that pass the [`gate`]. Above them, a function gets yellow.
+pub const MAX_LINES: usize = LENGTHS[1];
 pub const MAX_COMPLEXITY: usize = COMPLEXITIES[1];
+pub const MAX_COGNITIVE: usize = COGNITIVE[1];
 /// A commit that changes more files is about something else, such as a new formatting.
 pub const BULK: usize = 30;
 /// How often two files or modules have to change together, compared to how often they change.
@@ -256,7 +255,7 @@ pub fn read_file(facts: &Facts, path: &str) -> Result<Option<Single>> {
 pub struct Gate {
     /// How many functions there are.
     pub functions: usize,
-    /// Those above [`MAX_LINES`] or [`MAX_COMPLEXITY`], the furthest first.
+    /// Those above [`MAX_LINES`], [`MAX_COMPLEXITY`] or [`MAX_COGNITIVE`], the furthest first.
     pub over: Vec<Place>,
     pub architecture: Architecture,
     /// Loops with modules that weren't in one at the last commit, by their places. Empty when there are no more in
@@ -283,14 +282,21 @@ pub fn gate(facts: &Facts) -> Result<Gate> {
         false => trend::at_last_commit(facts, Before::new)?.unwrap_or_default(),
     };
     let (loops, breaches) = (architecture.new_loops(&before), architecture.new_breaches(&before));
-    let all = files.iter().flat_map(|file| file.functions.iter().map(move |function| (file, function)));
-    let is_over = |function: &Function| function.lines > MAX_LINES || function.complexity > MAX_COMPLEXITY;
-    let over = all.clone().filter(|(_, function)| is_over(function));
-    let mut over: Vec<Place> = over.map(|(file, function)| place(file, function)).collect();
-    // Compares what share of the limit it takes, without fractions.
-    let share = |f: &Function| (f.lines * MAX_COMPLEXITY).max(f.complexity * MAX_LINES);
-    over.sort_by_key(|place| Reverse(share(&place.function)));
-    Ok(Gate { functions: all.count(), over, architecture, loops, breaches })
+    let functions = files.iter().map(|file| file.functions.len()).sum();
+    Ok(Gate { functions, over: over(&files), architecture, loops, breaches })
+}
+
+/// See [`Gate::over`].
+fn over(files: &[File]) -> Vec<Place> {
+    // Above 1 for one that is over a limit.
+    let share = |f: &Function| {
+        let shares = [(f.lines, MAX_LINES), (f.complexity, MAX_COMPLEXITY), (f.cognitive, MAX_COGNITIVE)];
+        shares.into_iter().map(|(value, limit)| value as f32 / limit as f32).fold(0.0, f32::max)
+    };
+    let all = files.iter().flat_map(|file| file.functions.iter().map(move |f| (file, f, share(f))));
+    let mut over: Vec<_> = all.filter(|(.., share)| *share > 1.0).collect();
+    over.sort_by(|(.., a), (.., b)| b.total_cmp(a));
+    over.into_iter().map(|(file, function, _)| place(file, function)).collect()
 }
 
 /// The code of the project as it is now.
@@ -363,18 +369,7 @@ fn text(file: &std::path::Path) -> io::Result<Option<String>> {
 
 fn measure(files: &[File]) -> Insights {
     let (copied, copies) = copies(files);
-    let now = Numbers::new(files, copied);
-    let mut insights = Insights { files: files.len(), now, copies, ..Insights::default() };
-    let mut languages: BTreeMap<&str, Language> = BTreeMap::new();
-    for file in files {
-        insights.tests += file.tests;
-        let File { language: name, is_parsed, .. } = *file;
-        languages.entry(name).or_insert(Language { name, lines: 0, is_parsed }).lines += file.lines;
-    }
-    insights.languages = languages.into_values().filter(|language| language.lines > 0).collect();
-    insights.languages.sort_by_key(|language| Reverse(language.lines));
     let sizes = files.iter().filter(|file| file.lines > 0).map(|file| (file, file.lines));
-    insights.largest = most(sizes).into_iter().map(|(file, lines)| (file.path.clone(), lines)).collect();
     let places = |size: fn(&Function) -> usize| {
         let all = files.iter().flat_map(|file| file.functions.iter().map(move |f| ((file, f), size(f))));
         most(all.filter(|(_, size)| *size > 0))
@@ -382,15 +377,42 @@ fn measure(files: &[File]) -> Insights {
             .map(|((file, function), _)| place(file, function))
             .collect()
     };
-    insights.longest = places(|function| function.lines);
-    insights.most_complex = places(|function| function.complexity);
-    insights.hardest = places(|function| function.cognitive);
-    let ignored = files.iter().filter_map(|file| Some((file, file.ignored.as_ref()?)));
-    for (file, spots) in ignored {
-        let spots = spots.iter().map(|spot| (file.path.clone(), spot.clone()));
-        insights.ignored.get_or_insert_default().extend(spots);
+    Insights {
+        files: files.len(),
+        tests: files.iter().map(|file| file.tests).sum(),
+        now: Numbers::new(files, copied),
+        languages: languages(files),
+        largest: most(sizes).into_iter().map(|(file, lines)| (file.path.clone(), lines)).collect(),
+        longest: places(|function| function.lines),
+        most_complex: places(|function| function.complexity),
+        hardest: places(|function| function.cognitive),
+        copies,
+        ignored: ignored(files),
+        ..Insights::default()
     }
-    insights
+}
+
+/// See [`Insights::languages`].
+fn languages(files: &[File]) -> Vec<Language> {
+    let mut languages: BTreeMap<&str, Language> = BTreeMap::new();
+    for file in files {
+        let File { language: name, is_parsed, .. } = *file;
+        languages.entry(name).or_insert(Language { name, lines: 0, is_parsed }).lines += file.lines;
+    }
+    let mut languages: Vec<Language> =
+        languages.into_values().filter(|language| language.lines > 0).collect();
+    languages.sort_by_key(|language| Reverse(language.lines));
+    languages
+}
+
+/// See [`Insights::ignored`].
+fn ignored(files: &[File]) -> Option<Vec<(String, Spot)>> {
+    let mut ignored: Option<Vec<_>> = None;
+    for (file, spots) in files.iter().filter_map(|file| Some((file, file.ignored.as_ref()?))) {
+        let spots = spots.iter().map(|spot| (file.path.clone(), spot.clone()));
+        ignored.get_or_insert_default().extend(spots);
+    }
+    ignored
 }
 
 fn copies(files: &[File]) -> (usize, Vec<Copied>) {
@@ -625,29 +647,37 @@ impl<'a> Tally<'a> {
 /// Gives each file with code a number that it keeps when it is moved, and the name it had last. Those that
 /// changed last come first. Leaves out tests, and commits about something else.
 pub(crate) fn follow(changes: Vec<(Commit, Vec<Touched>)>) -> (Vec<String>, Vec<Work>) {
-    let mut names: Vec<String> = Vec::new();
-    let mut numbers: HashMap<String, usize> = HashMap::new();
-    // The content that files were made with.
-    let mut made: HashMap<String, String> = HashMap::new();
+    let mut known = Known::default();
     let mut work = Vec::new();
     for (commit, mut touched) in changes {
         touched.retain(|file| is_code(&file.path));
         let is_bulk = touched.len() > BULK;
+        let files = known.changed(touched);
+        if !files.is_empty() {
+            work.push(Work { commit, files, is_bulk });
+        }
+    }
+    (known.names, work)
+}
+
+/// The files met so far, on the way back from the newest commit.
+#[derive(Default)]
+struct Known {
+    /// By number: the name each had last.
+    names: Vec<String>,
+    /// By the name each has at this point of the history.
+    numbers: HashMap<String, usize>,
+    /// The content that files were made with.
+    made: HashMap<String, String>,
+}
+
+impl Known {
+    /// Goes back over a commit. Returns the files it changed, without tests: see [`Work::files`].
+    fn changed(&mut self, touched: Vec<Touched>) -> Vec<(usize, u32, u32)> {
         let mut files = Vec::new();
         let mut moved = Vec::new();
         for Touched { path, from, added, removed, fate } in touched {
-            match fate {
-                Some(Fate::Made(content)) => _ = made.insert(path.clone(), content),
-                // What was made there later is another file, unless this one was brought back.
-                Some(Fate::Deleted(content)) if made.remove(&path).is_some_and(|made| made != content) => {
-                    numbers.remove(&path);
-                }
-                _ => {}
-            }
-            let number = *numbers.entry(path.clone()).or_insert_with(|| {
-                names.push(path.clone());
-                names.len() - 1
-            });
+            let number = self.number(&path, fate);
             if !code_metrics::is_test(&path) {
                 files.push((number, added, removed));
             }
@@ -655,14 +685,27 @@ pub(crate) fn follow(changes: Vec<(Commit, Vec<Touched>)>) -> (Vec<String>, Vec<
         }
         // The newest commit comes first, so the older ones know them by the name before.
         for (path, ..) in &moved {
-            numbers.remove(path);
+            self.numbers.remove(path);
         }
-        numbers.extend(moved.into_iter().map(|(_, from, number)| (from, number)));
-        if !files.is_empty() {
-            work.push(Work { commit, files, is_bulk });
-        }
+        self.numbers.extend(moved.into_iter().map(|(_, from, number)| (from, number)));
+        files
     }
-    (names, work)
+
+    /// The number of a file, a new one if it wasn't met before. `fate` is what the commit did to it.
+    fn number(&mut self, path: &str, fate: Option<Fate>) -> usize {
+        match fate {
+            Some(Fate::Made(content)) => _ = self.made.insert(path.into(), content),
+            // What was made there later is another file, unless this one was brought back.
+            Some(Fate::Deleted(content)) if self.made.remove(path).is_some_and(|made| made != content) => {
+                self.numbers.remove(path);
+            }
+            _ => {}
+        }
+        *self.numbers.entry(path.into()).or_insert_with(|| {
+            self.names.push(path.into());
+            self.names.len() - 1
+        })
+    }
 }
 
 /// Whether the subject of a commit says that it fixes a bug.

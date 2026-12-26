@@ -86,6 +86,21 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    /// `lines` are all of it, `done` and `title` what its first one says.
+    fn new(section: Section, done: bool, title: &str, lines: &[&str]) -> Ticket {
+        let below = &lines[1..];
+        let common = below.iter().filter(|l| !l.trim().is_empty()).map(|l| indent(l)).min();
+        let details: Vec<&str> =
+            below.iter().map(|l| l.get(common.unwrap_or(0)..).unwrap_or_default()).collect();
+        Ticket {
+            section,
+            done,
+            title: title.to_owned(),
+            details: details.join("\n"),
+            source: lines.join("\n"),
+        }
+    }
+
     /// Whether it is open and has a question that the user hasn't answered, as [`RULES`] describe it.
     pub fn is_waiting(&self) -> bool {
         !self.questions().is_empty()
@@ -469,22 +484,8 @@ impl List {
                 list.sections.extend(section.map(|section| (section, i..i)));
             } else if let (Some(section), Some((done, title))) = (section, checkbox(line)) {
                 let start = i - 1;
-                let below = lines[i..].iter().take_while(|l| l.trim().is_empty() || indent(l) > indent(line));
-                let below = below.count();
-                let below = (0..below).rev().find(|n| !lines[i + n].trim().is_empty()).map_or(0, |n| n + 1);
-                i += below;
-                let details = &lines[start + 1..i];
-                let common = details.iter().filter(|l| !l.trim().is_empty()).map(|l| indent(l)).min();
-                let details: Vec<&str> =
-                    details.iter().map(|l| l.get(common.unwrap_or(0)..).unwrap_or_default()).collect();
-                let ticket = Ticket {
-                    section,
-                    done,
-                    title: title.to_owned(),
-                    details: details.join("\n"),
-                    source: lines[start..i].join("\n"),
-                };
-                list.tickets.push((ticket, start..i));
+                i += count_below(line, &lines[i..]);
+                list.tickets.push((Ticket::new(section, done, title, &lines[start..i]), start..i));
             }
             // The one it is in was found last.
             if let (Some(_), Some((_, range))) = (section, list.sections.last_mut()) {
@@ -501,6 +502,13 @@ impl List {
     fn find(&self, ticket: &Ticket) -> Option<Range<usize>> {
         self.tickets.iter().find(|(t, _)| t == ticket).map(|(_, range)| range.clone())
     }
+}
+
+/// How many of the lines that `follow` a ticket's first one belong to it: those with more indent, and the
+/// blank ones between them.
+fn count_below(first: &str, follow: &[&str]) -> usize {
+    let below = follow.iter().take_while(|l| l.trim().is_empty() || indent(l) > indent(first)).count();
+    follow[..below].iter().rposition(|l| !l.trim().is_empty()).map_or(0, |last| last + 1)
 }
 
 fn indent(line: &str) -> usize {

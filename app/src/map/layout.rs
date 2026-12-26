@@ -183,21 +183,26 @@ impl Blocks {
         let sizes: Vec<[f32; 2]> =
             sizes.map(|(block, columns)| size(block.parts.len(), *columns, one)).collect();
 
-        // Lanes take room, too, so a row may have to end earlier.
         let levels = levels(&self.links, self.all.len());
-        let mut limit = room;
-        let mut rows = Rows::new(&levels, &sizes, drawn, limit);
-        while rows.width() > room && limit > 2.0 * one[0] {
-            limit -= one[0] / 2.0;
-            rows = Rows::new(&levels, &sizes, drawn, limit);
-        }
+        let mut rows = Rows::fitting(&levels, &sizes, drawn, one[0], room);
         let width = rows.width().max(room);
         rows.place(width);
         let heights = rows.heights();
         layout.size = [width, heights.last().map_or(0.0, |row| row.end)];
         layout.lines = rows.lines(&heights);
+        self.place_boxes(&rows, &heights, &columns, one, layout);
+    }
 
-        for (row, height) in rows.rows.iter().zip(&heights) {
+    /// Puts the boxes and frames where the rows have their blocks. `columns` is how many each block has.
+    fn place_boxes(
+        &self,
+        rows: &Rows,
+        heights: &[Range<f32>],
+        columns: &[usize],
+        one: [f32; 2],
+        layout: &mut Layout,
+    ) {
+        for (row, height) in rows.rows.iter().zip(heights) {
             for slot in row.iter().map(|at| &rows.slots[*at]) {
                 let Some(at) = slot.block else { continue };
                 let [x, y] = [slot.left(), height.start];
@@ -268,6 +273,24 @@ fn size(boxes: usize, columns: usize, one: [f32; 2]) -> [f32; 2] {
     [height(columns, one[0]) + 2.0 * PADDING, height(rows, one[1]) + 2.0 * PADDING + WORDS]
 }
 
+/// Puts each level into one row, or into several if it is wider than `limit`.
+fn in_rows(levels: &[usize], sizes: &[[f32; 2]], limit: f32) -> Vec<Vec<usize>> {
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    for level in 0..=levels.iter().copied().max().unwrap_or(0) {
+        let mut filled = f32::INFINITY;
+        for at in (0..sizes.len()).filter(|at| levels[*at] == level) {
+            if filled + sizes[at][0] > limit {
+                rows.push(Vec::new());
+                filled = 0.0;
+            }
+            filled += sizes[at][0] + GAP;
+            let last = rows.len() - 1;
+            rows[last].push(at);
+        }
+    }
+    rows
+}
+
 /// A place in a row: a block, or the lane of a line that passes.
 struct Slot {
     block: Option<usize>,
@@ -280,6 +303,10 @@ struct Slot {
 }
 
 impl Slot {
+    fn new(block: Option<usize>, size: [f32; 2]) -> Slot {
+        Slot { block, size, x: 0.0, up: Vec::new(), down: Vec::new() }
+    }
+
     fn left(&self) -> f32 {
         self.x - self.size[0] / 2.0
     }
@@ -294,47 +321,65 @@ struct Rows {
 }
 
 impl Rows {
-    /// Puts each level into one row, or into several if it is wider than `limit`.
+    /// Rows that aren't wider than `room`, if boxes of this `width` allow that.
+    fn fitting(
+        levels: &[usize],
+        sizes: &[[f32; 2]],
+        drawn: &BTreeMap<(usize, usize), usize>,
+        width: f32,
+        room: f32,
+    ) -> Rows {
+        // Lanes take room, too, so a row may have to end earlier.
+        let mut limit = room;
+        let mut rows = Rows::new(levels, sizes, drawn, limit);
+        while rows.width() > room && limit > 2.0 * width {
+            limit -= width / 2.0;
+            rows = Rows::new(levels, sizes, drawn, limit);
+        }
+        rows
+    }
+
+    /// The blocks of a row take at most `limit`, but the lanes between them come on top.
     fn new(
         levels: &[usize],
         sizes: &[[f32; 2]],
         drawn: &BTreeMap<(usize, usize), usize>,
         limit: f32,
     ) -> Rows {
-        let slot = |block, size| Slot { block, size, x: 0.0, up: Vec::new(), down: Vec::new() };
-        let mut slots: Vec<Slot> = sizes.iter().enumerate().map(|(at, size)| slot(Some(at), *size)).collect();
-        let mut rows: Vec<Vec<usize>> = Vec::new();
-        let mut row_of = vec![0; sizes.len()];
-        for level in 0..=levels.iter().copied().max().unwrap_or(0) {
-            let mut filled = f32::INFINITY;
-            for at in (0..sizes.len()).filter(|at| levels[*at] == level) {
-                if filled + sizes[at][0] > limit {
-                    rows.push(Vec::new());
-                    filled = 0.0;
-                }
-                filled += sizes[at][0] + GAP;
-                row_of[at] = rows.len() - 1;
-                rows[row_of[at]].push(at);
-            }
-        }
-        let mut ways = Vec::new();
+        let slots = sizes.iter().enumerate().map(|(at, size)| Slot::new(Some(at), *size)).collect();
+        let mut rows = Rows { slots, rows: in_rows(levels, sizes, limit), ways: Vec::new() };
+        let row_of = rows.row_of();
         for ((from, to), things) in drawn {
-            let mut way = vec![*from];
-            for row in &mut rows[row_of[*from] + 1..row_of[*to]] {
-                row.push(slots.len());
-                way.push(slots.len());
-                slots.push(slot(None, [LANE, 0.0]));
-            }
-            way.push(*to);
-            for pair in way.windows(2) {
-                slots[pair[0]].down.push(pair[1]);
-                slots[pair[1]].up.push(pair[0]);
-            }
-            ways.push((way, *things));
+            let way = rows.connect(*from, *to, row_of[*from] + 1..row_of[*to]);
+            rows.ways.push((way, *things));
         }
-        let mut rows = Rows { slots, rows, ways };
         rows.order();
         rows
+    }
+
+    /// Links two blocks, with a lane in each row `between` them. Returns the slots on the way.
+    fn connect(&mut self, from: usize, to: usize, between: Range<usize>) -> Vec<usize> {
+        let mut way = vec![from];
+        for row in &mut self.rows[between] {
+            row.push(self.slots.len());
+            way.push(self.slots.len());
+            self.slots.push(Slot::new(None, [LANE, 0.0]));
+        }
+        way.push(to);
+        for pair in way.windows(2) {
+            self.slots[pair[0]].down.push(pair[1]);
+            self.slots[pair[1]].up.push(pair[0]);
+        }
+        way
+    }
+
+    /// The row that each slot is in.
+    fn row_of(&self) -> Vec<usize> {
+        let mut row_of = vec![0; self.slots.len()];
+        for (row, slots) in self.rows.iter().enumerate() {
+            slots.iter().for_each(|at| row_of[*at] = row);
+        }
+        row_of
     }
 
     /// Finds an order in each row in which few lines cross.
@@ -485,10 +530,7 @@ impl Rows {
     }
 
     fn lines(&self, heights: &[Range<f32>]) -> Vec<Line> {
-        let mut row_of = vec![0; self.slots.len()];
-        for (row, slots) in self.rows.iter().enumerate() {
-            slots.iter().for_each(|at| row_of[*at] = row);
-        }
+        let row_of = self.row_of();
         let line = |(way, things): &(Vec<usize>, usize)| {
             let first = &heights[row_of[way[0]]];
             let x = self.port(way[0], way[1], true);

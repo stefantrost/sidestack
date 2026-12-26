@@ -222,39 +222,53 @@ fn blocks(c: char) -> Option<Vec<[f32; 4]>> {
 fn draw(over: &mut Vector, c: char, x: f32, font: &Font, ink: Color) -> Option<()> {
     let (w, h) = (font.width, font.height);
     let shape = std::mem::take(over);
-    // On whole points, so that lines are sharp.
-    let (mx, my) = ((x + w / 2.0).floor(), (h / 2.0).floor());
-    let (result, shape) = if let Some(arms) = strokes(c) {
-        let [up, down, left, right] = arms.map(f32::from);
-        let parts = [
-            (up, [mx, 0.0, up, my + up]),
-            (down, [mx, my, down, h - my]),
-            (left, [x, my, mx - x + left, left]),
-            (right, [mx, my, x + w - mx, right]),
-        ];
-        let lines = parts.into_iter().filter(|(size, _)| *size > 0.0);
-        (Some(()), lines.fold(shape, |shape, (_, rect)| shape.rect(rect, ink)))
+    *over = if let Some(arms) = strokes(c) {
+        draw_line(shape, arms, x, font, ink)
     } else if let Some(parts) = blocks(c) {
         let rect = |[l, t, r, b]: [f32; 4]| [x + l * w, t * h, (r - l) * w, (b - t) * h];
-        (Some(()), parts.into_iter().fold(shape, |shape, part| shape.rect(rect(part), ink)))
+        parts.into_iter().fold(shape, |shape, part| shape.rect(rect(part), ink))
     } else if let '░' | '▒' | '▓' = c {
         let share = (c as u32 - 0x2590) as f32 / 4.0;
-        (Some(()), shape.rect([x, 0.0, w, h], ink.alpha(share)))
+        shape.rect([x, 0.0, w, h], ink.alpha(share))
     } else if let '╭' | '╮' | '╯' | '╰' = c {
-        let (mid_x, mid_y) = (mx + 0.5, my + 0.5);
-        let side = if matches!(c, '╭' | '╰') { x + w } else { x };
-        let end = if matches!(c, '╭' | '╮') { h } else { 0.0 };
-        let bend = w / 2.0;
-        let toward = |from: f32, to: f32| from + bend.min((to - from).abs()) * (to - from).signum();
-        let path = Path::new()
-            .move_to([mid_x, end])
-            .line_to([mid_x, toward(mid_y, end)])
-            .quad_to([mid_x, mid_y], [toward(mid_x, side), mid_y])
-            .line_to([side, mid_y]);
-        (Some(()), shape.stroke_path(&path, 1.0, LineCap::Butt, ink))
+        shape.stroke_path(&corner(c, x, font), 1.0, LineCap::Butt, ink)
     } else {
-        (None, shape)
+        *over = shape;
+        return None;
     };
-    *over = shape;
-    result
+    Some(())
+}
+
+/// Where the lines of a cell at `x` meet. On whole points, so that they are sharp.
+fn middle(x: f32, font: &Font) -> (f32, f32) {
+    ((x + font.width / 2.0).floor(), (font.height / 2.0).floor())
+}
+
+/// Adds the strokes of a line to `shape`, with their widths as [`strokes`] has them.
+fn draw_line(shape: Vector, arms: [u8; 4], x: f32, font: &Font, ink: Color) -> Vector {
+    let (mx, my) = middle(x, font);
+    let [up, down, left, right] = arms.map(f32::from);
+    let parts = [
+        (up, [mx, 0.0, up, my + up]),
+        (down, [mx, my, down, font.height - my]),
+        (left, [x, my, mx - x + left, left]),
+        (right, [mx, my, x + font.width - mx, right]),
+    ];
+    let lines = parts.into_iter().filter(|(size, _)| *size > 0.0);
+    lines.fold(shape, |shape, (_, rect)| shape.rect(rect, ink))
+}
+
+/// The way of a round corner: from the top or the bottom of the cell to one of its sides.
+fn corner(c: char, x: f32, font: &Font) -> Path {
+    let (mx, my) = middle(x, font);
+    let (mid_x, mid_y) = (mx + 0.5, my + 0.5);
+    let side = if matches!(c, '╭' | '╰') { x + font.width } else { x };
+    let end = if matches!(c, '╭' | '╮') { font.height } else { 0.0 };
+    let bend = font.width / 2.0;
+    let toward = |from: f32, to: f32| from + bend.min((to - from).abs()) * (to - from).signum();
+    Path::new()
+        .move_to([mid_x, end])
+        .line_to([mid_x, toward(mid_y, end)])
+        .quad_to([mid_x, mid_y], [toward(mid_x, side), mid_y])
+        .line_to([side, mid_y])
 }

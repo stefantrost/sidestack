@@ -34,16 +34,12 @@ fn lists(s: &App, tickets: &[Ticket], page: String, k: &Kit) -> El {
     let shown = s.shown_tickets();
     let boxes = boxes(k);
     let group = |section: Section, empty: &str| {
-        let own = || tickets.iter().filter(|t| t.section == section);
-        let done = own().filter(|t| t.done).count();
-        let title = text(section.title()).font(k.ty.body_medium).color(k.c.text_base).role("heading");
-        let progress = (done > 0).then(|| small(&format!("{done} of {} done", own().count()), k));
         let items = shown.iter().filter(|(_, t)| t.section == section).map(|(id, t)| match s.is_deleted(t) {
             true => deleted(id, t, k),
             false => item(id, t, k, &boxes),
         });
         SortableGroup::new(section.title(), section.title())
-            .header(row().w_full().items_center().gap(10.0).pb(4.0).child(title).children(progress))
+            .header(header(tickets, section, k))
             .empty_placeholder(small(empty, k).py(6.0))
             .items(items)
     };
@@ -55,14 +51,25 @@ fn lists(s: &App, tickets: &[Ticket], page: String, k: &Kit) -> El {
         .state(&s.planning.sorting, |s: &mut App| &mut s.planning.sorting)
         .group(group(Section::Next, "Nothing is next. Add a ticket, or drag one here."))
         .group(group(Section::New, "Tasks that agents find go here, until you move them to Next."))
-        .on_move(|s: &mut App, moved: SortableMove| {
-            let to = match moved.to_group.as_deref() {
-                Some(group) if group == Section::New.title() => Section::New,
-                _ => Section::Next,
-            };
-            s.move_ticket(&moved.item_id, to, moved.to_index);
-        });
+        .on_move(put_where_dropped);
     col().w_full().child(lists.build(k))
+}
+
+/// The title of a list, and how many of its tickets are done.
+fn header(tickets: &[Ticket], section: Section, k: &Kit) -> El {
+    let own = || tickets.iter().filter(|t| t.section == section);
+    let done = own().filter(|t| t.done).count();
+    let title = text(section.title()).font(k.ty.body_medium).color(k.c.text_base).role("heading");
+    let progress = (done > 0).then(|| small(&format!("{done} of {} done", own().count()), k));
+    row().w_full().items_center().gap(10.0).pb(4.0).child(title).children(progress)
+}
+
+fn put_where_dropped(s: &mut App, moved: SortableMove) {
+    let to = match moved.to_group.as_deref() {
+        Some(group) if group == Section::New.title() => Section::New,
+        _ => Section::Next,
+    };
+    s.move_ticket(&moved.item_id, to, moved.to_index);
 }
 
 /// The kit for checkboxes: its own border is hardly visible in the dark.

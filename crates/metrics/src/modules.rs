@@ -129,19 +129,12 @@ impl Modules {
                 self.of_files.push(None);
                 continue;
             };
-            let package = *packages.entry((family, folder)).or_insert_with(|| {
-                self.packages.push(Package { folder: folder.into(), modules: 0 });
-                self.packages.len() - 1
-            });
+            let package = *packages.entry((family, folder)).or_insert_with(|| self.add_package(folder));
             // In Rust, the files of a module have only its name in common.
             let key = if family == Family::Rust { name.clone() } else { path.clone() };
-            let module = *known.entry((package, key)).or_insert_with(|| {
-                self.packages[package].modules += 1;
-                let (uses, used_by) = (Vec::new(), Vec::new());
-                let (path, file) = (path.clone(), file.path.clone());
-                self.all.push(Module { name, path, file, files: 0, package, uses, used_by, reach: 0 });
-                self.all.len() - 1
-            });
+            let module = *known
+                .entry((package, key))
+                .or_insert_with(|| self.add_module(package, name, path.clone(), file.path.clone()));
             self.all[module].files += 1;
             if resolver.rust_path(at).is_some_and(|names| names.len() == 2) {
                 (self.all[module].path, self.all[module].file) = (path, file.path.clone());
@@ -149,6 +142,20 @@ impl Modules {
             self.of_files.push(Some(module));
         }
         self.sort_packages();
+    }
+
+    /// Adds one without modules, and tells its place.
+    fn add_package(&mut self, folder: &str) -> usize {
+        self.packages.push(Package { folder: folder.into(), modules: 0 });
+        self.packages.len() - 1
+    }
+
+    /// Adds one without files to a package, and tells its place.
+    fn add_module(&mut self, package: usize, name: String, path: String, file: String) -> usize {
+        self.packages[package].modules += 1;
+        let (uses, used_by) = (Vec::new(), Vec::new());
+        self.all.push(Module { name, path, file, files: 0, package, uses, used_by, reach: 0 });
+        self.all.len() - 1
     }
 
     fn sort_packages(&mut self) {
@@ -160,37 +167,30 @@ impl Modules {
         }
     }
 
+    /// Finds the links, and with them which modules of a package use each other.
     fn connect<'a>(&mut self, resolver: &Resolver, taken: impl Iterator<Item = Taken<'a>>) {
         let mut known: HashMap<(usize, usize), usize> = HashMap::new();
-        let mut things: HashMap<(usize, usize), Vec<&str>> = HashMap::new();
+        // What each link takes, in the order of the links.
+        let mut things: Vec<Vec<&str>> = Vec::new();
         for Taken { from: own, to, line, path } in taken {
             let (Some(from), Some(to)) = (self.of_files[own], self.of_files[to]) else { continue };
             if from == to {
                 continue;
             }
-            known.entry((from, to)).or_insert_with(|| {
+            let link = *known.entry((from, to)).or_insert_with(|| {
                 let file = resolver.files[own].path.clone();
                 self.links.push(Link { from, to, file, line, things: 0 });
+                things.push(Vec::new());
                 if self.all[from].package == self.all[to].package {
                     self.all[from].uses.push(to);
                     self.all[to].used_by.push(from);
                 }
                 self.links.len() - 1
             });
-            things.entry((from, to)).or_default().push(path);
+            things[link].push(path);
         }
-        for (pair, mut things) in things {
-            // A module is only there for what is taken out of it.
-            things.sort_unstable();
-            things.dedup_by(|next, path| {
-                let is_inside =
-                    next.strip_prefix(*path).is_some_and(|rest| rest.is_empty() || rest.starts_with("::"));
-                if is_inside {
-                    *path = *next;
-                }
-                is_inside
-            });
-            self.links[known[&pair]].things = things.len();
+        for (link, things) in self.links.iter_mut().zip(things) {
+            link.things = count_different(things);
         }
     }
 
@@ -199,38 +199,78 @@ impl Modules {
     }
 }
 
+/// How many different things these paths take. A module is only there for what is taken out of it.
+fn count_different(mut paths: Vec<&str>) -> usize {
+    paths.sort_unstable();
+    paths.dedup_by(|next, path| {
+        let is_inside =
+            next.strip_prefix(*path).is_some_and(|rest| rest.is_empty() || rest.starts_with("::"));
+        if is_inside {
+            *path = *next;
+        }
+        is_inside
+    });
+    paths.len()
+}
+
+/// The modules that have no place in the order yet.
+struct Unplaced<'a> {
+    links: &'a [&'a Link],
+    /// How much each of them uses of the others, and how much of it they use.
+    weights: BTreeMap<usize, (usize, usize)>,
+}
+
+impl<'a> Unplaced<'a> {
+    fn new(links: &'a [&'a Link]) -> Self {
+        let mut weights: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+        for link in links {
+            weights.entry(link.from).or_default().0 += link.things;
+            weights.entry(link.to).or_default().1 += link.things;
+        }
+        Unplaced { links, weights }
+    }
+
+    /// One that uses none of the others.
+    fn using_nothing(&self) -> Option<usize> {
+        self.weights.iter().find(|(_, (uses, _))| *uses == 0).map(|(at, _)| *at)
+    }
+
+    /// One that nothing uses, or else the one that uses most for how much it is used.
+    fn using_most(&self) -> Option<usize> {
+        let lead = |(uses, used): (usize, usize)| {
+            if used == 0 { isize::MAX } else { uses as isize - used as isize }
+        };
+        self.weights.iter().max_by_key(|(_, both)| lead(**both)).map(|(at, _)| *at)
+    }
+
+    /// Takes one out, so that its links don't count for the others anymore.
+    fn remove(&mut self, at: usize) {
+        self.weights.remove(&at);
+        for link in self.links {
+            if let Some(user) = self.weights.get_mut(&link.from).filter(|_| link.to == at) {
+                user.0 -= link.things;
+            } else if let Some(used) = self.weights.get_mut(&link.to).filter(|_| link.from == at) {
+                used.1 -= link.things;
+            }
+        }
+    }
+}
+
 /// The place of each module in an order in which few links lead back. A perfect one would take too long to find,
 /// so this is the way of Eades, Lin and Smyth (1993): what uses nothing comes last, what nothing uses comes first,
 /// and then what uses most for how much it is used.
 fn in_order(links: &[&Link]) -> HashMap<usize, usize> {
-    // How much each of those left uses, and how much of it is used.
-    let mut left: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
-    for link in links {
-        left.entry(link.from).or_default().0 += link.things;
-        left.entry(link.to).or_default().1 += link.things;
-    }
+    let mut unplaced = Unplaced::new(links);
     let (mut first, mut last) = (Vec::new(), Vec::new());
     loop {
-        let unused = left.iter().find(|(_, (uses, _))| *uses == 0).map(|(at, _)| *at);
-        let next = unused.or_else(|| {
-            let lead = |(uses, used): (usize, usize)| {
-                if used == 0 { isize::MAX } else { uses as isize - used as isize }
-            };
-            left.iter().max_by_key(|(_, both)| lead(**both)).map(|(at, _)| *at)
-        });
-        let Some(at) = next else { break };
-        left.remove(&at);
-        if unused.is_some() {
-            last.push(at)
+        if let Some(at) = unplaced.using_nothing() {
+            unplaced.remove(at);
+            last.push(at);
+        } else if let Some(at) = unplaced.using_most() {
+            unplaced.remove(at);
+            first.push(at);
         } else {
-            first.push(at)
-        }
-        for link in links {
-            if let Some(user) = left.get_mut(&link.from).filter(|_| link.to == at) {
-                user.0 -= link.things;
-            } else if let Some(used) = left.get_mut(&link.to).filter(|_| link.from == at) {
-                used.1 -= link.things;
-            }
+            break;
         }
     }
     first.into_iter().chain(last.into_iter().rev()).enumerate().map(|(place, at)| (at, place)).collect()

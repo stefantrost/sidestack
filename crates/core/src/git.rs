@@ -101,19 +101,27 @@ pub fn read(dir: &Path, look: &Look) -> Result<Git> {
     git.merged = merged(&refs, remote);
     let unpushed = run(dir, &["rev-list", "--count", "--branches", "--not", "--remotes"])?;
     git.unpushed = unpushed.trim().parse().context("unexpected `git rev-list` output")?;
-    let count = COMMITS.to_string();
-    git.commits = commits(dir, &["-n", &count, "HEAD"])?;
-    let is_main = git.branch.as_ref().is_some_and(|branch| git.merged[0] == format!("{HEADS}{branch}"));
-    if git.branches > 1 || !is_main {
-        let elsewhere = commits(dir, &["-n", &count, "--branches", "--not", "HEAD"])?;
-        let here = git.commits.len();
-        git.commits.extend(elsewhere);
-        note_branches(dir, &git.merged, &mut git.commits)?;
-        git.elsewhere = git.commits.split_off(here);
-        let mut known: HashSet<_> = git.commits.iter().map(Commit::made).collect();
-        git.elsewhere.retain(|commit| known.insert(commit.made()));
-    }
+    git.read_commits(dir)?;
     Ok(git)
+}
+
+impl Git {
+    /// Reads the latest commits, on HEAD and elsewhere. Expects the branches to be known.
+    fn read_commits(&mut self, dir: &Path) -> Result<()> {
+        let count = COMMITS.to_string();
+        self.commits = commits(dir, &["-n", &count, "HEAD"])?;
+        let is_main = self.branch.as_ref().is_some_and(|branch| self.merged[0] == format!("{HEADS}{branch}"));
+        if self.branches > 1 || !is_main {
+            let elsewhere = commits(dir, &["-n", &count, "--branches", "--not", "HEAD"])?;
+            let here = self.commits.len();
+            self.commits.extend(elsewhere);
+            note_branches(dir, &self.merged, &mut self.commits)?;
+            self.elsewhere = self.commits.split_off(here);
+            let mut known: HashSet<_> = self.commits.iter().map(Commit::made).collect();
+            self.elsewhere.retain(|commit| known.insert(commit.made()));
+        }
+        Ok(())
+    }
 }
 
 /// All commits on HEAD and on local branches that were made at `time` or later, without merges.

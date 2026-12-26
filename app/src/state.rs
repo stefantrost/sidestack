@@ -15,7 +15,6 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver};
 
 use anyhow::Result;
 use jiff::Timestamp;
@@ -37,7 +36,7 @@ use crate::placement;
 use crate::split::{self, Split};
 use crate::terminal::{Screen, Size};
 
-use news::{Outbox, Underway};
+use news::{Mail, Outbox, Underway};
 use projects::Arranging;
 use reminders::Remind;
 use tickets::Planning;
@@ -51,6 +50,7 @@ pub use projects::{Naming, NewProject};
 pub use tabs::Tab;
 pub use tickets::Editing;
 
+#[derive(Default)]
 pub struct App {
     pub sidebar: PaneState,
     /// `None` until the first scan is done. Most recently active first.
@@ -137,8 +137,7 @@ pub struct App {
     sidestack: Option<Arc<Sidestack>>,
     outside: Outside,
     underway: Underway,
-    outbox: Outbox,
-    inbox: Receiver<News>,
+    mail: Mail,
 }
 
 /// Which reminders were sent and how the project list is arranged, from the app's data folder. With what to
@@ -161,64 +160,26 @@ impl App {
             Ok(sidestack) => (Some(Arc::new(sidestack)), None),
             Err(e) => (None, Some(format!("Can't start: {e:#}"))),
         };
-        let (reminders, arrangement, error) = remembered(sidestack.as_ref().map(|s| s.data()));
-        let (outbox, inbox) = mpsc::channel();
+        let data = sidestack.as_ref().map(|s| s.data());
+        let (reminders, arrangement, error) = remembered(data);
         App {
             sidebar: PaneState::new(270.0).range(200.0, 420.0),
-            projects: None,
-            agents: Vec::new(),
-            programs: Vec::new(),
-            session: None,
-            screen: None,
-            terminal_size: None,
-            redraw_terminal: false,
-            split: sidestack.as_ref().map(|s| split::load(s.data())).unwrap_or_default(),
-            focus: None,
+            split: data.map(split::load).unwrap_or_default(),
             dark: Cell::new(true),
-            selected: None,
-            ideas_shown: false,
-            ideas: Vec::new(),
-            planning: Planning::default(),
-            tab: Tab::default(),
-            details: None,
-            insights: None,
-            requests: 0,
-            commit: None,
-            diff: DiffState::default(),
-            whole_plans: HashSet::new(),
-            writing: HashSet::new(),
-            failed: HashMap::new(),
             error: problem.or(error),
-            path_copied: CopyButtonState::new(),
             now: Timestamp::now(),
-            placement: sidestack.as_ref().and_then(|s| placement::load(s.data())),
-            login: None,
-            tray: None,
-            offers: Offers::default(),
-            handle: None,
-            notifications: None,
-            open_select: None,
+            placement: data.and_then(placement::load),
             arrangement,
-            arranging: Arranging::default(),
-            new_project: None,
-            tools: Vec::new(),
             welcome: sidestack.as_ref().is_some_and(|s| s.config.has_no_places()),
-            missing: Vec::new(),
-            settings_problem: None,
-            reminder_answer: None,
-            settings_window: None,
             reminders,
-            remind: None,
             sidestack,
             outside,
-            underway: Underway::default(),
-            outbox: Outbox { news: outbox, waker: None },
-            inbox,
+            ..App::default()
         }
     }
 
     pub fn start(&mut self, waker: Waker) {
-        self.outbox.waker = Some(waker);
+        self.mail.outbox.waker = Some(waker);
         self.scan();
         self.background("check login items", || Some(News::Login(Ok(login_item::status()))));
         if self.can_notify() {
@@ -343,11 +304,11 @@ impl App {
 
     /// Has the window take in news soon.
     pub fn wake(&self) {
-        self.outbox.wake();
+        self.mail.outbox.wake();
     }
 
     pub fn outbox(&self) -> Outbox {
-        self.outbox.clone()
+        self.mail.outbox.clone()
     }
 
     pub fn model(&self) -> &str {

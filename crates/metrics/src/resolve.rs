@@ -28,6 +28,23 @@ const PACKAGES: [(Family, &[&str]); 4] = [
 ];
 /// These can give folders short names for imports.
 const SETTINGS: [&str; 2] = ["tsconfig.json", "jsconfig.json"];
+/// What imports of TypeScript and JavaScript can leave out at the end of a file's path, the first choice first.
+const SCRIPT_ENDS: [&str; 14] = [
+    "",
+    ".ts",
+    ".tsx",
+    ".mts",
+    ".cts",
+    ".js",
+    ".jsx",
+    ".mjs",
+    ".cjs",
+    "/index.ts",
+    "/index.tsx",
+    "/index.js",
+    "/index.jsx",
+    "/index.mjs",
+];
 
 /// Languages that find each other's files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -53,6 +70,7 @@ impl Family {
 }
 
 /// Files are known by their place in the list, and the top folder has an empty path.
+#[derive(Default)]
 pub(crate) struct Resolver<'a> {
     pub(crate) files: Vec<&'a File>,
     by_path: HashMap<&'a str, usize>,
@@ -82,45 +100,39 @@ struct Alias<'a> {
 
 impl<'a> Resolver<'a> {
     pub(crate) fn new(files: Vec<&'a File>, manifests: &[&'a Manifest]) -> Self {
-        let mut packages = HashSet::new();
-        let (mut crates, mut go, mut aliases) = (Vec::new(), Vec::new(), Vec::new());
-        for Manifest { path, text } in manifests {
-            let (folder, own) = (parent(path), name(path));
-            let family = PACKAGES.iter().find(|(_, names)| names.contains(&own)).map(|(family, _)| *family);
-            match family {
-                Some(Family::Rust) => {
-                    let package = regex!(r#"(?ms)^\[package\].*?^\s*name\s*=\s*"([^"]+)""#).captures(text);
-                    // One that only holds others is no package.
-                    let Some(package) = package else { continue };
-                    crates.push((package[1].replace('-', "_"), folder));
-                }
-                Some(Family::Go) => {
-                    let module = regex!(r#"(?m)^module\s+"?([^\s"]+)"#).captures(text);
-                    go.extend(module.and_then(|module| module.get(1)).map(|name| (name.as_str(), folder)));
-                }
-                // SvelteKit has it without any settings.
-                Some(Family::Script) => {
-                    aliases.push(Alias { folder, name: "$lib/".into(), to: below(folder, "src/lib/") });
-                }
-                Some(Family::Python) => {}
-                None => aliases.extend(short_names(folder, text)),
-            }
-            packages.extend(family.map(|family| (family, folder)));
+        let by_path = files.iter().enumerate().map(|(i, file)| (&*file.path, i)).collect();
+        let mut resolver = Resolver { files, by_path, ..Resolver::default() };
+        for manifest in manifests {
+            resolver.read(manifest);
         }
-        go.sort_by_key(|(name, _)| Reverse(name.len()));
-        let mut resolver = Resolver {
-            by_path: files.iter().enumerate().map(|(i, file)| (&*file.path, i)).collect(),
-            files,
-            packages,
-            crates,
-            rust_paths: HashMap::new(),
-            rust_files: HashMap::new(),
-            go,
-            go_folders: HashMap::new(),
-            aliases,
-        };
+        resolver.go.sort_by_key(|(name, _)| Reverse(name.len()));
         resolver.place();
         resolver
+    }
+
+    /// Notes the package that a manifest names, or the short names it gives to folders.
+    fn read(&mut self, Manifest { path, text }: &'a Manifest) {
+        let (folder, own) = (parent(path), name(path));
+        let family = PACKAGES.iter().find(|(_, names)| names.contains(&own)).map(|(family, _)| *family);
+        match family {
+            Some(Family::Rust) => {
+                let package = regex!(r#"(?ms)^\[package\].*?^\s*name\s*=\s*"([^"]+)""#).captures(text);
+                // One that only holds others is no package.
+                let Some(package) = package else { return };
+                self.crates.push((package[1].replace('-', "_"), folder));
+            }
+            Some(Family::Go) => {
+                let module = regex!(r#"(?m)^module\s+"?([^\s"]+)"#).captures(text);
+                self.go.extend(module.and_then(|module| module.get(1)).map(|name| (name.as_str(), folder)));
+            }
+            // SvelteKit has it without any settings.
+            Some(Family::Script) => {
+                self.aliases.push(Alias { folder, name: "$lib/".into(), to: below(folder, "src/lib/") });
+            }
+            Some(Family::Python) => {}
+            None => self.aliases.extend(short_names(folder, text)),
+        }
+        self.packages.extend(family.map(|family| (family, folder)));
     }
 
     /// Notes which module each file in Rust and each folder in Go is.
@@ -177,15 +189,33 @@ impl<'a> Resolver<'a> {
     fn rust(&self, file: usize, path: &str, depth: usize) -> Option<usize> {
         /// Names can be passed on in a circle.
         const DEEPEST: usize = 8;
-        let own = self.rust_paths.get(&file)?;
+        let at = self.spelled_out(self.rust_path(file)?, path)?;
+        // The rest of it is something in that file.
+        let found = |n: usize| Some((n, *self.rust_files.get(&at[..n].join("::"))?));
+        let (n, found) = (1..=at.len()).rev().find_map(found)?;
+        // The file that a crate begins with often only passes on what is in others.
+        let passed_on = || {
+            let name = at.get(1).filter(|_| n == 1 && depth < DEEPEST)?;
+            let mut uses = self.files[found].uses.iter().flatten();
+            let one = uses.find(|one| one.passes_on.as_deref() == Some(*name))?;
+            self.rust(found, &one.path, depth + 1)
+        };
+        Some(passed_on().unwrap_or(found))
+    }
+
+    /// What `path` means in the module `own`, as a crate's folder and the names below.
+    fn spelled_out<'p>(&self, own: &[&'a str], path: &'p str) -> Option<Vec<&'p str>>
+    where
+        'a: 'p,
+    {
         let mut names = path.split("::").filter(|name| !name.is_empty());
         let mut at = match names.next()? {
             "crate" => own[..1].to_vec(),
-            "self" => own.clone(),
+            "self" => own.to_vec(),
             "super" => own[..own.len() - 1].to_vec(),
             first => {
                 // A module inside of this one comes before a crate with that name.
-                let inner = [&own[..], &[first]].concat();
+                let inner = [own, &[first]].concat();
                 let is_inner = self.rust_files.contains_key(&inner.join("::"));
                 if is_inner { inner } else { vec![self.crates.iter().find(|(name, _)| name == first)?.1] }
             }
@@ -199,17 +229,7 @@ impl<'a> Resolver<'a> {
                 at.push(name);
             }
         }
-        // The rest of it is something in that file.
-        let found = |n: usize| Some((n, *self.rust_files.get(&at[..n].join("::"))?));
-        let (n, found) = (1..=at.len()).rev().find_map(found)?;
-        // The file that a crate begins with often only passes on what is in others.
-        let passed_on = || {
-            let name = at.get(1).filter(|_| n == 1 && depth < DEEPEST)?;
-            let mut uses = self.files[found].uses.iter().flatten();
-            let one = uses.find(|one| one.passes_on.as_deref() == Some(*name))?;
-            self.rust(found, &one.path, depth + 1)
-        };
-        Some(passed_on().unwrap_or(found))
+        Some(at)
     }
 
     fn go(&self, file: usize, path: &str) -> Option<usize> {
@@ -253,28 +273,12 @@ impl<'a> Resolver<'a> {
     }
 
     fn script(&self, file: usize, path: &str) -> Option<usize> {
-        const ENDS: [&str; 14] = [
-            "",
-            ".ts",
-            ".tsx",
-            ".mts",
-            ".cts",
-            ".js",
-            ".jsx",
-            ".mjs",
-            ".cjs",
-            "/index.ts",
-            "/index.tsx",
-            "/index.js",
-            "/index.jsx",
-            "/index.mjs",
-        ];
         let own = &*self.files[file].path;
         let find = |path: &str| {
             // Code can import `./x.js` and mean `x.ts`.
             let without = regex!(r"\.[cm]?jsx?$").replace(path, "");
             let mut paths =
-                [path, &*without].into_iter().flat_map(|path| ENDS.map(|end| format!("{path}{end}")));
+                [path, &*without].into_iter().flat_map(|path| SCRIPT_ENDS.map(|end| format!("{path}{end}")));
             paths.find_map(|path| self.by_path.get(path.trim_start_matches('/')).copied())
         };
         if path.starts_with('.') {

@@ -121,6 +121,37 @@ fn moved(line: usize, all: &[Hunk<'_>]) -> usize {
     (line + above().map(|h| h.gone.len()).sum::<usize>()).saturating_sub(above().map(|h| h.lines.len()).sum())
 }
 
+/// What a function is known by in its first line.
+struct Opening<'a> {
+    word: Option<&'a str>,
+    name: Option<&'a str>,
+}
+
+impl<'a> Opening<'a> {
+    fn new(line: &'a str, name: Option<&'a str>) -> Self {
+        Opening { word: line.split_whitespace().next(), name }
+    }
+
+    fn has_word(&self, line: &str) -> bool {
+        line.split_whitespace().next() == self.word
+    }
+
+    fn has_name(&self, line: &str) -> bool {
+        self.name.is_some_and(|name| has_word(line, name))
+    }
+
+    /// Which of the lines that are gone starts the same function.
+    fn same(&self, hunk: &Hunk<'_>) -> Option<usize> {
+        hunk.gone.iter().position(|line| self.has_word(line) && self.has_name(line))
+    }
+
+    /// The same for one with another name or another start, such as `pub fn`.
+    fn similar(&self, hunk: &Hunk<'_>) -> Option<usize> {
+        let named = hunk.gone.iter().position(|line| self.has_name(line));
+        named.or_else(|| hunk.gone.iter().position(|line| self.has_word(line)))
+    }
+}
+
 /// Where the lines were before the change, or nothing if it wrote them.
 fn earlier((start, end): Rows, name: Option<&str>, all: &[Hunk<'_>]) -> Option<Rows> {
     let first = all.iter().position(|h| h.holds(start));
@@ -134,19 +165,13 @@ fn earlier((start, end): Rows, name: Option<&str>, all: &[Hunk<'_>]) -> Option<R
         return (to >= from).then_some((from, to));
     };
     let hunk = &all[first];
-    let word = |line: &str| line.split_whitespace().next().map(str::to_owned);
-    let own_word = word(hunk.lines[start - hunk.at]);
-    let alike = |line: &&str| word(line) == own_word;
-    let same_name = |line: &&str| name.is_some_and(|name| has_word(line, name));
+    let opening = Opening::new(hunk.lines[start - hunk.at], name);
     // It can also have moved within the file.
-    let find = |h: &Hunk<'_>| h.gone.iter().position(|line| alike(line) && same_name(line));
-    let source = std::iter::once(hunk).chain(all).find_map(|h| Some((h, find(h)?)));
+    let source = std::iter::once(hunk).chain(all).find_map(|h| Some((h, opening.same(h)?)));
     let one_hunk = Some(first) == last;
-    let (source, line) = source.or_else(|| {
-        // Another name or another start, such as `pub fn`, but the same code below.
-        let line = hunk.gone.iter().position(same_name).or_else(|| hunk.gone.iter().position(alike));
-        line.filter(|_| !one_hunk).map(|line| (hunk, line))
-    })?;
+    // A similar one only counts with the same code below.
+    let similar = || opening.similar(hunk).filter(|_| !one_hunk).map(|line| (hunk, line));
+    let (source, line) = source.or_else(similar)?;
     let from = source.old + line;
     let to = if one_hunk {
         let close = hunk.lines[end - hunk.at];

@@ -93,17 +93,21 @@ pub(crate) fn rust(root: Node<'_>) -> Vec<Use> {
             paths.push(inside(Use::new(node, path), &around));
         }
     }
-    // What begins with a name that was taken goes on from there.
+    spell_out(&mut paths, &taken);
+    taken.append(&mut paths);
+    taken
+}
+
+/// Makes paths that begin with a name that was taken go on from there.
+fn spell_out(paths: &mut [Use], taken: &[Use]) {
     let known: HashMap<&str, &str> =
         taken.iter().filter_map(|one| Some((one.passes_on.as_deref()?, &*one.path))).collect();
-    for one in &mut paths {
+    for one in paths {
         let whole = one.path.split_once("::").and_then(|(first, rest)| Some((known.get(first)?, rest)));
         if let Some((start, rest)) = whole {
             one.path = format!("{start}::{rest}");
         }
     }
-    taken.append(&mut paths);
-    taken
 }
 
 /// Each name in the tree of a `use`.
@@ -111,34 +115,39 @@ fn names(argument: Node<'_>) -> Vec<Use> {
     let mut found = Vec::new();
     let mut open = vec![(argument, String::new())];
     while let Some((node, before)) = open.pop() {
-        let path = |part: Option<Node<'_>>| match part {
-            Some(part) if before.is_empty() => compact(part),
-            // The module itself, in a list of what is in there.
-            Some(part) if part.kind() != "self" => format!("{before}::{}", compact(part)),
-            _ => before.clone(),
-        };
         let mut add = |path: String, name: &str| {
             found.push(Use { passes_on: Some(name.to_owned()), ..Use::new(node, path) });
         };
         match node.kind() {
             "use_list" => open.extend(node.kids().into_iter().rev().map(|kid| (kid, before.clone()))),
             "scoped_use_list" => {
-                let before = path(node.field("path"));
+                let before = joined(&before, node.field("path"));
                 open.extend(node.field("list").map(|list| (list, before)));
             }
-            "use_wildcard" => add(path(node.kids().into_iter().next()), "*"),
+            "use_wildcard" => add(joined(&before, node.kids().into_iter().next()), "*"),
             "use_as_clause" => {
-                add(path(node.field("path")), node.field("alias").map_or("_", Node::text));
+                let name = node.field("alias").map_or("_", Node::text);
+                add(joined(&before, node.field("path")), name);
             }
             kind if kind.ends_with("comment") => {}
             _ => {
-                let path = path(Some(node));
+                let path = joined(&before, Some(node));
                 let name = last_name(&path).to_owned();
                 add(path, &name);
             }
         }
     }
     found
+}
+
+/// The path of `part` in a `use`, with what stands before the list it is in.
+fn joined(before: &str, part: Option<Node<'_>>) -> String {
+    match part {
+        Some(part) if before.is_empty() => compact(part),
+        // The module itself, in a list of what is in there.
+        Some(part) if part.kind() != "self" => format!("{before}::{}", compact(part)),
+        _ => before.to_owned(),
+    }
 }
 
 /// Makes a path that starts at its own module start at the file.

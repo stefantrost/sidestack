@@ -2,7 +2,7 @@
 
 use rune::El;
 use rune_kit::Kit;
-use sidestack_core::architecture::{Against, Architecture, Link, Module, Modules};
+use sidestack_core::architecture::{Against, Architecture, Breach, Link, Module, Modules, Rule};
 use sidestack_core::describe::architecture as words;
 use sidestack_core::describe::count;
 use sidestack_core::describe::insights::{history, percent};
@@ -33,33 +33,8 @@ pub(super) fn parts(page: &InsightsPage, read: &Insights, k: &Kit) -> Vec<El> {
 fn loops(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
     let modules = &read.architecture.modules;
     let closing: Vec<&Link> = modules.loops.iter().flat_map(|group| modules.closing(group)).collect();
-    let groups = modules.loops.iter().take(MOST).map(|group| {
-        let names: Vec<&str> = group.iter().map(|at| &*modules.all[*at].name).collect();
-        let size = modules.packages[modules.all[group[0]].package].modules;
-        let words = words::members(modules, group);
-        // The first place that one would change to end it.
-        let weakest = modules.closing(group).first().map(|link| (link.file.clone(), link.line));
-        let (file, line) = weakest.unwrap_or_default();
-        Entry {
-            name: words.clone(),
-            place: String::new(),
-            code: Some(names.join(", ")),
-            about: format!("{words} need each other:\n{}", names.join(", ")),
-            open: Open::Function(file, line),
-            color: k.c.danger.icon,
-            ..Entry::file("", share(group.len(), size), k)
-        }
-    });
-    let links = closing.iter().map(|link| {
-        let name = words::link(modules, link);
-        Entry {
-            about: format!("{name}\n{}, line {}", link.file, link.line),
-            name,
-            place: format!("{}:{}", link.file, link.line),
-            open: Open::Function(link.file.clone(), link.line),
-            ..Entry::file(&link.file, 0.0, k)
-        }
-    });
+    let groups = modules.loops.iter().take(MOST).map(|group| loop_entry(modules, group, k));
+    let links = closing.iter().map(|link| link_entry(modules, link, k));
     let about = "No module in a loop can be understood, tested or replaced without all others there. “sidestack gate” \
                  fails when more modules are in one than at the last commit.";
     let mut content = vec![entries("loops", groups.collect(), page, k)];
@@ -71,17 +46,38 @@ fn loops(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
     part("Dependency loops", &words::loops(read), about, content, k)
 }
 
+/// The modules in a loop, by their places in the list.
+fn loop_entry(modules: &Modules, group: &[usize], k: &Kit) -> Entry {
+    let names: Vec<&str> = group.iter().map(|at| &*modules.all[*at].name).collect();
+    let size = modules.packages[modules.all[group[0]].package].modules;
+    let words = words::members(modules, group);
+    // The first place that one would change to end it.
+    let weakest = modules.closing(group).first().map(|link| (link.file.clone(), link.line));
+    let (file, line) = weakest.unwrap_or_default();
+    Entry {
+        name: words.clone(),
+        place: String::new(),
+        code: Some(names.join(", ")),
+        about: format!("{words} need each other:\n{}", names.join(", ")),
+        open: Open::Function(file, line),
+        color: k.c.danger.icon,
+        ..Entry::file("", share(group.len(), size), k)
+    }
+}
+
+fn link_entry(modules: &Modules, link: &Link, k: &Kit) -> Entry {
+    let name = words::link(modules, link);
+    Entry {
+        about: format!("{name}\n{}, line {}", link.file, link.line),
+        name,
+        place: format!("{}:{}", link.file, link.line),
+        open: Open::Function(link.file.clone(), link.line),
+        ..Entry::file(&link.file, 0.0, k)
+    }
+}
+
 fn rules(page: &InsightsPage, architecture: &Architecture, k: &Kit) -> El {
-    let broken = architecture.breaches.iter().map(|breach| {
-        let against = words::against(architecture, breach);
-        Entry {
-            name: format!("{}:{}", split(&breach.file).1, breach.line),
-            code: Some(format!("{}, {against}", breach.what)),
-            about: format!("{}, line {}\nUses {}\n{against}", breach.file, breach.line, breach.what),
-            open: Open::Function(breach.file.clone(), breach.line),
-            ..Entry::file(&breach.file, 0.0, k)
-        }
-    });
+    let broken = architecture.breaches.iter().map(|breach| breach_entry(architecture, breach, k));
     let is_broken =
         |at: usize| architecture.breaches.iter().any(|breach| breach.against == Against::Rule(at));
     let written = architecture.rules.iter().enumerate().map(|(at, rule)| {
@@ -90,14 +86,7 @@ fn rules(page: &InsightsPage, architecture: &Architecture, k: &Kit) -> El {
             true if is_broken(at) => "broken",
             true => "holds",
         };
-        Entry {
-            name: words::rule(rule),
-            place: format!("{}:{}", rule.doc, rule.line),
-            value: value.into(),
-            about: format!("{}\n{}, line {}", words::rule(rule), rule.doc, rule.line),
-            open: Open::Function(rule.doc.clone(), rule.line),
-            ..Entry::file(&rule.doc, 0.0, k)
-        }
+        rule_entry(rule, value, k)
     });
     let about = "A sentence in AGENTS.md such as “`core` must not use `ui`” is a rule. The names are files, folders or \
                  packages. A boundary is a folder's index in TypeScript and JavaScript, or a name that begins with an \
@@ -105,6 +94,30 @@ fn rules(page: &InsightsPage, architecture: &Architecture, k: &Kit) -> El {
                  broken, or more boundaries are passed than at the last commit.";
     let list = entries("rules", broken.chain(written).take(MOST).collect(), page, k);
     part("Rule violations", &words::rules(architecture), about, [list], k)
+}
+
+/// A place in the code that breaks a rule or passes a boundary.
+fn breach_entry(architecture: &Architecture, breach: &Breach, k: &Kit) -> Entry {
+    let against = words::against(architecture, breach);
+    Entry {
+        name: format!("{}:{}", split(&breach.file).1, breach.line),
+        code: Some(format!("{}, {against}", breach.what)),
+        about: format!("{}, line {}\nUses {}\n{against}", breach.file, breach.line, breach.what),
+        open: Open::Function(breach.file.clone(), breach.line),
+        ..Entry::file(&breach.file, 0.0, k)
+    }
+}
+
+/// A rule where it is written down. `value` tells whether it holds.
+fn rule_entry(rule: &Rule, value: &str, k: &Kit) -> Entry {
+    Entry {
+        name: words::rule(rule),
+        place: format!("{}:{}", rule.doc, rule.line),
+        value: value.into(),
+        about: format!("{}\n{}, line {}", words::rule(rule), rule.doc, rule.line),
+        open: Open::Function(rule.doc.clone(), rule.line),
+        ..Entry::file(&rule.doc, 0.0, k)
+    }
 }
 
 fn links(page: &InsightsPage, read: &Insights, k: &Kit) -> El {

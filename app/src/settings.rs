@@ -8,7 +8,7 @@ use rune_kit::{Button, ButtonVariant, Kit, Select, SelectAppearance, SelectOptio
 use rune_notify::Permission;
 use serde_json::{Value, json};
 use sidestack_core::Status;
-use sidestack_core::config::{Config, Day, Provider};
+use sidestack_core::config::{Config, Day, Llm, Provider};
 
 use crate::state::App;
 
@@ -48,8 +48,30 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn reminder(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
+    let on = config.reminder.enabled;
+    let toggle = Switch::new(on).label("Weekly reminder").hide_label().key("reminder").on_toggle(
+        move |s: &mut App| {
+            s.change_settings(json!({"reminder": {"enabled": !on}}));
+        },
+    );
+    let section = section("Weekly reminder", k)
+        .child(line("Remind me of projects left hanging", toggle.build(k), k))
+        .child(note("Names up to three with unfinished work that you haven't touched for a week.", k));
+    if !on {
+        return section;
+    }
+    let problem = notification_problem(s).map(|problem| note(problem, k).color(k.c.warning.fg));
+    let answer = s.reminder_answer.as_ref().map(|answer| note(answer, k).key("reminder-answer"));
+    section
+        .child(line("When", day_and_time(s, config, k, layer), k))
+        .children(problem)
+        .children(answer)
+        .child(notification_buttons(s, k))
+}
+
+/// The fields for when the reminder comes.
+fn day_and_time(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
     let reminder = config.reminder;
-    let on = reminder.enabled;
     let days: Vec<SelectOption> = Day::ALL.map(|d| SelectOption::new(day_id(d), d.label())).into();
     let mut times: Vec<String> = (0..24).map(|hour| format!("{hour:02}:00")).collect();
     // The config file may name any minute.
@@ -64,44 +86,32 @@ fn reminder(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
     let time = select(s, TIME, "Time", times, &time, 90.0, |s, time| {
         s.change_settings(json!({"reminder": {"time": time}}));
     });
-    let toggle = Switch::new(on).label("Weekly reminder").hide_label().key("reminder").on_toggle(
-        move |s: &mut App| {
-            s.change_settings(json!({"reminder": {"enabled": !on}}));
-        },
-    );
-    let mut section = section("Weekly reminder", k)
-        .child(line("Remind me of projects left hanging", toggle.build(k), k))
-        .child(note("Names up to three with unfinished work that you haven't touched for a week.", k));
-    if on {
-        let when = row().gap(8.0).child(day.build(k, layer)).child(time.build(k, layer));
-        section = section.child(line("When", when, k));
-        let problem = match s.notifications {
-            Some(Permission::Denied) => {
-                Some("Notifications from Sidestack are turned off in System Settings.")
-            }
-            Some(Permission::Unavailable) => Some("Reminders only work in the installed app."),
-            _ => None,
-        };
-        let mut buttons = row().gap(8.0);
-        if s.can_notify() {
-            buttons = buttons.child(button("Show one now", App::remind_now, k).key("remind-now"));
-        }
-        if s.notifications == Some(Permission::Denied) {
-            let open = |_: &mut App| {
-                // Nothing more to offer when even System Settings doesn't open.
-                let _ = rune_notify::open_settings();
-            };
-            buttons = buttons.child(button("Open System Settings", open, k));
-        }
-        if let Some(problem) = problem {
-            section = section.child(note(problem, k).color(k.c.warning.fg));
-        }
-        if let Some(answer) = &s.reminder_answer {
-            section = section.child(note(answer, k).key("reminder-answer"));
-        }
-        section = section.child(buttons);
+    row().gap(8.0).child(day.build(k, layer)).child(time.build(k, layer))
+}
+
+/// Why no reminder can be shown.
+fn notification_problem(s: &App) -> Option<&'static str> {
+    match s.notifications {
+        Some(Permission::Denied) => Some("Notifications from Sidestack are turned off in System Settings."),
+        Some(Permission::Unavailable) => Some("Reminders only work in the installed app."),
+        _ => None,
     }
-    section
+}
+
+/// To try a reminder, or to allow them.
+fn notification_buttons(s: &App, k: &Kit) -> El {
+    let mut buttons = row().gap(8.0);
+    if s.can_notify() {
+        buttons = buttons.child(button("Show one now", App::remind_now, k).key("remind-now"));
+    }
+    if s.notifications == Some(Permission::Denied) {
+        let open = |_: &mut App| {
+            // Nothing more to offer when even System Settings doesn't open.
+            let _ = rune_notify::open_settings();
+        };
+        buttons = buttons.child(button("Open System Settings", open, k));
+    }
+    buttons
 }
 
 fn general(s: &App, k: &Kit) -> El {
@@ -124,7 +134,16 @@ pub fn readmes(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
         SelectOption::new(LOCAL, "Local model"),
         SelectOption::new(NOBODY, "Nobody"),
     ];
-    let (current, about) = match llm.provider {
+    let (current, about) = current_writer(s, llm);
+    let writer = select(s, WRITER, "READMEs by", options, current, 240.0, |s, id| {
+        s.change_settings(writer_changes(id));
+    });
+    section("Missing READMEs", k).child(line("Written by", writer.build(k, layer), k)).child(note(&about, k))
+}
+
+/// The option for who writes READMEs now, and what that means for the user.
+fn current_writer(s: &App, llm: &Llm) -> (&'static str, String) {
+    match llm.provider {
         Provider::ClaudeCode => (
             CLAUDE,
             "When you ask for a README, the names of the project's files, how each one starts, and its commit \
@@ -147,11 +166,7 @@ pub fn readmes(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
              for it."
                 .to_owned(),
         ),
-    };
-    let writer = select(s, WRITER, "READMEs by", options, current, 240.0, |s, id| {
-        s.change_settings(writer_changes(id));
-    });
-    section("Missing READMEs", k).child(line("Written by", writer.build(k, layer), k)).child(note(&about, k))
+    }
 }
 
 fn writer_changes(writer: &str) -> Value {

@@ -112,13 +112,6 @@ fn item(id: &str, idea: &Ticket, k: &Kit, boxes: &Kit) -> SortableItem {
 
 /// The fields for an idea's words, in its place.
 fn form(editing: &Editing, k: &Kit) -> El {
-    let cancel_with_escape = |s: &mut App, event: &KeyEvent, _: &mut Tx| {
-        let cancel = event.key == Key::Escape;
-        if cancel {
-            s.planning.editing = None;
-        }
-        cancel
-    };
     let title = TextInput::new(&editing.title)
         .label("Idea")
         .width(None)
@@ -137,11 +130,23 @@ fn form(editing: &Editing, k: &Kit) -> El {
         .on_key_preview(cancel_with_escape)
         .build(k)
         .key("idea-description");
+    let fields = col().w_full().gap(8.0).px(6.0).py(8.0).child(title).child(description);
+    fields.child(form_buttons(editing, k))
+}
+
+fn cancel_with_escape(s: &mut App, event: &KeyEvent, _: &mut Tx) -> bool {
+    let cancel = event.key == Key::Escape;
+    if cancel {
+        s.planning.editing = None;
+    }
+    cancel
+}
+
+fn form_buttons(editing: &Editing, k: &Kit) -> El {
     let cancel = button("Cancel", ButtonVariant::Ghost).on_press(|s: &mut App| s.planning.editing = None);
     let save = button("Save", ButtonVariant::Contrast)
         .disabled(editing.title.text.trim().is_empty())
         .on_press(|s: &mut App| s.save_idea());
     let buttons = row().w_full().justify_end().gap(8.0);
-    let buttons = buttons.child(cancel.build(k).key("cancel-idea")).child(save.build(k).key("save-idea"));
-    col().w_full().gap(8.0).px(6.0).py(8.0).child(title).child(description).child(buttons)
+    buttons.child(cancel.build(k).key("cancel-idea")).child(save.build(k).key("save-idea"))
 }
