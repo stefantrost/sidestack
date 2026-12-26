@@ -34,8 +34,11 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   about the code shows whether it gets better or worse (decision 55), which the user asked for but hasn't judged yet.
 - Since 2026-12-26, the insights know which module uses which: loops, rules, links, how far a change reaches, and modules that
   change together (decision 56). `sidestack gate` also fails for more modules in loops and for broken rules. The user asked for
-  exactly these parts, but hasn't seen them yet. Next, step by step: pictures of what a change touches and how parts belong
-  together.
+  exactly these parts, but hasn't seen them yet.
+- Since 2026-12-26, a tab Map draws how the code is divided, where work piles up and how far a change goes (decision 58,
+  milestone 14). It is a first version, and the user hasn't seen it yet.
+- An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
+  user asked for the map first.
 - Since 2026-12-26, no modules in `app` or `crates/core` need each other anymore (decision 57). Only two in `crates/metrics` do.
   So the gate fails for nearly every new loop. All rules held, also by a script that only looks at the text.
 - `row` in `app/src/terminal/draw.rs` runs for each row that changes: time it before and after, a slower lookup shows at once.
@@ -515,6 +518,30 @@ Found out (2026-12-25), on the user's projects:
   package lacks one, too.
 - To render a project from a closed group in the list, give the app its own `SIDESTACK_DATA`. With `TMUX_TMPDIR` too, the window
   has no split.
+
+## Milestone 14: a map of the code (first version)
+
+After this, the user sees at a glance what a project is made of, and what a change can reach.
+
+- [x] A tab Map, also in the View menu with ⇧⌘M: packages, folders and modules as boxes above those they use
+- [x] A click leads from the whole project to a package, to a module with what is around it, and to its functions in nvim
+- [x] Colors for hotspots, and for what a commit or uncommitted work changed and what uses that
+- [ ] The user finds the pictures useful, and says what is missing
+
+Done when: the user understood a project, or the reach of a change, from the picture without opening the code.
+
+Pointers: `crates/core/src/map.rs` decides which boxes there are and how far a change goes, `describe/map.rs` words it.
+`app/src/map.rs` draws it, `app/src/map/layout.rs` places boxes and lines, and `app/src/state/map.rs` keeps what is shown.
+`crates/metrics/src/about.rs` finds what a file says about itself.
+
+Found out (2026-12-26):
+
+- Reading takes 0.2 s here and for a Go project with 18,000 lines.
+- `rune::memo::layout_size` tells how much room an element had in the last frame, and builds the window again when that changes.
+- In scripts for the window, an event moves the pointer without a click only with `"type": "move"`. In a small window, tabs can be
+  scrolled out of the bar. Then choose them from the menu, as in `{"t": 2, "menu": "map"}`.
+- Known from `code-viz` and not here: which function calls which. Its pages for a request or command, for one function and for a
+  change by functions need that.
 
 ## Known problems
 

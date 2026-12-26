@@ -9,12 +9,13 @@ use jiff::Timestamp;
 use rune_kit::diff::DiffState;
 use sidestack_core::git::Commit;
 use sidestack_core::insights::Insights;
+use sidestack_core::map::Map;
 use sidestack_core::review::Review;
 use sidestack_core::sessions::Session;
 use sidestack_core::{Facts, docs};
 
 use super::commit::{self, Opened, diff_key};
-use super::{App, News, Tab};
+use super::{App, MapPage, News, Tab};
 use crate::terminal;
 
 /// A session shown in detail.
@@ -39,6 +40,7 @@ pub struct InsightsPage {
     pub read: Option<Result<Insights, String>>,
     /// Lists to show in full, by key.
     pub whole: HashSet<&'static str>,
+    pub map: MapPage,
 }
 
 /// What was read for the page shown.
@@ -47,6 +49,8 @@ pub enum Answer {
     Session { request: u32, review: Result<Review> },
     /// What the project's code tells, by the number of the request.
     Code { request: u32, read: Result<Box<Insights>> },
+    /// How it is divided, by the number of the request.
+    Map { request: u32, read: Result<Box<Map>> },
     /// What a commit changed, by its hash.
     Commit { hash: String, shown: Result<Box<commit::Shown>> },
 }
@@ -74,8 +78,15 @@ impl App {
     pub(super) fn open_tab(&mut self, tab: Tab) {
         (self.tab, self.details) = (tab, None);
         self.close_commit();
-        if self.tab == Tab::Insights {
-            self.read_insights();
+        self.read_code();
+    }
+
+    /// Reads what the tab shown is about, if that is the code.
+    pub(super) fn read_code(&mut self) {
+        match self.tab {
+            Tab::Insights => self.read_insights(),
+            Tab::Map => self.read_map(),
+            _ => {}
         }
     }
 
@@ -121,6 +132,7 @@ impl App {
         match answer {
             Answer::Session { request, review } => self.take_review(request, review),
             Answer::Code { request, read } => self.take_insights(request, read),
+            Answer::Map { request, read } => self.take_map(request, read),
             Answer::Commit { hash, shown } => self.take_commit(&hash, shown),
         }
     }
@@ -132,7 +144,7 @@ impl App {
     }
 
     /// Reads what the code of the project shown tells. Until that is done, the page stays as it is.
-    pub(super) fn read_insights(&mut self) {
+    fn read_insights(&mut self) {
         let (Some(sidestack), Some(facts)) = (self.sidestack.clone(), self.project().cloned()) else {
             return;
         };

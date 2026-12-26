@@ -3,6 +3,7 @@ mod details;
 mod history;
 mod ideas;
 mod insights;
+mod map;
 mod menu;
 mod new_project;
 mod outside;
@@ -1174,6 +1175,89 @@ mod tests {
         assert_eq!(opened, (folder(), Some("nvim +3 -- 'AGENTS.md'".into())));
         window.click("ideas");
         assert_eq!(window.offers("insights"), None);
+    }
+
+    #[test]
+    fn the_map_leads_from_the_whole_project_into_the_code() {
+        let mut window = Window::open(REPLY, RECORD);
+        window.click("personal/zeta");
+        window.pick("map");
+        window.wait("a project without code", |w| w.shows("there is no code here in any of them"));
+
+        let alpha = window.home.path().join("Projects/playground/alpha");
+        let write = |name: &str, text: &str| fs::write(alpha.join(name), text).unwrap();
+        let git = |args: &[&str]| {
+            let identity =
+                ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            let out = Command::new("git").args(identity).args(args).current_dir(&alpha).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        git(&["init", "-qb", "main"]);
+        write("page.ts", "// Draws the page.\n\nimport './cart';\nimport './shop';\n");
+        write("cart.ts", "import './shop';\nexport function add() {}\n");
+        write("other.ts", "f();\n");
+        for i in 0..3 {
+            let deep = "if (a) { ".repeat(4) + &format!("x({i}); ") + &"} ".repeat(4);
+            write("shop.ts", &format!("export function sell() {{ {deep} }}\n"));
+            git(&["add", "."]);
+            git(&["commit", "-qm", "Sell more"]);
+        }
+        write("other.ts", "g();\n");
+        window.click("playground/alpha");
+        window.rt.state.scan();
+        window.until("the repository", |s| s.project().is_some_and(|facts| facts.git.is_some()));
+        window.click("tab-map");
+        window.wait("the picture", |w| w.rt.find("map-module/shop.ts").is_some());
+        assert!(window.shows("4 modules with 6 lines of code.") && window.shows("Draws the page."));
+        assert!(window.shows("1 link is left out") && window.shows("Without a link to the others"));
+        let top = |window: &Window, key: &str| window.rt.find(key).unwrap().1;
+        assert!(top(&window, "map-module/page.ts") < top(&window, "map-module/cart.ts"));
+        assert!(top(&window, "map-module/cart.ts") < top(&window, "map-module/shop.ts"));
+
+        let pointed = |window: &Window| window.rt.state.insights.as_ref().unwrap().map.pointed.is_some();
+        let (x, y) = window.rt.find("map-module/cart.ts").unwrap();
+        window.rt.pointer_move(x, y);
+        window.rt.frame(1.0 / 60.0);
+        assert!(pointed(&window));
+        window.rt.pointer_move(1.0, 1.0);
+        window.rt.frame(1.0 / 60.0);
+        assert!(!pointed(&window));
+
+        window.click("map-hotspots");
+        assert!(window.shows("Work on code that is hard to follow piles up in shop.ts."));
+        window.click("map-changes");
+        assert!(window.shows("What isn't committed") && window.shows("It changed 1 of 4 modules."));
+        window.click("map-older");
+        assert!(window.shows("Sell more"));
+        assert!(window.shows("1 of 4 modules. 2 more use that directly. It can't reach the other 25 %."));
+
+        window.click("map-module/shop.ts");
+        window.settle();
+        assert!(window.rt.find("map-module/other.ts").is_none() && window.shows("Sell more"));
+        window.click("map-parts");
+        assert!(window.shows("1 line of code. 2 others use it, and it uses nothing."));
+        // A new scan leaves it as it is. The box of the module itself opens it.
+        let before = window.rt.state.now;
+        window.rt.state.scan();
+        window.until("the scan", |s| s.now != before);
+        let folder = || "Projects/playground/alpha".to_owned();
+        let opened = window.opens("the module", |window| window.click("map-module/shop.ts"));
+        assert_eq!(opened, (folder(), Some("nvim -- 'shop.ts'".into())));
+        window.click("tab-map");
+        window.settle();
+        let opened = window.opens("a function", |window| window.scroll_and_click("map-functions-0"));
+        assert_eq!(opened, (folder(), Some("nvim +1 -- 'shop.ts'".into())));
+
+        // When it is gone, the whole project is shown.
+        window.click("tab-map");
+        fs::remove_file(alpha.join("shop.ts")).unwrap();
+        window.rt.state.scan();
+        window.wait("the others", |w| w.rt.find("map-module/other.ts").is_some());
+        window.click("map-module/cart.ts");
+        window.settle();
+        window.click("map-step-0");
+        window.settle();
+        assert!(window.shows("3 modules with"));
     }
 
     #[test]

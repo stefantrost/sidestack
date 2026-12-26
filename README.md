@@ -108,6 +108,21 @@ project's instructions for agents. It fails, and names the places, when
 
       `crates/core` must not use `rune` or `crates/cli`.
 
+## Map
+
+The Map tab (⇧⌘M) shows how the code is divided. Each box is a package, a folder or a module, and stands above those it uses. What
+it is for comes from the comment at the top of its file. A click on a box shows what is inside, and in the end one module with all
+that is around it, its hotspots and its functions, which open in nvim.
+
+- **Lines** lead from a box to those it uses. One is left out when a longer way over other boxes leads there, too. Point at a box to
+  see all of its links
+- **A red frame** is around modules that need each other, a gray one around boxes with the same links
+- **Hotspots** colors the boxes where work on code that is hard to follow piles up
+- **Changes** shows what isn't committed, or one of the latest commits: what it changed, and what uses that, directly or over others
+
+It knows the same languages as the insights do for modules. It shows what files take from each other, not which function calls which,
+and not what happens when a program runs.
+
 ## Tickets
 
 The Plan tab lists the tickets in a project's `TODO.md`. Adding the first one creates the file:

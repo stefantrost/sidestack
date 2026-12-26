@@ -51,6 +51,9 @@ as whether a file exists or a text is a number.
 A module uses another one when it imports something from it or, in Rust, names a path to it. What `lib.rs` only passes on counts for
 the module it comes from. Short names for folders in a `tsconfig.json` are known, and SvelteKit's `$lib`.
 
+What a file says about itself is the first sentence of the comment at its top: `//!` in Rust, the comment above `package` in Go, the
+docstring in Python, and in TypeScript and JavaScript a comment that isn't right above some code.
+
 A rule says that one file or folder must not use another one, or something from outside. A boundary is passed by an import from
 outside of a folder that goes past its index, when that passes on what is in there (TypeScript, JavaScript), or that takes something
 with an underscore in front of its name (Python).
@@ -68,7 +71,7 @@ with an underscore in front of its name (Python).
 
 `read` takes the path and the text of a file. `copies` compares the files it returned, and finds both kinds of copies. `changes` needs what git prints: run it with
 `UNCOMMITTED` and `COMMITTED`, each with `PATCH` behind it, and hand over the output. `links` finds what the files take from each other.
-It also needs the text of each file that `is_manifest` is true for, and leads to `modules` and `breaches`. Nothing here opens a file or
+It also needs the text of each file that `is_manifest` is true for, and leads to `modules`, `breaches` and what is `between` two files. Nothing here opens a file or
 runs a program.
 
 ## Making it a repository of its own

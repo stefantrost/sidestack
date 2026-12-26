@@ -9,7 +9,7 @@ use sidestack_core::{Facts, Status};
 
 use crate::state::{App, Tab};
 use crate::view::{button, document, paragraph, section, small};
-use crate::{details, history, insights, settings, tickets};
+use crate::{details, history, insights, map, settings, tickets};
 
 /// `None` when there is only one.
 pub fn bar(s: &App, facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
@@ -53,6 +53,7 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
             col().gap(36.0).children(tickets).children(plans)
         }
         Tab::Insights => insights::page(s, k),
+        Tab::Map => map::page(s, k),
         Tab::Doc(path) => {
             let doc = facts.docs.iter().find(|doc| doc.path == *path);
             col().children(doc.map(|doc| document(&doc.text, path, k).key("doc")))

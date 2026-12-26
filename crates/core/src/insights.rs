@@ -294,22 +294,22 @@ pub fn gate(facts: &Facts) -> Result<Gate> {
 }
 
 /// The code of the project as it is now.
-struct Code {
-    files: Vec<File>,
-    manifests: Vec<Manifest>,
+pub(crate) struct Code {
+    pub(crate) files: Vec<File>,
+    pub(crate) manifests: Vec<Manifest>,
 }
 
 /// What the insights come from.
-struct Sources {
-    code: Code,
+pub(crate) struct Sources {
+    pub(crate) code: Code,
     /// What each commit of the last year changed, newest first.
-    changes: Vec<(Commit, Vec<Touched>)>,
+    pub(crate) changes: Vec<(Commit, Vec<Touched>)>,
     /// How often each function was changed in that time, by file and in its order.
-    by_function: Vec<Vec<usize>>,
+    pub(crate) by_function: Vec<Vec<usize>>,
 }
 
 /// Reads the code and the history at the same time.
-fn sources(facts: &Facts) -> Result<Sources> {
+pub(crate) fn sources(facts: &Facts) -> Result<Sources> {
     let Some(since) = since(facts)? else {
         let code = code(facts)?;
         let by_function = code_metrics::changes(&code.files, "", "", BULK);
@@ -406,7 +406,7 @@ fn copies(files: &[File]) -> (usize, Vec<Copied>) {
     (copied, copies.into_iter().map(named).collect())
 }
 
-fn place(file: &File, function: &Function) -> Place {
+pub(crate) fn place(file: &File, function: &Function) -> Place {
     Place { path: file.path.clone(), function: function.clone() }
 }
 
@@ -419,9 +419,11 @@ fn most<T>(all: impl Iterator<Item = (T, usize)>) -> Vec<(T, usize)> {
 }
 
 /// A commit, and the files it changed by their number, with the lines added and removed.
-struct Work {
-    commit: Commit,
-    files: Vec<(usize, u32, u32)>,
+pub(crate) struct Work {
+    pub(crate) commit: Commit,
+    pub(crate) files: Vec<(usize, u32, u32)>,
+    /// See [`BULK`].
+    is_bulk: bool,
 }
 
 /// `None` when no commit changed code. `by_function` is what [`function_changes`] returns.
@@ -432,7 +434,8 @@ fn history(
     modules: &Modules,
     zone: &TimeZone,
 ) -> Option<History> {
-    let (names, work) = follow(changes);
+    let (names, mut work) = follow(changes);
+    work.retain(|work| !work.is_bulk);
     let newest = work.iter().map(|work| work.commit.authored).max()?;
     let oldest = work.iter().map(|work| work.commit.authored).min()?;
 
@@ -454,11 +457,16 @@ fn history(
     })
 }
 
+/// Whether a function is hard to follow and was changed again and again.
+pub(crate) fn is_hot(function: &Function, changes: usize) -> bool {
+    function.cognitive > COGNITIVE[0] && changes > 1
+}
+
 /// See [`History::hotspots`].
 fn hotspots(files: &[File], by_function: &[Vec<usize>]) -> Vec<(Place, usize)> {
     let all = files.iter().zip(by_function);
     let all = all.flat_map(|(file, changes)| file.functions.iter().zip(changes).map(move |of| (file, of)));
-    let hot = all.filter(|(_, (function, changes))| function.cognitive > COGNITIVE[0] && **changes > 1);
+    let hot = all.filter(|(_, (function, changes))| is_hot(function, **changes));
     let worst = most(
         hot.map(|(file, (function, changes))| ((file, function, *changes), function.cognitive * changes)),
     );
@@ -473,7 +481,8 @@ fn single(
 ) -> Option<Single> {
     let at = files.iter().position(|file| file.path == path)?;
     let file = &files[at];
-    let (names, work) = follow(changes);
+    let (names, mut work) = follow(changes);
+    work.retain(|work| !work.is_bulk);
     let mut tally = Tally::new(files, &names, &work);
     let number = tally.there.iter().position(|there| there.is_some_and(|there| there.path == path));
     let past = number.map(|number| {
@@ -540,7 +549,7 @@ impl<'a> Tally<'a> {
             fixes: vec![Vec::new(); names.len()],
             together: HashMap::new(),
         };
-        for Work { commit, files } in work {
+        for Work { commit, files, .. } in work {
             let is_fix = is_fix(&commit.subject);
             for (i, &(file, added, removed)) in files.iter().enumerate() {
                 tally.changes[file] += 1;
@@ -615,7 +624,7 @@ impl<'a> Tally<'a> {
 
 /// Gives each file with code a number that it keeps when it is moved, and the name it had last. Those that
 /// changed last come first. Leaves out tests, and commits about something else.
-fn follow(changes: Vec<(Commit, Vec<Touched>)>) -> (Vec<String>, Vec<Work>) {
+pub(crate) fn follow(changes: Vec<(Commit, Vec<Touched>)>) -> (Vec<String>, Vec<Work>) {
     let mut names: Vec<String> = Vec::new();
     let mut numbers: HashMap<String, usize> = HashMap::new();
     // The content that files were made with.
@@ -649,8 +658,8 @@ fn follow(changes: Vec<(Commit, Vec<Touched>)>) -> (Vec<String>, Vec<Work>) {
             numbers.remove(path);
         }
         numbers.extend(moved.into_iter().map(|(_, from, number)| (from, number)));
-        if !is_bulk && !files.is_empty() {
-            work.push(Work { commit, files });
+        if !files.is_empty() {
+            work.push(Work { commit, files, is_bulk });
         }
     }
     (names, work)

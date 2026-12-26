@@ -13,6 +13,8 @@ pub enum Tab {
     Plan,
     /// What the code tells about where work is hard.
     Insights,
+    /// Pictures of how the code is divided.
+    Map,
     /// Programs running in tmux.
     Terminal,
     /// Another document, by path.
@@ -26,6 +28,7 @@ impl Tab {
             Tab::History => "History",
             Tab::Plan => "Plan",
             Tab::Insights => "Insights",
+            Tab::Map => "Map",
             Tab::Terminal => "Terminal",
             Tab::Doc(path) => path,
         }
@@ -37,6 +40,7 @@ impl Tab {
             Tab::History => "history",
             Tab::Plan => "plan",
             Tab::Insights => "insights",
+            Tab::Map => "map",
             Tab::Terminal => "terminal",
             Tab::Doc(path) => path,
         }
@@ -53,7 +57,9 @@ impl App {
         // Also without a plan: that is where the first ticket is added.
         tabs.extend((facts.status != Status::Gone).then_some(Tab::Plan));
         // Whether there is code is only known once it was read.
-        tabs.extend((!matches!(facts.status, Status::Gone | Status::Empty)).then_some(Tab::Insights));
+        if !matches!(facts.status, Status::Gone | Status::Empty) {
+            tabs.extend([Tab::Insights, Tab::Map]);
+        }
         let others = facts.docs.iter().filter(|doc| !doc.is_readme());
         tabs.extend(others.map(|doc| Tab::Doc(doc.path.clone())));
         tabs

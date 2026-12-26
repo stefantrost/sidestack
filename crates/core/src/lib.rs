@@ -13,6 +13,7 @@ pub mod facts;
 pub mod git;
 pub mod insights;
 pub mod llm;
+pub mod map;
 mod markdown;
 mod parallel;
 pub mod programs;
@@ -44,6 +45,7 @@ pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
 use insights::{Gate, Insights, Single};
+use map::Map;
 pub use project::{Places, Project};
 use review::Review;
 use sessions::Session;
@@ -183,6 +185,11 @@ impl Sidestack {
     /// The same about one file, by its path in the project. `None` when there is no code in it.
     pub fn file_insights(&self, facts: &Facts, path: &str) -> Result<Option<Single>> {
         insights::read_file(facts, path)
+    }
+
+    /// How the code of a project is divided, for pictures of it.
+    pub fn map(&self, facts: &Facts) -> Result<Map> {
+        map::read(facts)
     }
 
     /// Which functions of a project are too long or too complex, and whether its architecture got worse.

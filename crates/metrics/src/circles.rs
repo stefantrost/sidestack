@@ -3,7 +3,7 @@
 /// Sorts nodes into groups that can reach each other. A group comes after all groups it leads to.
 ///
 /// Tarjan's algorithm, with its own stack: a chain can be longer than the stack of a thread allows.
-pub(crate) fn circles(next: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub fn circles(next: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let mut search = Search {
         next,
         index: vec![NEW; next.len()],

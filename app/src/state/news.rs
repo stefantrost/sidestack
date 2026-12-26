@@ -290,9 +290,7 @@ impl App {
             self.select_first();
         }
         self.read_details();
-        if self.tab == Tab::Insights {
-            self.read_insights();
-        }
+        self.read_code();
     }
 }
 

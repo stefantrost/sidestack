@@ -23,6 +23,8 @@ pub fn items(offers: &Offers) -> Vec<MenuItem<App>> {
     let split = with_key(split.menu(VIEW), "mod+j");
     let insights = opening("insights", "Code Insights", "mod+i", |s| s.show_tab(Tab::Insights));
     let insights = insights.menu(VIEW).enabled(offers.has_code);
+    let map = opening("map", "Code Map", "mod+shift+m", |s| s.show_tab(Tab::Map));
+    let map = map.menu(VIEW).enabled(offers.has_code);
 
     let way_back = offers.way_back.as_deref().unwrap_or("Continue");
     let resume = opening("resume", way_back, "mod+enter", App::resume).enabled(offers.way_back.is_some());
@@ -43,6 +45,7 @@ pub fn items(offers: &Offers) -> Vec<MenuItem<App>> {
         refresh,
         split,
         insights,
+        map,
         resume,
         new.enabled(offers.opens && !offers.tools.is_empty()),
         MenuItem::separator().menu(PROJECT),

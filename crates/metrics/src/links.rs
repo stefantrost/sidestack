@@ -1,7 +1,7 @@
 //! What the files of a project take from each other and from outside, and what of that is off limits.
 
 use std::borrow::Borrow;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::file::File;
 use crate::modules::{Modules, Taken};
@@ -65,6 +65,22 @@ impl Links<'_> {
             Some(Taken { from: *file, to: (*to)?, line: what.line, path: &what.path })
         });
         Modules::new(&self.resolver, taken)
+    }
+
+    /// How many different things one file takes from another one, by the places of both.
+    pub fn between(&self) -> BTreeMap<(usize, usize), usize> {
+        let mut between = BTreeMap::new();
+        for Found { file, to, .. } in &self.all {
+            if let Some(to) = to.filter(|to| to != file) {
+                *between.entry((*file, to)).or_default() += 1;
+            }
+        }
+        between
+    }
+
+    /// The folder of the package that a file is in. `None` when it isn't known what the file uses.
+    pub fn package(&self, file: usize) -> Option<&str> {
+        self.resolver.package(file)
     }
 
     /// Whether there is code whose uses are known in this file or folder.

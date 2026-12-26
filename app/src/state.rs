@@ -1,6 +1,7 @@
 //! The window's state. Everything slow runs in the background and reports back as [`News`].
 
 mod commit;
+mod map;
 mod menus;
 mod news;
 mod page;
@@ -42,6 +43,7 @@ use reminders::Remind;
 use tickets::Planning;
 
 pub use commit::{Opened, diff_key};
+pub use map::{Lens, MapPage};
 pub use menus::Offers;
 pub use news::News;
 pub use page::{Details, InsightsPage, can_follow};
@@ -80,7 +82,7 @@ pub struct App {
     pub tab: Tab,
     /// The session shown in the History tab in place of the list.
     pub details: Option<Details>,
-    /// What the project's code tells, since that tab was first opened.
+    /// What the project's code tells, since one of those tabs was first opened.
     pub insights: Option<InsightsPage>,
     /// How often a session or the code was read.
     requests: u32,

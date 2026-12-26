@@ -4,6 +4,7 @@
 //! [`read`] gets the text of a file, and [`changes`] what git printed for [`UNCOMMITTED`] and [`COMMITTED`].
 //! What a number means for the reader is up to the caller, too.
 
+mod about;
 mod changes;
 mod circles;
 mod cognitive;
@@ -21,6 +22,7 @@ mod text;
 mod uses;
 
 pub use changes::{COMMITTED, PATCH, UNCOMMITTED, changes};
+pub use circles::circles;
 pub use copies::{Copied, Place, copies};
 pub use file::{File, Function, Spot, read};
 pub use language::{is_code, is_test, patterns};

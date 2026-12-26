@@ -450,3 +450,29 @@ module can reach 32 % of `app` on average, of 85 before, and 30 % of `crates/cor
 
 Not chosen: traits or functions that the state is given to call the pages with. The tool would show no loop then, but the state
 would still depend on them. Also not one module with all pages, which only hides the loops inside of it.
+
+## 58. A tab with pictures of the code (user asked for it with code-viz as a model, agent chose how, 2026-12-26)
+The user asked for visualizations in a tab of their own. The model is the page Parts of `code-viz`, a prototype of the user's: boxes
+in rows, each above those it uses. This changes decisions 49 and 56, which had no drawing. What spoke against one, loops, is
+gone since decision 57, and the lists stay for comparing.
+
+- At most 30 boxes, unless a single folder has more modules. Above that, packages come first, then folders, opened from the top down
+  as long as there is room. A click goes one step deeper. When one package has more than two thirds of the code, its folders are
+  shown at once.
+- A line is left out when a longer way leads to the same box. Pointing at a box shows all of its links. Four or more boxes with the
+  same links share a frame and its lines. Without that, a module that 22 others use was a staircase of lines.
+- Two things can be colored, one at a time: hotspots, as the insights count them, and how far a change goes. For that, the user picks
+  what isn't committed or one of the latest 20 commits. Also those with more than 30 files, which the insights leave out.
+- What a box is for is the first sentence of the comment at the top of its file. Nothing is made up: without one, its longest
+  functions are named.
+- The file a crate begins with is in the picture, as the way into it, unless its own modules use it. Then it would be in a loop with
+  nearly all of them (decision 56).
+- The map is read apart from the insights, because it doesn't need the earlier versions, which take the longest.
+- The layout is our own, after Sugiyama. It takes 0.3 ms for the largest picture here, so it is made anew whenever the window is.
+
+Not chosen:
+
+- `code-viz` as a dependency. It isn't published, and would read all code a second time in its own way. It knows which function calls
+  which, so its other pages, such as Flows and Trace, need it or something like it.
+- Rune's `NodeGraph`, an editor whose boxes the user places, and its Mermaid diagrams, whose boxes can't be clicked.
+- Zooming and moving a large sheet. Rows as wide as the window only need scrolling, and the text stays readable.

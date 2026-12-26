@@ -566,6 +566,48 @@ fn insights_come_from_the_projects_own_code_and_its_commits() {
 }
 
 #[test]
+fn a_map_knows_what_changed_by_the_names_that_files_have_now() {
+    let world = World::new();
+    let dir = world.dir.path().join("Projects/personal/app");
+    let write = |name: &str, text: &str| world.write(&format!("Projects/personal/app/{name}"), text);
+    let commit = |subject: &str| {
+        run_git(&dir, &["add", "."]);
+        run_git(&dir, &["commit", "-qm", subject]);
+    };
+    write("src/ä b.ts", "export const a = 1;\nexport const b = 2;\n");
+    write("src/page.ts", "import './ä b';\n");
+    let read = || world.sidestack.map(&world.facts("personal/app")).unwrap();
+    assert!(read().changes.is_empty(), "there is no git yet");
+    run_git(&dir, &["init", "-qb", "main"]);
+    commit("First");
+    run_git(&dir, &["mv", "src/ä b.ts", "src/c.ts"]);
+    write("src/page.ts", "import './c';\n");
+    commit("Move it");
+    write("README.md", "# App");
+    commit("Describe it");
+    // Git only names the folder of these.
+    write("new/d.ts", "import '../src/c';\n");
+    write("new/d.test.ts", "f();\n");
+
+    let map = read();
+    let changes: Vec<(String, Vec<&str>)> = map
+        .changes
+        .iter()
+        .map(|change| {
+            let modules = change.modules.keys().map(|at| &*map.modules[*at].path).collect();
+            (describe::map::change(change).0, modules)
+        })
+        .collect();
+    let both = || vec!["src/c.ts", "src/page.ts"];
+    let expected = [
+        ("What isn't committed".to_owned(), vec!["new/d.ts"]),
+        ("Move it".to_owned(), both()),
+        ("First".to_owned(), both()),
+    ];
+    assert_eq!(changes, expected);
+}
+
+#[test]
 fn a_file_with_the_name_of_a_deleted_one_has_its_past_only_when_it_was_brought_back() {
     let world = World::new();
     let dir = world.dir.path().join("Projects/personal/app");

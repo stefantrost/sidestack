@@ -5,7 +5,7 @@ mod architecture;
 
 use jiff::civil::Date;
 use rune::{Color, Cursor, El, LineCap, Path, Shape, canvas_with, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use sidestack_core::describe::insights::{
     self as words, date, day, files, lines, number, percent, spell, split, times,
 };
@@ -14,11 +14,12 @@ use sidestack_core::git::Commit;
 use sidestack_core::insights::{
     CopyPlace, Coupled, Function, History, Insights, Language, MOST, Place, Rewritten, Span, Step,
 };
+use sidestack_core::map::Module;
 use sidestack_core::scope::{COGNITIVE, COMPLEXITIES, LENGTHS, class};
 use sidestack_core::trend::{Change, Measure};
 
 use crate::state::{App, InsightsPage};
-use crate::view::{paragraph, section, small};
+use crate::view::{paragraph, reading, section, small};
 
 /// Lines of a list before the user asks for more.
 const FIRST: usize = 5;
@@ -33,24 +34,46 @@ const BARS: f32 = 96.0;
 
 pub fn page(s: &App, k: &Kit) -> El {
     let Some(page) = &s.insights else { return col() };
-    match &page.read {
-        None => {
-            let note = paragraph("Reading the code…", k.c.text_muted, k);
-            row().items_center().gap(10.0).child(Spinner::new().build(k)).child(note)
-        }
-        Some(Err(why)) => paragraph(&format!("Can't read the code: {why}"), k.c.danger.fg, k),
-        Some(Ok(read)) if read.files == 0 => {
-            paragraph("There is no code here in a language that Sidestack knows.", k.c.text_muted, k)
-        }
-        Some(Ok(read)) => {
-            let body = col().w_full().gap(36.0).children(code(page, read, k));
-            let body = body.children(architecture::parts(page, read, k));
-            match words::history(read) {
-                Ok(history) => body.children(work(page, history, k)),
-                Err(note) => body.child(small(&note, k).key("no-history")),
-            }
-        }
+    reading(&page.read, k, |read| all(page, read, k))
+}
+
+fn all(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
+    if read.files == 0 {
+        return paragraph("There is no code here in a language that Sidestack knows.", k.c.text_muted, k);
     }
+    let body = col().w_full().gap(36.0).children(code(page, read, k));
+    let body = body.children(architecture::parts(page, read, k));
+    match words::history(read) {
+        Ok(history) => body.children(work(page, history, k)),
+        Err(note) => body.child(small(&note, k).key("no-history")),
+    }
+}
+
+/// What is in a module: its files if there are several, its hotspots if it has any, and its functions.
+pub fn inside(page: &InsightsPage, module: &Module, k: &Kit) -> Vec<El> {
+    let mut files = module.files.clone();
+    files.sort_by_key(|(_, lines)| std::cmp::Reverse(*lines));
+    let most = files.first().map_or(0, |(_, lines)| *lines);
+    let files: Vec<Entry> = files
+        .iter()
+        .map(|(path, lines)| Entry { value: number(*lines), ..Entry::file(path, share(*lines, most), k) })
+        .collect();
+    let hot = module.hotspots();
+    let most = hot.first().map_or(0, |(place, changes)| place.function.cognitive * changes);
+    let hot: Vec<Entry> = hot.iter().map(|(place, changes)| hotspot(place, *changes, most, k)).collect();
+    let mut places: Vec<Place> = module.functions.iter().map(|(place, _)| place.clone()).collect();
+    places.sort_by_key(|place| std::cmp::Reverse(place.function.lines));
+    let functions = functions(&places, |f| f.lines, LENGTHS, k);
+    let list = |title: &str, key: &'static str, list: Vec<Entry>, least: usize| {
+        (list.len() >= least)
+            .then(|| section(title, vec![entries(key, list, page, k)], k).key(format!("in-{key}")))
+    };
+    let lists = [
+        list("Files", "map-files", files, 2),
+        list("Hotspots", "map-hotspots", hot, 1),
+        list("Functions", "map-functions", functions, 1),
+    ];
+    lists.into_iter().flatten().collect()
 }
 
 /// What the code tells as it is now.
@@ -223,20 +246,22 @@ fn work(page: &InsightsPage, history: &History, k: &Kit) -> Vec<El> {
 
 fn hotspots(page: &InsightsPage, history: &History, k: &Kit) -> El {
     let hotspots = &history.hotspots;
-    let cost = |(place, changes): &(Place, usize)| place.function.cognitive * changes;
-    let most = hotspots.first().map_or(0, cost);
-    let entries = hotspots.iter().map(|hotspot| {
-        let (place, changes) = hotspot;
-        let entry = Entry::function(place, share(cost(hotspot), most), k.c.danger.icon);
-        let value = format!("{} × {changes}", number(place.function.cognitive));
-        let about = format!("{}\nChanged {} since it was written.", entry.about, times(*changes));
-        Entry { value, about, ..entry }
-    });
+    let most = hotspots.first().map_or(0, |(place, changes)| place.function.cognitive * changes);
+    let entries = hotspots.iter().map(|(place, changes)| hotspot(place, *changes, most, k));
     let about = "Functions that are hard to follow and that one has to follow again and again. The numbers are the \
                  cognitive complexity and how often the function was changed since it was written.";
     let about = if hotspots.is_empty() { "" } else { about };
     let list = self::entries("hotspots", entries.collect(), page, k);
     part("Hotspots", &words::hotspots(history), about, [list], k)
+}
+
+/// `most` is the highest product of the two numbers in the list.
+fn hotspot(place: &Place, changes: usize, most: usize, k: &Kit) -> Entry {
+    let cost = place.function.cognitive * changes;
+    let entry = Entry::function(place, share(cost, most), k.c.danger.icon);
+    let value = format!("{} × {changes}", number(place.function.cognitive));
+    let about = format!("{}\nChanged {} since it was written.", entry.about, times(changes));
+    Entry { value, about, ..entry }
 }
 
 fn rewritten(page: &InsightsPage, rewritten: &[Rewritten], k: &Kit) -> El {

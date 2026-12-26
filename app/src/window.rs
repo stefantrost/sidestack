@@ -62,11 +62,16 @@ fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         let top = top.map(|top| top.pb(12.0));
         return col().key("terminal").w_full().h_full().children(top).child(terminal_view::view(s));
     }
-    let content = tabs::content(s, facts, &tab, k).w_full().max_w(WIDTH).padding(24.0);
+    let content = fitted(tabs::content(s, facts, &tab, k).w_full(), &tab).padding(24.0);
     let content = k.scroll_bar(viewport(page_key(s, facts, &tab)).child(content));
     let content = col().key("tab").w_full().grow(1.0).min_h(0.0).child(content);
     let page = col().w_full().h_full().children(top).child(content);
     if s.split_is_open() { beside_terminal(s, page, k) } else { page }
+}
+
+/// Text as wide as it can be read well. A picture takes all the room there is.
+fn fitted(content: El, tab: &Tab) -> El {
+    if *tab == Tab::Map { content } else { content.max_w(WIDTH) }
 }
 
 /// `page` with the terminal in a split.

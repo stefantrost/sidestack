@@ -1,7 +1,9 @@
 //! What the pages are made of. The window that they are in is in [`crate::window`].
 
-use rune::{Color, El, ScrollSpec, col, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Markdown, MissingImage, watch_scroll_viewport};
+use rune::{Color, El, ScrollSpec, col, row, text};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, Kit, Markdown, MissingImage, Spinner, watch_scroll_viewport,
+};
 use sidestack_core::Facts;
 
 use crate::state::{App, Tab, can_follow};
@@ -16,11 +18,14 @@ pub fn button(label: &str, variant: ButtonVariant, press: fn(&mut App), k: &Kit)
 }
 
 /// Key of what scrolls. By project and tab, so that each one starts at the top, like the details of a
-/// session.
+/// session and each picture of the code.
 pub fn page_key(s: &App, facts: &Facts, tab: &Tab) -> String {
     let project = facts.project.key();
     if let Some(details) = s.details.as_ref().filter(|_| *tab == Tab::History) {
         return format!("page/{project}/{}", details.headline);
+    }
+    if let Some(page) = s.insights.as_ref().filter(|_| *tab == Tab::Map) {
+        return format!("page/{project}/map/{}", page.map.scope.key());
     }
     format!("page/{project}/{}", tab.id())
 }
@@ -34,6 +39,18 @@ pub fn viewport(key: String) -> El {
 pub fn section(title: &str, content: Vec<El>, k: &Kit) -> El {
     let title = text(title.to_owned()).font(k.ty.body_medium).color(k.c.text_base).role("heading");
     col().w_full().gap(8.0).child(title).children(content)
+}
+
+/// What was read of the code, or a note until it was, or when it can't be.
+pub fn reading<T>(read: &Option<Result<T, String>>, k: &Kit, show: impl FnOnce(&T) -> El) -> El {
+    match read {
+        Some(Ok(read)) => show(read),
+        Some(Err(why)) => paragraph(&format!("Can't read the code: {why}"), k.c.danger.fg, k),
+        None => {
+            let note = paragraph("Reading the code…", k.c.text_muted, k);
+            row().items_center().gap(10.0).child(Spinner::new().build(k)).child(note)
+        }
+    }
 }
 
 /// The text of a file, or a part of it. `path` is the file's in the project.

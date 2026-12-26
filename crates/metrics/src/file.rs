@@ -6,6 +6,7 @@ use std::ops::Range;
 use anyhow::{Context, Result};
 use tree_sitter::{Node, Parser, Tree, TreeCursor};
 
+use crate::about::about;
 use crate::cognitive::{Cost, costs};
 use crate::ignored::ignored;
 use crate::language::{Syntax, is_test, language};
@@ -20,6 +21,8 @@ pub struct File {
     pub language: &'static str,
     /// Whether its functions are known. If not, its comments count as code.
     pub is_parsed: bool,
+    /// The first sentence of the comment at its top. Empty without one, and in languages that have no place for it.
+    pub about: String,
     /// All of its lines, which is what git counts.
     pub length: usize,
     /// Lines of code, without empty ones, comments and tests.
@@ -72,6 +75,7 @@ pub fn read(path: &str, text: &str) -> Result<Option<File>> {
         path: path.into(),
         language: language.name,
         is_parsed: language.syntax.is_some(),
+        about: about(language.name, text),
         length: text.lines().count(),
         ..File::default()
     };

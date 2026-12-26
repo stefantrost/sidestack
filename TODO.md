@@ -116,6 +116,13 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       `format!("{}", rune::x())` in `crates/core` passes `sidestack gate`, tried on 2026-12-26 in a copy. `rust` in
       `crates/metrics/src/uses.rs` looks for paths, and tree-sitter has only single words inside of a macro. Nothing in this
       project is hidden that way: a script that looks at the text found as many links.
+- [ ] Finish or drop the split of `crates/metrics/src/uses.rs` by language
+      It was begun on 2026-12-26 and is in `git stash`, together with an example `probe`. The files are written, but `uses.rs`
+      doesn't use them yet.
+- [ ] Follow a command or a request through the code, as the page Flows of `code-viz` does
+      Needs to know which function calls which. `crates/metrics` only knows what files take from each other.
+      Question: should that come over from `code-viz` into `crates/metrics`, about 2,000 lines for Rust, Go, Python and TypeScript?
+- [ ] Show a commit in the Map tab from its page in History
 
 ## To try
 
@@ -123,6 +130,7 @@ Only the user can do these.
 
 - [ ] The tabs of a project, above all Plan: is anything missing or in the way?
 - [ ] The Insights tab: which parts tell you something, and which can go?
+- [ ] The Map tab: can you tell from it what a project is made of, and what a change can reach? What is missing?
 - [ ] The top bar: are the icons clear without pointing at them?
 - [ ] The Project menu in the menu bar and its keys: ⌘↩, ⌘E, ⌘T and ⇧⌘R. Also with the window closed, which should come back
 - [ ] The terminal with a real agent for a day, and through an update of Sidestack
