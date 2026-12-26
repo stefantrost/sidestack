@@ -1,10 +1,10 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::thread;
+use std::{env, thread};
 
 use anyhow::{Context, Result, bail, ensure};
 use jiff::Timestamp;
@@ -296,7 +296,7 @@ pub fn versions(dir: &Path, time: Timestamp) -> Result<Vec<Version>> {
     log.split('\u{1e}').skip(1).map(version).collect()
 }
 
-/// A file in a commit.
+/// A file in a commit, or in the next one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Blob {
     /// Git's name for its content.
@@ -308,7 +308,29 @@ pub struct Blob {
 
 /// All files of a commit. Links aren't any.
 pub fn tree(dir: &Path, commit: &str) -> Result<Vec<Blob>> {
-    let list = run(dir, &["ls-tree", "-r", "-l", "-z", commit])?;
+    Ok(blobs(&run(dir, &["ls-tree", "-r", "-l", "-z", commit])?))
+}
+
+/// All files as the next commit will have them, whatever is on disk.
+pub fn staged(dir: &Path) -> Result<Vec<Blob>> {
+    // As `ls-tree` prints them.
+    let format = "--format=%(objectmode) %(objecttype) %(objectname) %(objectsize)\t%(path)";
+    let mut git = command(dir, &["ls-files", "-z", format]);
+    // `git commit -a` and `git commit FILE` don't use the usual list. For a hook, git says which one. Its path begins
+    // where the hook runs.
+    if let Some(index) = env::var_os("GIT_INDEX_FILE") {
+        git.env("GIT_INDEX_FILE", path::absolute(index)?);
+    }
+    Ok(blobs(&output(git, "ls-files")?))
+}
+
+/// The commits that the next one follows: the last one, and while merging, that of the other branch.
+pub fn parents(dir: &Path) -> Vec<&'static str> {
+    let exists = |name: &&str| run(dir, &["rev-parse", "--quiet", "--verify", name]).is_ok();
+    ["HEAD", "MERGE_HEAD"].into_iter().filter(exists).collect()
+}
+
+fn blobs(list: &str) -> Vec<Blob> {
     let blob = |line: &str| {
         let (about, path) = line.split_once('\t')?;
         let mut about = about.split_ascii_whitespace();
@@ -316,7 +338,7 @@ pub fn tree(dir: &Path, commit: &str) -> Result<Vec<Blob>> {
         let (hash, size) = (about.nth(1)?, about.next()?);
         is_file.then_some(Blob { hash: hash.into(), size: size.parse().ok()?, path: path.into() })
     };
-    Ok(list.split('\0').filter_map(blob).collect())
+    list.split('\0').filter_map(blob).collect()
 }
 
 /// The contents with these names, in the same order. `None` for what isn't text.
@@ -505,19 +527,30 @@ pub fn files(dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(list.split('\0').filter(|path| !path.is_empty()).map(PathBuf::from).collect())
 }
 
-/// A Mac without Apple's developer tools has a `git` too, but that one only opens a window that offers
-/// to install them, at every call.
 pub fn is_installed() -> bool {
     static KNOWN: Mutex<bool> = Mutex::new(false);
     let Ok(mut known) = KNOWN.lock() else { return true };
     if !*known {
-        let tools = || Command::new("xcode-select").arg("-p").output().is_ok_and(|out| out.status.success());
-        *known = match programs::find("git") {
-            Some(git) if cfg!(target_os = "macos") && git == Path::new("/usr/bin/git") => tools(),
-            git => git.is_some(),
-        };
+        *known = programs::find("git").is_some_and(|git| is_real(&git));
     }
     *known
+}
+
+/// A Mac without Apple's developer tools has a `git` too, but that one only opens a window that offers
+/// to install them, at every call.
+fn is_real(git: &Path) -> bool {
+    let has_tools = || Command::new("xcode-select").arg("-p").output().is_ok_and(|out| out.status.success());
+    !cfg!(target_os = "macos") || git != Path::new("/usr/bin/git") || has_tools()
+}
+
+/// Every git on this computer with its version, such as `2.54.0`. Which one a program runs is up to its search path.
+pub(crate) fn installed() -> Vec<(PathBuf, String)> {
+    let all = programs::find_all("git").into_iter().filter(|git| is_real(git));
+    let version = |git: PathBuf| {
+        let about = programs::run(Command::new(&git).arg("version")).ok()?;
+        Some((git, about.split_whitespace().nth(2)?.to_owned()))
+    };
+    all.filter_map(version).collect()
 }
 
 fn parse_time(seconds: &str) -> Result<Timestamp> {
@@ -590,10 +623,15 @@ fn command(dir: &Path, args: &[&str]) -> Command {
 }
 
 fn run(dir: &Path, args: &[&str]) -> Result<String> {
-    let out = command(dir, args).output().context("can't run git")?;
+    output(command(dir, args), args[0])
+}
+
+/// What `git` prints. `name` is that of its subcommand.
+fn output(mut git: Command, name: &str) -> Result<String> {
+    let out = git.output().context("can't run git")?;
     if !out.status.success() {
         let error = String::from_utf8_lossy(&out.stderr);
-        bail!("git {} failed: {}", args[0], text::clean(error.trim()));
+        bail!("git {name} failed: {}", text::clean(error.trim()));
     }
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }

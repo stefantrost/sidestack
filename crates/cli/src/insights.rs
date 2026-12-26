@@ -9,9 +9,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use sidestack_core::describe::count;
 use sidestack_core::describe::insights::{self as words, files, lines, number, spell, times};
+use sidestack_core::gate::{Gate, MAX_COGNITIVE, MAX_COMPLEXITY, MAX_LINES};
 use sidestack_core::insights::{
-    Copied, CopyPlace, Coupled, Function, History, Insights, MAX_COGNITIVE, MAX_COMPLEXITY, MAX_LINES, MOST,
-    Past, Place, Single,
+    Copied, CopyPlace, Coupled, Function, History, Insights, MOST, Past, Place, Single,
 };
 use sidestack_core::scope::{COGNITIVE, COMPLEXITIES, LENGTHS, class};
 use sidestack_core::trend::Measure;
@@ -90,10 +90,38 @@ pub fn gate(sidestack: &Sidestack) -> Result<String> {
              other than at the last commit.\n"
         ));
     }
-    let mut failed = architecture::failed(&gate);
+    let have = if gate.over.len() == 1 { "has" } else { "have" };
+    let conclusion = format!("{} of the {all} functions {have} {limits}:", number(gate.over.len()));
+    bail!("{}", refused(&gate, conclusion).trim_end())
+}
+
+/// What [`gate`] says about the next commit, for git to ask before it makes one. Only what gets worse holds it back.
+/// What can't be measured doesn't: nobody's work should wait for Sidestack.
+pub fn gate_commit() -> Result<String> {
+    let measured = Sidestack::load().and_then(|sidestack| sidestack.gate_commit(&here()?));
+    let gate = match measured {
+        Ok(Some(gate)) if !gate.is_passed() => gate,
+        Ok(_) => return Ok(String::new()),
+        Err(e) => {
+            eprintln!("sidestack: this commit isn't checked: {e:#}");
+            return Ok(String::new());
+        }
+    };
+    let conclusion = format!(
+        "Functions that are new or got worse, and have more than {MAX_LINES} lines, a complexity above \
+         {MAX_COMPLEXITY} or a cognitive complexity above {MAX_COGNITIVE}:"
+    );
+    bail!(
+        "this commit would make the code worse. Fix that instead of skipping the check.\n{}\
+         Sidestack checks each commit in your projects. Its settings have a switch for that.",
+        refused(&gate, conclusion)
+    )
+}
+
+/// All that is wrong, each part with its places. `conclusion` is about the functions.
+fn refused(gate: &Gate, conclusion: String) -> String {
+    let mut failed = architecture::failed(gate);
     if !gate.over.is_empty() {
-        let have = if gate.over.len() == 1 { "has" } else { "have" };
-        let conclusion = format!("{} of the {all} functions {have} {limits}:", number(gate.over.len()));
         failed.insert(0, (conclusion, gate.over.iter().map(place).collect()));
     }
     let mut out = String::new();
@@ -103,7 +131,7 @@ pub fn gate(sidestack: &Sidestack) -> Result<String> {
             let _ = writeln!(out, "{} more.", number(places.len() - MOST));
         }
     }
-    bail!("{}", out.trim_end())
+    out
 }
 
 /// The file or folder that is meant, and its project. The paths printed here work in any folder of the project.

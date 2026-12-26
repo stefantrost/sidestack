@@ -3,7 +3,8 @@
 use sidestack_core::architecture::{Architecture, Breach, Link, Module, Modules};
 use sidestack_core::describe::architecture as words;
 use sidestack_core::describe::insights::percent;
-use sidestack_core::insights::{Gate, Insights, MOST, Pair};
+use sidestack_core::gate::Gate;
+use sidestack_core::insights::{Insights, MOST, Pair};
 use sidestack_core::trend::Measure;
 
 use super::{Part, share_of_changes, with_trend};

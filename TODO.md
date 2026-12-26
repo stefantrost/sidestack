@@ -123,13 +123,14 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       Needs to know which function calls which. `crates/metrics` only knows what files take from each other.
       Question: should that come over from `code-viz` into `crates/metrics`, about 2,000 lines for Rust, Go, Python and TypeScript?
 - [ ] Show a commit in the Map tab from its page in History
-- [ ] Have git run the gate before each commit in the user's projects
+- [x] Have git run the gate before each commit in the user's projects
       Nothing runs it now. Since 2.54, git takes hooks from its config: one entry for the user's folders in `~/.gitconfig`, tried on
       2026-12-26. It ran next to a project's own hook, and not outside of the folders. First needed: fail only for functions that
       are new above a limit or got worse, as all six other projects have old ones, up to 156. Measure what is staged, not what is
       on disk. Let commits pass when Sidestack is gone, and say so when git is too old.
       Question: on by default for new users, with a switch on the welcome page and in the settings, and off for those who have
       Sidestack already? Suggested: yes.
+      Answer: yes, and turn it on for me, too.
 
 ## To try
 

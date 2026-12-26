@@ -103,6 +103,7 @@ impl App {
                     self.tick_ticket(idea);
                 }
                 self.arranging.created = Some(key);
+                self.look_at_commit_check();
                 self.scan();
             }
             Err(e) => new.problem = Some(format!("{e:#}")),

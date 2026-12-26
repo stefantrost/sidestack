@@ -37,6 +37,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   exactly these parts, but hasn't seen them yet.
 - Since 2026-12-26, a tab Map draws how the code is divided, where work piles up and how far a change goes (decision 58,
   milestone 14). It is a first version, and the user hasn't seen it yet.
+- Since 2026-12-26, git runs the gate before each commit in the user's projects (decision 60). It is on for the user, too. No agent
+  has met it in real work yet: look whether they make the code simpler, or cut it in pieces that say nothing.
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
   user asked for the map first.
 - Since 2026-12-26, no modules in `app` or `crates/core` need each other anymore (decision 57). Only two in `crates/metrics` do.
@@ -484,6 +486,7 @@ After this, the user knows which code of a project is worth cleaning up before g
 - [x] Modules: dependency loops, rules from `AGENTS.md`, links in and out, propagation cost, and which change together
 - [x] `sidestack gate` fails for broken rules, and when more modules are in loops than at the last commit
 - [x] `sidestack gate` fails above 30 lines, and for code that is hard to follow
+- [x] Git runs the gate before each commit, with a switch in the settings and on the welcome page
 - [ ] The user finds the page useful, and says which parts to keep
 
 Done when: the user cleaned something up because of this page.
@@ -495,6 +498,8 @@ and which files count.
 `crates/cli/src/insights.rs` prints it. The sentences of both are in `crates/core/src/describe/insights.rs`. What is about modules
 has a file `architecture.rs` in each of these places. In `crates/metrics`, `uses.rs` reads what a file takes from elsewhere,
 `resolve.rs` finds which file that is, `modules.rs` puts files together, and `links.rs` checks rules.
+In `crates/core`, `gate.rs` is the gate, `hook.rs` changes git's config, and `blobs.rs` reads code from git without checking it out.
+`crates/cli/tests/commits.rs` makes real commits.
 
 Found out (2026-12-25), on the user's projects:
 

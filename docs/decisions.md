@@ -495,3 +495,25 @@ much, and wanted the lower limit unless there is evidence that functions of up t
   of 15 is SonarQube's, not theirs.
 
 59 functions here were over and have been split. Most were pages of the window, long but simple.
+
+## 60. Git runs the gate before each commit, by a hook in the user's git config (user, details by agent, 2026-12-26)
+Nothing ran the gate unless somebody thought of it. Now a switch has git do it in all of the user's projects. It is on for new users,
+who see it on the welcome page before it does anything, and off for those who had Sidestack before. The user turned it on.
+
+- Since version 2.54, git takes hooks from its config, next to those of a project. So nothing is written to projects (decision 2).
+  `~/.gitconfig` gets one `include.path`. The rest is in two files in the data folder: one names the user's folders, so that employer
+  projects are left alone (decision 3), and one has the hook.
+- How things stand is read from git's config and not kept in Sidestack's own, or the two could disagree.
+- `sidestack gate --staged` compares with the last commit, and in a merge with both. A function fails when it is new over a limit, or
+  further over one than before. One that was moved or renamed isn't new. The user's other projects have 363 old ones, up to 156 in
+  one: with those, no commit would get through. For broken rules and loops it is the same. Plain `sidestack gate` stays strict.
+- It reads what is staged from git and not from disk, as the two can differ. With `git commit FILE`, git names another list of files in
+  `GIT_INDEX_FILE`.
+- When in doubt, a commit goes through: without the command, after a crash, with a broken config. Only exit code 1 holds it back.
+- The hook keeps its command as long as that is there. Otherwise, each trial version that is started would take over.
+
+Not chosen:
+
+- `core.hooksPath` in the user's config: it would turn off the hooks that projects have.
+- A file in each project's `.git/hooks`: that writes to projects, misses new ones, and collides with hooks that are there.
+- Only telling agents: they forget, and it leaves out everybody else. The rules for agents say not to skip the check.

@@ -1,6 +1,7 @@
 //! What the app does outside its windows. Tests replace it.
 
-use std::path::Path;
+use std::env;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result, ensure};
@@ -19,6 +20,8 @@ pub struct Outside {
     pub tools: fn() -> Vec<Tool>,
     /// What to tell the user about other programs that aren't.
     pub missing: fn() -> Vec<&'static str>,
+    /// Where this version's `sidestack` command is, for git to run it.
+    pub command: fn() -> Result<PathBuf>,
     /// Opens a folder in the tmux session of a project and runs a command there. Returns the session.
     pub open: fn(&str, &Path, Option<&str>) -> Result<String>,
     /// What to run to show a tmux session, as words.
@@ -38,6 +41,7 @@ impl Outside {
         Outside {
             tools: terminals::agents_installed,
             missing: terminals::missing,
+            command: || Ok(env::current_exe()?.with_file_name("sidestack")),
             open: tmux::open,
             attach: tmux::attach,
             agents: Sidestack::agents,

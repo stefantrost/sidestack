@@ -1,5 +1,6 @@
 //! The window's state. Everything slow runs in the background and reports back as [`News`].
 
+mod checking;
 mod commit;
 mod map;
 mod menus;
@@ -36,7 +37,8 @@ use crate::placement;
 use crate::split::{self, Split};
 use crate::terminal::{Screen, Size};
 
-use news::{Mail, Outbox, Underway};
+use checking::Checking;
+use news::{Mail, Outbox, Setting, Underway};
 use projects::Arranging;
 use reminders::Remind;
 use tickets::Planning;
@@ -105,6 +107,7 @@ pub struct App {
     pub placement: Option<WindowPlacement>,
     /// Whether the app starts at login. `None` until known.
     pub login: Option<LoginItemStatus>,
+    pub checking: Checking,
     /// The icon in the top bar and the menu it shows. `None` in tests.
     tray: Option<(Tray, Vec<TrayItem>)>,
     /// What the menu bar was made for.
@@ -181,7 +184,9 @@ impl App {
     pub fn start(&mut self, waker: Waker) {
         self.mail.outbox.waker = Some(waker);
         self.scan();
-        self.background("check login items", || Some(News::Login(Ok(login_item::status()))));
+        let login = || Some(News::Setting(Setting::Login(Ok(login_item::status()))));
+        self.background("check login items", login);
+        self.look_at_commit_check();
         if self.can_notify() {
             if self.reminders.is_new() {
                 self.restart_reminders();
@@ -208,6 +213,9 @@ impl App {
     pub fn finish_welcome(&mut self) {
         self.welcome = false;
         self.select_first();
+        if self.checking.is_wanted() {
+            self.check_commits(true);
+        }
     }
 
     /// The folder that `text` stands for in the config.
@@ -231,6 +239,7 @@ impl App {
             }
         }
         self.check_notifications();
+        self.look_at_commit_check();
     }
 
     /// Saves `changes` to the config file and applies them.
@@ -245,6 +254,7 @@ impl App {
                 if rescheduled {
                     self.restart_reminders();
                 }
+                self.look_at_commit_check();
                 self.scan();
             }
             Err(e) => self.settings_problem = Some(format!("Can't save this change: {e:#}")),
@@ -258,7 +268,8 @@ impl App {
 
     pub fn toggle_login(&mut self) {
         let enable = !self.login.is_some_and(LoginItemStatus::is_enabled);
-        self.background("change login items", move || Some(News::Login(login_item::set_enabled(enable))));
+        let change = move || Some(News::Setting(Setting::Login(login_item::set_enabled(enable))));
+        self.background("change login items", change);
     }
 
     fn take_login(&mut self, result: Result<LoginItemStatus, LoginItemError>) {

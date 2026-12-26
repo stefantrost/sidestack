@@ -30,6 +30,7 @@ pub fn page(s: &App, config: &Config, top: El, k: &Kit, layer: &mut Vec<El>) -> 
     }
     body = body
         .child(settings::folders(s, config, k))
+        .children(s.checking.is_known().then(|| settings::commits(s, s.checking.is_wanted(), k)))
         .child(settings::readmes(s, config, k, layer))
         .child(row().child(done));
     let content =

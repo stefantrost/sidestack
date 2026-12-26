@@ -1,6 +1,7 @@
 //! Which modules of a project use which, and what of that is off limits. Why it is measured this way is in
 //! `docs/decisions.md`, number 56.
 
+use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -78,25 +79,54 @@ pub(crate) struct Before {
     in_loops: HashSet<String>,
     /// Boundaries passed: the file, and what it uses.
     passed: HashSet<(String, String)>,
+    /// The same for rules that were broken.
+    broken: HashSet<(String, String)>,
 }
 
 impl Before {
-    pub(crate) fn new(files: &[&File], manifests: &[&Manifest]) -> Before {
+    /// `rules` are those that may stay broken where they are.
+    pub(crate) fn new<F, M>(files: &[F], manifests: &[M], rules: &[Rule]) -> Before
+    where
+        F: Borrow<File>,
+        M: Borrow<Manifest>,
+    {
         let links = code_metrics::links(files, manifests);
         let modules = links.modules();
         let in_loops: HashSet<String> =
             modules.loops.iter().flatten().map(|at| modules.all[*at].path.clone()).collect();
-        let passed = links.breaches(&[]).into_iter().map(|breach| (breach.file, breach.what)).collect();
-        Before { looped: in_loops.len(), in_loops, passed }
+        let (broken, passed): (Vec<_>, Vec<_>) =
+            links.breaches(&plain(rules)).into_iter().partition(is_of_rule);
+        let places = |breaches: Vec<Breach>| breaches.into_iter().map(|b| (b.file, b.what)).collect();
+        Before { looped: in_loops.len(), in_loops, passed: places(passed), broken: places(broken) }
+    }
+
+    /// Adds how it was in another commit. A merge has two before it.
+    pub(crate) fn add(&mut self, other: Before) {
+        self.looped = self.looped.max(other.looped);
+        self.in_loops.extend(other.in_loops);
+        self.passed.extend(other.passed);
+        self.broken.extend(other.broken);
     }
 }
 
+fn is_of_rule(breach: &Breach) -> bool {
+    matches!(breach.against, Against::Rule(_))
+}
+
+fn plain(rules: &[Rule]) -> Vec<code_metrics::Rule> {
+    rules.iter().map(|rule| rule.rule.clone()).collect()
+}
+
 impl Architecture {
-    pub(crate) fn new(files: &[File], manifests: &[Manifest], docs: &[Doc]) -> Architecture {
+    pub(crate) fn new<F, M>(files: &[F], manifests: &[M], docs: &[Doc]) -> Architecture
+    where
+        F: Borrow<File>,
+        M: Borrow<Manifest>,
+    {
         let links = code_metrics::links(files, manifests);
         let mut rules = rules(docs);
         rules.iter_mut().for_each(|rule| rule.has_code = links.has(&rule.rule.from));
-        let breaches = links.breaches(&rules.iter().map(|rule| rule.rule.clone()).collect::<Vec<_>>());
+        let breaches = links.breaches(&plain(&rules));
         Architecture { modules: links.modules(), rules, breaches }
     }
 
@@ -133,18 +163,17 @@ impl Architecture {
         loops.iter().filter(|group| group.iter().any(is_new)).cloned().collect()
     }
 
-    /// All places where a rule is broken, and boundaries passed that weren't at the last commit, if there are more
-    /// than then.
+    /// Places where a rule is broken that weren't there at the last commit, if there are more than then. The same for
+    /// boundaries passed.
     pub(crate) fn new_breaches(&self, before: &Before) -> Vec<Breach> {
-        let passed = self.breaches.iter().filter(|breach| matches!(breach.against, Against::Boundary(_)));
-        let is_worse = passed.count() > before.passed.len();
-        let counts = |breach: &&Breach| match breach.against {
-            Against::Rule(_) => true,
-            Against::Boundary(_) => {
-                is_worse && !before.passed.contains(&(breach.file.clone(), breach.what.clone()))
-            }
+        let broken = self.breaches.iter().filter(|breach| is_of_rule(breach)).count();
+        let passed = self.breaches.len() - broken;
+        let is_new = |breach: &&Breach| {
+            let (count, known) =
+                if is_of_rule(breach) { (broken, &before.broken) } else { (passed, &before.passed) };
+            count > known.len() && !known.contains(&(breach.file.clone(), breach.what.clone()))
         };
-        self.breaches.iter().filter(counts).cloned().collect()
+        self.breaches.iter().filter(is_new).cloned().collect()
     }
 }
 
@@ -202,7 +231,7 @@ mod tests {
     use super::*;
 
     fn read(files: &[(&str, &str)]) -> Architecture {
-        Architecture::new(&code(files), &[], &[])
+        Architecture::new::<_, Manifest>(&code(files), &[], &[])
     }
 
     fn code(files: &[(&str, &str)]) -> Vec<File> {
@@ -210,7 +239,7 @@ mod tests {
     }
 
     fn before(files: &[(&str, &str)]) -> Before {
-        Before::new(&code(files).iter().collect::<Vec<_>>(), &[])
+        Before::new::<_, Manifest>(&code(files), &[], &[])
     }
 
     #[test]

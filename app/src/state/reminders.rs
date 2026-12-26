@@ -6,6 +6,7 @@ use std::time::Duration;
 use jiff::{Timestamp, ZonedDateTime};
 use sidestack_core::reminder;
 
+use super::news::Setting;
 use super::{App, News};
 
 /// How often to check whether the weekly reminder is due.
@@ -25,7 +26,7 @@ impl App {
     pub(super) fn check_notifications(&self) {
         let outbox = self.mail.outbox.clone();
         rune_notify::permission(move |permission| {
-            outbox.send(News::Notifications(permission));
+            outbox.send(News::Setting(Setting::Notifications(permission)));
         });
     }
 

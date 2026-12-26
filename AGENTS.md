@@ -45,7 +45,7 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 
 ## Rules
 
-- Write to a user's project only when they click: `TODO.md`, a missing README, or a new folder. Own data: `config::data_dir`.
+- Write only to `config::data_dir`, and when the user clicks: a project's `TODO.md`, a missing README, a new folder, `~/.gitconfig`.
 - Never open sessions or files outside the configured folders. The user's employer projects sit next to them.
 - Project data leaves the computer only when `llm.allow_remote` is set, and only when the user asks for a README.
 - What Sidestack says about a project comes from code, never from the LLM. That one only writes a missing README.
@@ -55,5 +55,5 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 ## Ask first
 
 - "Write a README" in the app sends the user's data to Claude and uses up their limit. Test with a stand-in, as the tests do.
-- Changing login items or notifications.
+- Changing login items, notifications or the user's git config.
 - Pushing, also a tag, which publishes a release. Adding a remote, or updating Rune.

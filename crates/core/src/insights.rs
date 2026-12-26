@@ -13,20 +13,16 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use regex::Regex;
 
-use crate::architecture::{Architecture, Before, Breach, Modules, Shape};
+use crate::architecture::{Architecture, Modules, Shape};
 use crate::facts::Facts;
 use crate::git::{self, Commit, Fate, Touched};
 use crate::parallel;
-use crate::scope::{CHANGES, COGNITIVE, COMPLEXITIES, LARGE, LENGTHS, is_code, is_manifest, since};
+use crate::scope::{CHANGES, COGNITIVE, LARGE, is_code, is_manifest, since};
 use crate::trend::{self, Earlier, Measure, Numbers, Trend};
 
 use code_metrics::Manifest;
 pub use code_metrics::{File, Function, Spot};
 
-/// The most lines and the highest complexities that pass the [`gate`]. Above them, a function gets yellow.
-pub const MAX_LINES: usize = LENGTHS[1];
-pub const MAX_COMPLEXITY: usize = COMPLEXITIES[1];
-pub const MAX_COGNITIVE: usize = COGNITIVE[1];
 /// A commit that changes more files is about something else, such as a new formatting.
 pub const BULK: usize = 30;
 /// How often two files or modules have to change together, compared to how often they change.
@@ -251,54 +247,6 @@ pub fn read_file(facts: &Facts, path: &str) -> Result<Option<Single>> {
     Ok(Some(single))
 }
 
-/// Whether the functions of a project are small enough, and its architecture is no worse than at the last commit.
-pub struct Gate {
-    /// How many functions there are.
-    pub functions: usize,
-    /// Those above [`MAX_LINES`], [`MAX_COMPLEXITY`] or [`MAX_COGNITIVE`], the furthest first.
-    pub over: Vec<Place>,
-    pub architecture: Architecture,
-    /// Loops with modules that weren't in one at the last commit, by their places. Empty when there are no more in
-    /// loops than then.
-    pub loops: Vec<Vec<usize>>,
-    /// Where a rule is broken, and new places that pass a boundary.
-    pub breaches: Vec<Breach>,
-}
-
-impl Gate {
-    pub fn is_passed(&self) -> bool {
-        self.over.is_empty() && self.loops.is_empty() && self.breaches.is_empty()
-    }
-}
-
-/// Measures the code as it is now. Of the history, only the last commit counts.
-pub fn gate(facts: &Facts) -> Result<Gate> {
-    let Code { files, manifests } = code(facts)?;
-    let architecture = Architecture::new(&files, &manifests, &facts.docs);
-    // Without changes, it can't be worse than at the last commit.
-    let is_same = facts.git.as_ref().is_some_and(|git| git.changed.is_empty() && !git.commits.is_empty());
-    let before = match is_same {
-        true => Before::new(&files.iter().collect::<Vec<_>>(), &manifests.iter().collect::<Vec<_>>()),
-        false => trend::at_last_commit(facts, Before::new)?.unwrap_or_default(),
-    };
-    let (loops, breaches) = (architecture.new_loops(&before), architecture.new_breaches(&before));
-    let functions = files.iter().map(|file| file.functions.len()).sum();
-    Ok(Gate { functions, over: over(&files), architecture, loops, breaches })
-}
-
-/// See [`Gate::over`].
-fn over(files: &[File]) -> Vec<Place> {
-    // Above 1 for one that is over a limit.
-    let share = |f: &Function| {
-        let shares = [(f.lines, MAX_LINES), (f.complexity, MAX_COMPLEXITY), (f.cognitive, MAX_COGNITIVE)];
-        shares.into_iter().map(|(value, limit)| value as f32 / limit as f32).fold(0.0, f32::max)
-    };
-    let all = files.iter().flat_map(|file| file.functions.iter().map(move |f| (file, f, share(f))));
-    let mut over: Vec<_> = all.filter(|(.., share)| *share > 1.0).collect();
-    over.sort_by(|(.., a), (.., b)| b.total_cmp(a));
-    over.into_iter().map(|(file, function, _)| place(file, function)).collect()
-}
-
 /// The code of the project as it is now.
 pub(crate) struct Code {
     pub(crate) files: Vec<File>,
@@ -334,7 +282,7 @@ pub(crate) fn sources(facts: &Facts) -> Result<Sources> {
 }
 
 /// The files with code, in the order git lists them, and those that name packages.
-fn code(facts: &Facts) -> Result<Code> {
+pub(crate) fn code(facts: &Facts) -> Result<Code> {
     let paths = facts.files()?;
     // One with control characters can't be opened from here: see `docs::file`.
     let names = paths.iter().filter_map(|path| path.to_str()).filter(|name| !name.contains(char::is_control));

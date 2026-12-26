@@ -160,6 +160,7 @@ mod tests {
     const RECORD: Outside = Outside {
         tools: || vec![Tool::Omp, Tool::Hermes],
         missing: Vec::new,
+        command: || Ok("/bin/echo".into()),
         open: |_, dir, command| record(dir, command),
         // The user's own tmux stays out of this.
         attach: |_| vec!["/bin/cat".into()],
@@ -189,10 +190,15 @@ mod tests {
     impl Window {
         /// A window on two projects, whose missing README comes from the shell script `claude`.
         fn open(claude: &str, outside: Outside) -> Window {
-            Window::with(outside, claude, app)
+            Window::with(outside, claude, (1040.0, 680.0), app)
         }
 
-        fn with(outside: Outside, claude: &str, app: impl Fn(App) -> rune::App<App>) -> Window {
+        fn with(
+            outside: Outside,
+            claude: &str,
+            size: (f32, f32),
+            app: impl Fn(App) -> rune::App<App>,
+        ) -> Window {
             let home = tempfile::tempdir().unwrap();
             let write = |path: &str, text: &str| {
                 let file = home.path().join(path);
@@ -210,7 +216,7 @@ mod tests {
             let config = Config::load(&write(".config/sidestack/config.json", &config)).unwrap();
             let sidestack = Sidestack::new(config, home.path().into(), home.path().join("data"));
             let env = Env { system_dark: true, scale: 2.0 };
-            let rt = app(App::new(Ok(sidestack), outside)).headless_runtime((1040.0, 680.0), env);
+            let rt = app(App::new(Ok(sidestack), outside)).headless_runtime(size, env);
             let mut window = Window { home, rt };
             window.until("the first scan", |s| s.projects.is_some());
             window
@@ -403,8 +409,8 @@ mod tests {
         assert!(window.shows("Half done"));
     }
 
-    #[test]
-    fn the_first_start_asks_where_the_projects_are() {
+    /// The window as it is before the user has said where their projects are.
+    fn first_start() -> Window {
         let mut window = Window::open(REPLY, RECORD);
         let home = window.home.path().to_owned();
         fs::remove_file(home.join(".config/sidestack/config.json")).unwrap();
@@ -412,14 +418,84 @@ mod tests {
         let outside = Outside { missing: || vec!["There is no tmux."], ..RECORD };
         let env = Env { system_dark: true, scale: 2.0 };
         window.rt = app(App::new(Ok(sidestack), outside)).headless_runtime((1040.0, 680.0), env);
-        window.until("the first scan", |s| s.projects.is_some());
+        window.until("the first scan", |s| s.projects.is_some() && s.checking.is_known());
+        window
+    }
+
+    /// Chooses the folder `personal` on the welcome page.
+    fn choose_a_folder(window: &mut Window) {
+        window.click("add-folder");
+        let folder = window.home.path().join("Projects/personal");
+        window.rt.resolve_file_dialog_files(Some(vec![folder])).unwrap();
+        window.until("the project", |s| s.projects.as_ref().is_some_and(|p| p.len() == 1));
+    }
+
+    /// Whether the user's git config leads to the hook.
+    fn has_hook(window: &Window) -> bool {
+        let config = fs::read_to_string(window.home.path().join(".gitconfig")).unwrap_or_default();
+        config.contains("path = ~/data/commit-check.gitconfig")
+    }
+
+    #[test]
+    fn commits_are_checked_from_the_first_start_unless_the_user_declines() {
+        for declines in [false, true] {
+            let mut window = first_start();
+            if !window.rt.state.checking.is_possible() {
+                assert!(window.rt.find("git-too-old").is_some());
+                return;
+            }
+            choose_a_folder(&mut window);
+            if declines {
+                window.click("check-commits");
+            }
+            assert!(!has_hook(&window), "it only begins with the way on");
+            window.click("finish-welcome");
+            if !declines {
+                window.until("the hook", |s| s.checking.is_on() == Some(true));
+            }
+            window.settle();
+            assert_eq!(has_hook(&window), !declines);
+        }
+    }
+
+    #[test]
+    fn the_settings_turn_the_check_of_commits_on_and_off() {
+        let mut window = settings_window();
+        window.until("the check", |s| s.checking.is_known());
+        if !window.rt.state.checking.is_possible() {
+            return;
+        }
+        assert!(!has_hook(&window), "nobody who has Sidestack already gets it without asking");
+        window.click("check-commits");
+        window.until("the hook", |s| s.checking.is_on() == Some(true));
+        assert!(has_hook(&window));
+        let folders = |window: &Window| {
+            fs::read_to_string(window.home.path().join("data/commit-check.gitconfig")).unwrap()
+        };
+        assert!(folders(&window).contains("/Projects/playground/"));
+        window.click("remove-~/Projects/playground");
+        window.wait("the folder to go", |w| !folders(w).contains("/Projects/playground/"));
+        assert!(folders(&window).contains("/Projects/personal/"));
+
+        window.click("check-commits");
+        window.until("no hook", |s| s.checking.is_on() == Some(false));
+        assert!(!has_hook(&window));
+        // A config that git can't write.
+        fs::create_dir(window.home.path().join(".gitconfig.lock")).unwrap();
+        window.click("check-commits");
+        window.wait("the problem", |w| w.rt.find("commits-problem").is_some());
+        assert!(window.shows("Can't have commits checked: can't change your git config: "));
+        assert_eq!(window.rt.state.checking.is_on(), Some(false));
+    }
+
+    #[test]
+    fn the_first_start_asks_where_the_projects_are() {
+        let mut window = first_start();
         assert!(window.shows("Welcome to Sidestack") && window.shows("There is no tmux."));
         window.click("finish-welcome");
         assert!(window.rt.state.welcome, "there is nothing to go on with yet");
 
-        window.click("add-folder");
-        window.rt.resolve_file_dialog_files(Some(vec![home.join("Projects/personal")])).unwrap();
-        window.until("the project", |s| s.projects.as_ref().is_some_and(|p| p.len() == 1));
+        choose_a_folder(&mut window);
         assert!(window.shows("Welcome to Sidestack"), "there may be another folder to add");
         window.click("finish-welcome");
         window.settle();
@@ -1661,17 +1737,20 @@ mod tests {
 
     static SENT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
+    /// So high that all settings are in sight.
+    const SETTINGS: (f32, f32) = (520.0, 1200.0);
+
     /// The settings window, with notifications going to [`SENT`].
     fn settings_window() -> Window {
         let outside = Outside {
             notify: Some(|m| SENT.lock().unwrap().push((m.title.clone(), m.body.clone()))),
             ..RECORD
         };
-        Window::with(outside, REPLY, |state| {
+        Window::with(outside, REPLY, SETTINGS, |state| {
             let spec = AppSpec {
                 setup: Some(App::start),
                 poll: Some(|s, _, _| s.receive()),
-                ..AppSpec::new("Settings", (520.0, 700.0), || unreachable!(), settings::view)
+                ..AppSpec::new("Settings", SETTINGS, || unreachable!(), settings::view)
             };
             spec.with_state(state)
         })

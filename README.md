@@ -108,6 +108,23 @@ project's instructions for agents. It fails, and names the places, when
 
       `crates/core` must not use `rune` or `crates/cli`.
 
+### Before each commit
+
+Git can run the gate before each commit in your projects, whoever makes it: you, an agent or an editor. The switch **Check the code
+before each commit** is in the settings, and on the welcome page, where it is on unless you turn it off. This needs git 2.54 or
+newer. Older ones ignore it, and the settings say so.
+
+A commit is then refused when it would make the code worse. Code that was there before doesn't hold it up, unless a function that is
+already over a limit grows. What counts is what you commit, not what else is on disk. If Sidestack is gone or can't measure
+the code, commits go through.
+
+- Nothing is written to your projects. Your own git config gets one line, which leads to two files in Sidestack's data folder. It
+  goes away when you turn the switch off. A project's own hooks still run.
+- Only repositories in your folders are checked. A worktree somewhere else isn't.
+- To leave out one project: `git config hook.sidestack.enabled false` in its folder. For a single commit: `git commit --no-verify`.
+- `sidestack gate --staged` tells the same without a commit. Tests aren't measured, nor are functions in languages that Sidestack can't
+  read.
+
 ## Map
 
 The Map tab (⇧⌘M) shows how the code is divided. Each box is a package, a folder or a module, and stands above those it uses. What

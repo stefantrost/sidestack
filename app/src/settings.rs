@@ -9,6 +9,7 @@ use rune_notify::Permission;
 use serde_json::{Value, json};
 use sidestack_core::Status;
 use sidestack_core::config::{Config, Day, Llm, Provider};
+use sidestack_core::gate::MAX_LINES;
 
 use crate::state::App;
 
@@ -38,6 +39,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         Some(config) => body
             .child(reminder(s, config, &k, &mut layer))
             .child(general(s, &k))
+            .children(s.checking.is_on().map(|on| commits(s, on, &k)))
             .child(readmes(s, config, &k, &mut layer))
             .child(folders(s, config, &k)),
         None => body.child(note("The settings can't be read.", &k)),
@@ -123,6 +125,29 @@ fn general(s: &App, k: &Kit) -> El {
     let toggle =
         Switch::new(on).label("Start at login").hide_label().key("login").on_toggle(App::toggle_login);
     section.child(line("Start at login", toggle.build(k), k))
+}
+
+/// Whether git checks the code before each commit. `on` is how the switch stands.
+pub fn commits(s: &App, on: bool, k: &Kit) -> El {
+    let section = section("Commits", k);
+    let checking = &s.checking;
+    let too_old = checking.too_old().map(|old| note(&old, k).color(k.c.warning.fg).key("git-too-old"));
+    if !checking.is_possible() {
+        return section.children(too_old);
+    }
+    let about = format!(
+        "Git then refuses a commit that adds a function with more than {MAX_LINES} lines or one that is hard to \
+         follow, or makes an old one worse. The same goes for modules that need each other, and for rules in \
+         AGENTS.md. It is a hook in your own git config. Nothing is written to your projects."
+    );
+    let toggle = Switch::new(on).label("Check the code before each commit").hide_label().key("check-commits");
+    let toggle = toggle.on_toggle(App::toggle_commit_check);
+    let problem = checking.problem.as_ref().map(|problem| note(problem, k).color(k.c.danger.fg));
+    section
+        .child(line("Check the code before each commit", toggle.build(k), k))
+        .child(note(&about, k))
+        .children(too_old)
+        .children(problem.map(|problem| problem.key("commits-problem")))
 }
 
 pub fn readmes(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {

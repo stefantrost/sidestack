@@ -1,16 +1,20 @@
 //! Reads side projects and the traces they leave behind: git, docs and coding-agent sessions.
 //! Everything Sidestack stores goes to its own data folder. In a project it only changes `TODO.md` and
 //! adds a missing README, when the user asks for that in the window, and it creates the folder of a new one.
+//! The user's git config gets a line when they want their commits to be checked.
 
 pub mod agents;
 pub mod architecture;
 pub mod arrangement;
+mod blobs;
 pub mod config;
 mod databases;
 pub mod describe;
 pub mod docs;
 pub mod facts;
+pub mod gate;
 pub mod git;
+pub mod hook;
 pub mod insights;
 pub mod llm;
 pub mod map;
@@ -44,7 +48,9 @@ pub use agents::Agent;
 pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
-use insights::{Gate, Insights, Single};
+use gate::Gate;
+use hook::{CommitCheck, Hook};
+use insights::{Insights, Single};
 use map::Map;
 pub use project::{Places, Project};
 use review::Review;
@@ -194,7 +200,36 @@ impl Sidestack {
 
     /// Which functions of a project are too long or too complex, and whether its architecture got worse.
     pub fn gate(&self, facts: &Facts) -> Result<Gate> {
-        insights::gate(facts)
+        gate::read(facts)
+    }
+
+    /// What the next commit makes worse. `dir` is the top folder of its repository, where git runs hooks. `None`
+    /// when that is in none of the projects.
+    pub fn gate_commit(&self, dir: &Path) -> Result<Option<Gate>> {
+        let dir = dir.canonicalize().with_context(|| format!("can't open {}", dir.display()))?;
+        let project = self.places()?.resolved().project(&dir);
+        if project.is_none_or(|project| project.name.starts_with('.')) {
+            return Ok(None);
+        }
+        gate::staged(&dir, &docs::main_docs(&dir)?).map(Some)
+    }
+
+    /// Whether git has commits in the projects checked. Also brings that up to date with the folders the projects are
+    /// in, and with `command`, which is this version's `sidestack`, when the one in use is gone.
+    pub fn commit_check(&self, command: &Path) -> Result<CommitCheck> {
+        self.hook().refresh(&self.places()?.resolved(), command)
+    }
+
+    /// Has git check commits with `command`, or no longer.
+    pub fn check_commits(&self, on: bool, command: &Path) -> Result<CommitCheck> {
+        match on {
+            true => self.hook().turn_on(&self.places()?.resolved(), command),
+            false => self.hook().turn_off(),
+        }
+    }
+
+    fn hook(&self) -> Hook<'_> {
+        Hook::new(&self.home, &self.data)
     }
 
     /// Coding agents running in the projects, those that need the user first.

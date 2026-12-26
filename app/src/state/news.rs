@@ -10,6 +10,7 @@ use jiff::{Timestamp, ZonedDateTime};
 use rune::login_item::{LoginItemError, LoginItemStatus};
 use rune::{AppHandle, Waker};
 use rune_notify::Permission;
+use sidestack_core::hook::CommitCheck;
 use sidestack_core::todo::Ticket;
 use sidestack_core::{Agent, Facts, Sidestack, agents};
 
@@ -46,12 +47,19 @@ pub enum News {
     Answered(Answer),
     /// Something the user asked for didn't work.
     Failed(String),
-    Login(Result<LoginItemStatus, LoginItemError>),
-    Notifications(Permission),
+    Setting(Setting),
     /// Time has passed: the reminder may be due.
     Tick,
     /// The window came to the front: projects may have changed meanwhile.
     Focused,
+}
+
+/// How something is set outside of Sidestack's own config, after looking or changing it.
+pub enum Setting {
+    Login(Result<LoginItemStatus, LoginItemError>),
+    /// Whether git has commits checked.
+    CommitCheck(Result<CommitCheck>),
+    Notifications(Permission),
 }
 
 pub struct Scan {
@@ -282,11 +290,18 @@ impl App {
             News::Session { project, session } => self.take_session(&project, session),
             News::Answered(answer) => self.take_answer(answer),
             News::Written { key, result } => self.take_readme(key, result),
-            News::Login(result) => self.take_login(result),
-            News::Notifications(permission) => self.notifications = Some(permission),
+            News::Setting(setting) => self.take_setting(setting),
             News::Failed(why) => self.error = Some(why),
         }
         true
+    }
+
+    fn take_setting(&mut self, setting: Setting) {
+        match setting {
+            Setting::Login(result) => self.take_login(result),
+            Setting::CommitCheck(result) => self.take_commit_check(result),
+            Setting::Notifications(permission) => self.notifications = Some(permission),
+        }
     }
 
     fn show(&mut self, scan: Scan) {

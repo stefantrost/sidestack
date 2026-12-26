@@ -30,6 +30,8 @@ project's top folder. Where other instructions for tickets differ, these count. 
   long and complex functions, those in files that change often, files that change together, and where bugs were fixed.
 - It also lists modules that need each other, with the links to take out. A sentence in `AGENTS.md` such as "`core` must not use
   `ui`" is a rule that `sidestack gate` checks. Don't take one out to make it pass.
+- Git may refuse a commit because `sidestack gate` found that it makes the code worse. Make that code simpler, in parts whose
+  names say what they do. Don't skip the check with `--no-verify`.
 - `sidestack insights PATH` tells the same about one file, and `sidestack --help` what else there is. If the command isn't
   installed, go on without it.
 

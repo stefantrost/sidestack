@@ -16,7 +16,7 @@ Usage:
   sidestack list [--json]
   sidestack show <project> [--json]
   sidestack insights [<list> | <path>]
-  sidestack gate
+  sidestack gate [--staged]
 
   <project> is a name, or group/name when two projects share one.
   --json  print JSON
@@ -33,6 +33,8 @@ Usage:
   complexity above 10 or a cognitive complexity above 15, when a rule such as \"`core` must
   not use `ui`\" in its AGENTS.md is broken, or when more modules need each other than at the
   last commit. It names all of those, and is made for checks before a commit.
+  --staged  measure what is staged, and fail only for what the next commit makes worse. Git
+            asks this way when commits are checked, which is a switch in the app's settings
 ";
 
 fn main() -> ExitCode {
@@ -63,7 +65,10 @@ enum Request<'a> {
     },
     /// About a list or a path.
     Insights(Option<&'a str>),
-    Gate,
+    Gate {
+        /// Whether it is about the next commit.
+        staged: bool,
+    },
 }
 
 /// `None` when it is how to use the command.
@@ -79,7 +84,7 @@ fn parse(args: &[String]) -> Result<Option<Request<'_>>> {
         ["show", name] => (Request::Show { name, json }, &["--json"]),
         ["insights"] => (Request::Insights(None), &[]),
         ["insights", what] => (Request::Insights(Some(what)), &[]),
-        ["gate"] => (Request::Gate, &[]),
+        ["gate"] => (Request::Gate { staged: flags.contains(&"--staged") }, &["--staged"]),
         [] => return Ok(None),
         _ => bail!("unknown command\n\n{USAGE}"),
     };
@@ -91,21 +96,17 @@ fn parse(args: &[String]) -> Result<Option<Request<'_>>> {
 
 fn run(args: &[String]) -> Result<String> {
     let Some(request) = parse(args)? else { return Ok(USAGE.into()) };
-    let sidestack = Sidestack::load()?;
-    if sidestack.config.has_no_places() {
-        bail!(
-            "there is no folder to look for projects in yet. Choose one in the app, or list some as \
-             \"folders\" in {}",
-            sidestack.config_file().display()
-        );
+    if let Request::Gate { staged: true } = request {
+        return insights::gate_commit();
     }
+    let sidestack = load()?;
     let style = render::Style {
         color: io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
         now: Timestamp::now(),
     };
     match request {
         Request::Insights(what) => insights::run(&sidestack, what, &style),
-        Request::Gate => insights::gate(&sidestack),
+        Request::Gate { .. } => insights::gate(&sidestack),
         Request::List { json } => {
             let all = sidestack.scan()?;
             if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) }
@@ -116,6 +117,19 @@ fn run(args: &[String]) -> Result<String> {
             if json { pretty(&json!(facts)) } else { Ok(render::show(facts, &style)) }
         }
     }
+}
+
+/// Fails as long as nobody has said where the projects are.
+fn load() -> Result<Sidestack> {
+    let sidestack = Sidestack::load()?;
+    if sidestack.config.has_no_places() {
+        bail!(
+            "there is no folder to look for projects in yet. Choose one in the app, or list some as \
+             \"folders\" in {}",
+            sidestack.config_file().display()
+        );
+    }
+    Ok(sidestack)
 }
 
 fn pretty(value: &serde_json::Value) -> Result<String> {
