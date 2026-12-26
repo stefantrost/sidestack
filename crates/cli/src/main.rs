@@ -44,23 +44,42 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(args: &[String]) -> Result<String> {
+enum Request<'a> {
+    List {
+        json: bool,
+    },
+    Show {
+        name: &'a str,
+        json: bool,
+    },
+    /// About a list or a path.
+    Insights(Option<&'a str>),
+}
+
+/// `None` when it is how to use the command.
+fn parse(args: &[String]) -> Result<Option<Request<'_>>> {
     let (flags, words): (Vec<&str>, Vec<&str>) =
         args.iter().map(String::as_str).partition(|a| a.starts_with('-'));
     if flags.iter().any(|f| matches!(*f, "-h" | "--help")) {
-        return Ok(USAGE.into());
+        return Ok(None);
     }
-    let allowed: &[&str] = match words[..] {
-        ["list"] | ["show", _] => &["--json"],
-        ["insights"] | ["insights", _] => &[],
-        [] => return Ok(USAGE.into()),
+    let json = flags.contains(&"--json");
+    let (request, allowed): (_, &[&str]) = match words[..] {
+        ["list"] => (Request::List { json }, &["--json"]),
+        ["show", name] => (Request::Show { name, json }, &["--json"]),
+        ["insights"] => (Request::Insights(None), &[]),
+        ["insights", what] => (Request::Insights(Some(what)), &[]),
+        [] => return Ok(None),
         _ => bail!("unknown command\n\n{USAGE}"),
     };
     if let Some(flag) = flags.iter().find(|f| !allowed.contains(f)) {
         bail!("unknown option {flag}\n\n{USAGE}");
     }
-    let json = flags.contains(&"--json");
+    Ok(Some(request))
+}
 
+fn run(args: &[String]) -> Result<String> {
+    let Some(request) = parse(args)? else { return Ok(USAGE.into()) };
     let sidestack = Sidestack::load()?;
     if sidestack.config.has_no_places() {
         bail!(
@@ -73,16 +92,18 @@ fn run(args: &[String]) -> Result<String> {
         color: io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
         now: Timestamp::now(),
     };
-    if let ["insights", what @ ..] = &words[..] {
-        return insights::run(&sidestack, what.first().copied(), &style);
+    match request {
+        Request::Insights(what) => insights::run(&sidestack, what, &style),
+        Request::List { json } => {
+            let all = sidestack.scan()?;
+            if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) }
+        }
+        Request::Show { name, json } => {
+            let all = sidestack.scan()?;
+            let facts = project::find(&all, name, |f| &f.project)?;
+            if json { pretty(&json!(facts)) } else { Ok(render::show(facts, &style)) }
+        }
     }
-    let all = sidestack.scan()?;
-    let ["show", name] = words[..] else {
-        return if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) };
-    };
-
-    let facts = project::find(&all, name, |f| &f.project)?;
-    if json { pretty(&json!(facts)) } else { Ok(render::show(facts, &style)) }
 }
 
 fn pretty(value: &serde_json::Value) -> Result<String> {

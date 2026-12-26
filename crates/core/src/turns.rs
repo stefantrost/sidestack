@@ -102,53 +102,71 @@ pub fn last(transcript: &Path) -> Result<Option<(State, Option<Timestamp>)>> {
 
 /// Expects the last line first.
 fn read<'a>(lines: impl Iterator<Item = &'a [u8]>) -> Option<(State, Option<Timestamp>)> {
-    let mut answered = Vec::new();
-    let mut unfinished = State::Working;
+    let mut later = Later { answered: Vec::new(), unfinished: State::Working };
     for line in lines {
         let Ok(line) = serde_json::from_slice::<Line>(line) else { continue };
-        if matches!(line.custom_type.as_deref(), Some("session_exit" | "session_activation")) {
-            // omp was closed since, so nothing goes on with what comes before.
-            unfinished = State::Idle;
-            continue;
+        let time = line.timestamp;
+        if let Some(state) = later.state(line) {
+            return Some((state, time));
         }
-        let Some(message) = line.message.filter(|_| !line.is_sidechain && !line.is_meta) else { continue };
-        let blocks = message.content.blocks();
-        let state = match message.role.as_str() {
-            "toolResult" => {
-                answered.extend(message.tool_call_id);
-                continue;
-            }
-            "user" | "developer" => match message.content.text().trim_start() {
-                text if text.starts_with("[Request interrupted") => State::Idle,
-                // Commands of Claude Code and their output, which start no turn.
-                text if text.starts_with('<') => continue,
-                _ => unfinished,
-            },
-            "assistant" => match message.stop_reason.as_deref() {
-                _ if line.is_api_error_message => State::Failed,
-                Some("error") => State::Failed,
-                Some("aborted") => State::Idle,
-                _ => {
-                    let mut calls =
-                        blocks.iter().filter(|b| b.kind == "toolCall" || b.kind == "tool_use").peekable();
-                    let asks = |call: &Block| {
-                        call.name.as_deref().is_some_and(|name| ASKING.contains(&name))
-                            && call.id.as_ref().is_none_or(|id| !answered.contains(id))
-                    };
-                    if calls.peek().is_none() {
-                        finished(message.content.text())
-                    } else if unfinished == State::Working && calls.any(asks) {
-                        State::Waiting
-                    } else {
-                        unfinished
-                    }
-                }
-            },
-            _ => continue,
-        };
-        return Some((state, line.timestamp));
     }
     None
+}
+
+/// What the lines below the current one say.
+struct Later {
+    /// Calls that have a result.
+    answered: Vec<String>,
+    /// The state of a turn without an end.
+    unfinished: State,
+}
+
+impl Later {
+    /// The state of the turn that `line` is the last word of. `None` when it is none.
+    fn state(&mut self, line: Line) -> Option<State> {
+        if matches!(line.custom_type.as_deref(), Some("session_exit" | "session_activation")) {
+            // omp was closed since, so nothing goes on with what comes before.
+            self.unfinished = State::Idle;
+            return None;
+        }
+        let message = line.message.filter(|_| !line.is_sidechain && !line.is_meta)?;
+        match message.role.as_str() {
+            "toolResult" => {
+                self.answered.extend(message.tool_call_id);
+                None
+            }
+            "user" | "developer" => self.after_user(message.content.text().trim_start()),
+            "assistant" if line.is_api_error_message => Some(State::Failed),
+            "assistant" => Some(self.after_agent(&message)),
+            _ => None,
+        }
+    }
+
+    fn after_user(&self, text: &str) -> Option<State> {
+        if text.starts_with("[Request interrupted") {
+            return Some(State::Idle);
+        }
+        // Commands of Claude Code and their output start no turn.
+        (!text.starts_with('<')).then_some(self.unfinished)
+    }
+
+    fn after_agent(&self, message: &Message) -> State {
+        match message.stop_reason.as_deref() {
+            Some("error") => return State::Failed,
+            Some("aborted") => return State::Idle,
+            _ => {}
+        }
+        let is_call = |block: &&Block| block.kind == "toolCall" || block.kind == "tool_use";
+        let mut calls = message.content.blocks().iter().filter(is_call).peekable();
+        if calls.peek().is_none() {
+            return finished(message.content.text());
+        }
+        let asks = |call: &Block| {
+            call.name.as_deref().is_some_and(|name| ASKING.contains(&name))
+                && call.id.as_ref().is_none_or(|id| !self.answered.contains(id))
+        };
+        if self.unfinished == State::Working && calls.any(asks) { State::Waiting } else { self.unfinished }
+    }
 }
 
 /// The state of an agent whose turn ended with `text`. Most questions are asked this way.

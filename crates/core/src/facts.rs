@@ -96,6 +96,30 @@ impl Facts {
         Ok(())
     }
 
+    /// Notes when each plan was last changed, as far as git knows.
+    fn date_plans(&mut self) {
+        let Some(git) = self.git.as_ref().filter(|git| git.last_commit.is_some()) else { return };
+        for plan in &mut self.plans {
+            let path = Path::new(&plan.path);
+            // Git names only the folder when nothing in it is committed.
+            if git.changed.iter().any(|changed| changed.starts_with(path) || path.starts_with(changed)) {
+                continue;
+            }
+            let last = git::last_change(&self.project.path, &plan.path);
+            if let Some((time, after)) = or_note(last, &mut self.problems) {
+                (plan.changed, plan.commits_since) = (Some(time), Some(after));
+            }
+        }
+    }
+
+    /// When a file was last changed that isn't committed. Any file when there is no git.
+    fn newest_change(&self) -> Option<Timestamp> {
+        let dir = &self.project.path;
+        let Some(git) = &self.git else { return newest_file(dir, WALK_DEPTH) };
+        let changed = git.changed.iter().filter(|path| !path.ends_with(".DS_Store"));
+        changed.filter_map(|path| modified(&dir.join(path))).max()
+    }
+
     /// Whether the project was worked on lately and that work exists only on this computer.
     pub fn work_at_risk(&self) -> bool {
         let only_here = match &self.git {
@@ -170,26 +194,9 @@ pub(crate) fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> 
     facts.git = or_note(git, &mut facts.problems);
     facts.docs = or_note(docs::main_docs(&dir), &mut facts.problems);
     facts.plans = or_note(docs::plans(&dir), &mut facts.problems);
-    if let Some(git) = facts.git.as_ref().filter(|git| git.last_commit.is_some()) {
-        for plan in &mut facts.plans {
-            let path = Path::new(&plan.path);
-            // Git names only the folder when nothing in it is committed.
-            if git.changed.iter().any(|changed| changed.starts_with(path) || path.starts_with(changed)) {
-                continue;
-            }
-            if let Some((time, after)) = or_note(git::last_change(&dir, &plan.path), &mut facts.problems) {
-                (plan.changed, plan.commits_since) = (Some(time), Some(after));
-            }
-        }
-    }
+    facts.date_plans();
 
-    let file = match &facts.git {
-        Some(git) => {
-            let changed = git.changed.iter().filter(|p| !p.ends_with(".DS_Store"));
-            changed.filter_map(|p| modified(&dir.join(p))).max()
-        }
-        None => newest_file(&dir, WALK_DEPTH),
-    };
+    let file = facts.newest_change();
     let commit = facts.git.as_ref().and_then(|g| g.last_commit);
     facts.last_activity = [session, file, commit].into_iter().flatten().max();
     facts.status = match facts.last_activity {

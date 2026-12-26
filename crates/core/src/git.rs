@@ -373,18 +373,7 @@ fn parse_status(status: &str, git: &mut Git) -> bool {
             "u" => rest.splitn(10, ' ').nth(9),
             "?" => Some(rest),
             "#" => {
-                match rest.split_once(' ') {
-                    Some(("branch.oid", "(initial)")) => unborn = true,
-                    Some(("branch.head", head)) if head != "(detached)" => git.branch = Some(head.into()),
-                    Some(("branch.upstream", upstream)) => git.upstream = Some(upstream.into()),
-                    Some(("branch.ab", counts)) => {
-                        let mut counts = counts.split(' ').map(|n| n[1..].parse().unwrap_or(0));
-                        git.ahead = counts.next().unwrap_or(0);
-                        git.behind = counts.next().unwrap_or(0);
-                    }
-                    Some(("stash", count)) => git.stashes = count.parse().unwrap_or(0),
-                    _ => {}
-                }
+                unborn |= parse_header(rest, git);
                 None
             }
             _ => None,
@@ -392,6 +381,24 @@ fn parse_status(status: &str, git: &mut Git) -> bool {
         git.changed.extend(path.map(PathBuf::from));
     }
     unborn
+}
+
+/// Fills in what a line about the branch or the stashes says. Returns whether that is that there are no
+/// commits yet.
+fn parse_header(header: &str, git: &mut Git) -> bool {
+    match header.split_once(' ') {
+        Some(("branch.oid", id)) => return id == "(initial)",
+        Some(("branch.head", head)) if head != "(detached)" => git.branch = Some(head.into()),
+        Some(("branch.upstream", upstream)) => git.upstream = Some(upstream.into()),
+        Some(("branch.ab", counts)) => {
+            let mut counts = counts.split(' ').map(|n| n[1..].parse().unwrap_or(0));
+            git.ahead = counts.next().unwrap_or(0);
+            git.behind = counts.next().unwrap_or(0);
+        }
+        Some(("stash", count)) => git.stashes = count.parse().unwrap_or(0),
+        _ => {}
+    }
+    false
 }
 
 /// The files in `dir` that are committed or could be, relative to it.

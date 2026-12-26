@@ -285,51 +285,20 @@ fn replace(file: &Path, seen: &Metadata, text: &str) -> Result<bool> {
 
 /// `text` with the change, or `None` when it doesn't have the ticket as the user saw it.
 fn apply(kind: &Kind, text: &str, change: &Change) -> Option<String> {
-    let list = List::read(kind, text);
-    let mut lines: Vec<String> = text.split_inclusive('\n').map(str::to_owned).collect();
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
-    let unended = lines.last_mut().filter(|line| !line.ends_with('\n')).map(|line| line.push_str(end));
+    let lines = text.split_inclusive('\n').map(str::to_owned).collect();
+    let mut draft = Draft { list: List::read(kind, text), lines, end };
+    let last = draft.lines.last_mut().filter(|line| !line.ends_with('\n'));
+    let unended = last.map(|line| line.push_str(end));
     match change {
-        Change::Tick { ticket, done } => {
-            let line = &mut lines[list.find(ticket)?.start];
-            let mark = line.find('[')? + 1;
-            line.replace_range(mark..=mark, if *done { "x" } else { " " });
-        }
-        Change::Add { to, title, details } => {
-            let mut ticket = vec![format!("- [ ] {}{end}", one_line(title))];
-            ticket.extend(below(details, 0, end));
-            insert(&mut lines, &list, *to, None, ticket, end);
-        }
-        Change::Delete { ticket } => remove(&mut lines, list.find(ticket)?),
-        Change::Restore { ticket, before } => {
-            let before = before.as_ref().and_then(|ticket| list.find(ticket)).map(|range| range.start);
-            let source = ticket.source.lines().map(|line| format!("{line}{end}")).collect();
-            insert(&mut lines, &list, ticket.section, before, source, end);
-        }
-        Change::Edit { ticket, title, details } => {
-            let range = list.find(ticket)?;
-            let first = &mut lines[range.start];
-            let mark = first.find('[')? + "[ ]".len();
-            let indent = indent(first);
-            first.replace_range(mark.., &format!(" {}{end}", one_line(title)));
-            if *details != ticket.details {
-                lines.splice(range.start + 1..range.end, below(details, indent, end));
-            }
-        }
-        Change::Move { ticket, to, before } => {
-            let from = list.find(ticket)?;
-            let before = match before {
-                Some(ticket) => Some(list.find(ticket)?.start),
-                None => None,
-            };
-            let count = lines.len();
-            let ticket = lines[from.clone()].to_vec();
-            let at = insert(&mut lines, &list, *to, before, ticket, end);
-            let shift = if at <= from.start { lines.len() - count } else { 0 };
-            remove(&mut lines, from.start + shift..from.end + shift);
-        }
+        Change::Tick { ticket, done } => draft.tick(ticket, *done)?,
+        Change::Add { to, title, details } => draft.add(*to, title, details),
+        Change::Delete { ticket } => draft.remove(draft.list.find(ticket)?),
+        Change::Restore { ticket, before } => draft.restore(ticket, before.as_ref()),
+        Change::Edit { ticket, title, details } => draft.edit(ticket, title, details)?,
+        Change::Move { ticket, to, before } => draft.move_to(ticket, *to, before.as_ref())?,
     }
-    let mut text = lines.concat();
+    let mut text = draft.lines.concat();
     if unended.is_some() {
         text.truncate(text.trim_end_matches(['\r', '\n']).len());
     }
@@ -344,75 +313,137 @@ fn below(details: &str, indent: usize, end: &str) -> impl Iterator<Item = String
     })
 }
 
-/// Puts `ticket` into a list, in front of the line `before` or behind its other tickets. Returns the
-/// line where something was added.
-fn insert(
-    lines: &mut Vec<String>,
-    list: &List,
-    to: Section,
-    before: Option<usize>,
-    mut ticket: Vec<String>,
-    end: &str,
-) -> usize {
-    let is_blank = |line: Option<&String>| line.is_none_or(|line| line.trim().is_empty());
-    let blank = || end.to_owned();
-    let all: Vec<&Range<usize>> =
-        list.tickets.iter().filter(|(t, _)| t.section == to).map(|(_, range)| range).collect();
-    // Some lists have a blank line between their items.
-    let is_loose = all.windows(2).any(|pair| pair[0].end < pair[1].start);
-    let at = match (before, all.last(), list.section(to)) {
-        (Some(before), ..) => {
-            ticket.extend(is_loose.then(blank));
-            before
-        }
-        (None, Some(last), _) => {
-            ticket.splice(..0, is_loose.then(blank));
-            last.end
-        }
-        (None, None, section) => {
-            let mut new = Vec::new();
-            let at = match (section, to.other().and_then(|other| list.section(other))) {
-                (Some(section), _) => section.end,
-                // Where the list itself has to be added, too.
-                (None, Some(other)) if to == Section::Next => other.start - 1,
-                (None, Some(other)) => other.end,
-                (None, None) => lines.len(),
-            };
-            // Behind what the section says, but in front of the blank lines at its end.
-            let least = section.map_or(0, |section| section.start);
-            let text = (least..at).rev().find(|i| !is_blank(lines.get(*i))).map_or(least, |i| i + 1);
-            let at = if section.is_none() && to == Section::Next && at < lines.len() { at } else { text };
-            if section.is_none() {
-                if at > 0 && !is_blank(lines.get(at - 1)) {
-                    new.push(blank());
-                }
-                new.push(format!("## {}{end}", to.title()));
-            }
-            new.push(blank());
-            new.append(&mut ticket);
-            if !is_blank(lines.get(at)) {
-                new.push(blank());
-            }
-            ticket = new;
-            at
-        }
-    };
-    lines.splice(at..at, ticket);
-    at
+/// A file while it is changed. Changes that need a ticket give `None` when it isn't there.
+struct Draft {
+    /// Each with its end.
+    lines: Vec<String>,
+    /// What the file ends its lines with.
+    end: &'static str,
+    /// What was where before the change.
+    list: List,
 }
 
-fn remove(lines: &mut Vec<String>, mut range: Range<usize>) {
-    let is_blank = |line: Option<&String>| line.is_none_or(|line| line.trim().is_empty());
-    let above = range.start.checked_sub(1).and_then(|i| lines.get(i));
-    if above.is_some() && is_blank(above) {
-        // Otherwise two blank lines would be left, or one at the end of the file.
-        if range.end == lines.len() {
-            range.start -= 1;
-        } else if is_blank(lines.get(range.end)) {
-            range.end += 1;
+impl Draft {
+    fn tick(&mut self, ticket: &Ticket, done: bool) -> Option<()> {
+        let line = &mut self.lines[self.list.find(ticket)?.start];
+        let mark = line.find('[')? + 1;
+        line.replace_range(mark..=mark, if done { "x" } else { " " });
+        Some(())
+    }
+
+    fn add(&mut self, to: Section, title: &str, details: &str) {
+        let mut ticket = vec![format!("- [ ] {}{}", one_line(title), self.end)];
+        ticket.extend(below(details, 0, self.end));
+        self.insert(to, None, ticket);
+    }
+
+    fn restore(&mut self, ticket: &Ticket, before: Option<&Ticket>) {
+        let before = before.and_then(|ticket| self.list.find(ticket)).map(|range| range.start);
+        let source = ticket.source.lines().map(|line| format!("{line}{}", self.end)).collect();
+        self.insert(ticket.section, before, source);
+    }
+
+    fn edit(&mut self, ticket: &Ticket, title: &str, details: &str) -> Option<()> {
+        let range = self.list.find(ticket)?;
+        let first = &mut self.lines[range.start];
+        let mark = first.find('[')? + "[ ]".len();
+        let indent = indent(first);
+        first.replace_range(mark.., &format!(" {}{}", one_line(title), self.end));
+        if details != ticket.details {
+            self.lines.splice(range.start + 1..range.end, below(details, indent, self.end));
+        }
+        Some(())
+    }
+
+    fn move_to(&mut self, ticket: &Ticket, to: Section, before: Option<&Ticket>) -> Option<()> {
+        let from = self.list.find(ticket)?;
+        let before = match before {
+            Some(ticket) => Some(self.list.find(ticket)?.start),
+            None => None,
+        };
+        let count = self.lines.len();
+        let at = self.insert(to, before, self.lines[from.clone()].to_vec());
+        let shift = if at <= from.start { self.lines.len() - count } else { 0 };
+        self.remove(from.start + shift..from.end + shift);
+        Some(())
+    }
+
+    /// Puts `ticket` into a list, in front of the line `before` or behind its other tickets. Returns the
+    /// line where something was added.
+    fn insert(&mut self, to: Section, before: Option<usize>, mut ticket: Vec<String>) -> usize {
+        let all: Vec<&Range<usize>> =
+            self.list.tickets.iter().filter(|(t, _)| t.section == to).map(|(_, range)| range).collect();
+        // Some lists have a blank line between their items.
+        let is_loose = all.windows(2).any(|pair| pair[0].end < pair[1].start);
+        let space = is_loose.then(|| self.end.to_owned());
+        let at = match (before, all.last()) {
+            (Some(before), _) => {
+                ticket.extend(space);
+                before
+            }
+            (None, Some(last)) => {
+                ticket.splice(..0, space);
+                last.end
+            }
+            (None, None) => {
+                let at = self.place_of_first(to);
+                ticket = self.first(to, at, ticket);
+                at
+            }
+        };
+        self.lines.splice(at..at, ticket);
+        at
+    }
+
+    /// Where the first ticket of a list goes, with the heading if that isn't there yet.
+    fn place_of_first(&self, to: Section) -> usize {
+        // Behind what is written there, but in front of the blank lines at its end.
+        let behind = |text: Range<usize>| {
+            let last = text.clone().rev().find(|line| !self.is_blank(*line));
+            last.map_or(text.start, |line| line + 1)
+        };
+        if let Some(section) = self.list.section(to) {
+            return behind(section.clone());
+        }
+        match to.other().and_then(|other| self.list.section(other)) {
+            // In front of the other heading.
+            Some(other) if to == Section::Next => other.start - 1,
+            Some(other) => behind(0..other.end),
+            None => behind(0..self.lines.len()),
         }
     }
-    lines.drain(range);
+
+    /// The first ticket of a list as it is written at the line `at`: with blank lines around it, and with
+    /// the heading if that isn't there yet.
+    fn first(&self, to: Section, at: usize, ticket: Vec<String>) -> Vec<String> {
+        let blank = || self.end.to_owned();
+        let mut new = Vec::new();
+        if self.list.section(to).is_none() {
+            new.extend((at > 0 && !self.is_blank(at - 1)).then(blank));
+            new.push(format!("## {}{}", to.title(), self.end));
+        }
+        new.push(blank());
+        new.extend(ticket);
+        new.extend((!self.is_blank(at)).then(blank));
+        new
+    }
+
+    fn remove(&mut self, mut range: Range<usize>) {
+        if range.start > 0 && self.is_blank(range.start - 1) {
+            // Otherwise two blank lines would be left, or one at the end of the file.
+            if range.end == self.lines.len() {
+                range.start -= 1;
+            } else if self.is_blank(range.end) {
+                range.end += 1;
+            }
+        }
+        self.lines.drain(range);
+    }
+
+    /// Whether nothing is written in a line. Also behind the last one.
+    fn is_blank(&self, line: usize) -> bool {
+        self.lines.get(line).is_none_or(|line| line.trim().is_empty())
+    }
 }
 
 /// The lists of a file with where they are, by line.

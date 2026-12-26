@@ -1,7 +1,7 @@
 //! Reads source code: its lines, its functions, and how many decisions each of them takes.
 
 use anyhow::{Context, Result};
-use tree_sitter::{Node, Parser};
+use tree_sitter::{Node, Parser, TreeCursor};
 
 use crate::docs::is_noise;
 
@@ -293,78 +293,125 @@ enum Owner {
     Test,
 }
 
+/// What is known of a file while its syntax tree is gone through.
+struct Outline<'a> {
+    text: &'a str,
+    syntax: &'a Syntax,
+    owners: Vec<Owner>,
+    /// The text with spaces in place of comments.
+    code: Vec<u8>,
+    functions: Vec<Function>,
+    /// For each of them, one more than the decisions seen so far. Less than that for a moment, see
+    /// [`Syntax::exhaustive`].
+    ways: Vec<isize>,
+    /// What the current node is in, with the depth of that.
+    around: Vec<(u32, Around<'a>)>,
+    /// Depth at which the next node is a test.
+    marked: Option<u32>,
+}
+
 fn outline(text: &str, syntax: &Syntax, file: &mut File) -> Result<()> {
     let mut parser = Parser::new();
     parser.set_language(&(syntax.grammar)())?;
     let tree = parser.parse(text, None).context("the parser gave up")?;
-    let mut owners = vec![Owner::File; text.split('\n').count()];
-    // The text with spaces in place of comments.
-    let mut code = text.as_bytes().to_vec();
-    // One more than the decisions seen so far. Less than that for a moment, see `Syntax::exhaustive`.
-    let mut ways: Vec<isize> = Vec::new();
-    let mut around: Vec<(u32, Around)> = Vec::new();
-    // Depth at which the next node is a test.
-    let mut marked: Option<u32> = None;
-    let mut cursor = tree.walk();
-    // The cursor would count it anew each time.
-    let mut depth = 0;
-    loop {
-        let node = cursor.node();
-        while around.pop_if(|(outer, _)| *outer >= depth).is_some() {}
-        let words = text.get(node.byte_range()).unwrap_or_default();
-        let is_comment = node.kind().ends_with("comment") || syntax.has_docstrings && is_docstring(node);
-        if is_comment {
-            code[node.byte_range()].iter_mut().filter(|byte| **byte != b'\n').for_each(|byte| *byte = b' ');
-        } else if node.kind() == "attribute_item" {
-            if marks_test(words) {
-                marked = Some(depth);
+    let mut outline = Outline {
+        text,
+        syntax,
+        owners: vec![Owner::File; text.split('\n').count()],
+        code: text.as_bytes().to_vec(),
+        functions: Vec::new(),
+        ways: Vec::new(),
+        around: Vec::new(),
+        marked: None,
+    };
+    outline.walk(tree.walk());
+    for (function, ways) in outline.functions.iter_mut().zip(outline.ways) {
+        function.complexity = ways.max(1) as usize;
+    }
+    file.functions = outline.functions;
+    count(&outline.code, &outline.owners, file);
+    Ok(())
+}
+
+impl<'a> Outline<'a> {
+    /// Goes through all nodes, each before those inside it. Code can be nested too deeply for a function
+    /// that calls itself.
+    fn walk(&mut self, mut cursor: TreeCursor) {
+        // The cursor would count it anew each time.
+        let mut depth = 0;
+        loop {
+            if self.enter(cursor.node(), depth) && cursor.goto_first_child() {
+                depth += 1;
+                continue;
             }
-            if marked == Some(depth) {
-                own(&mut owners, node, Owner::Test);
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return;
+                }
+                depth -= 1;
             }
-        } else if marked.take_if(|marked| *marked == depth).is_some() {
-            own(&mut owners, node, Owner::Test);
-            around.push((depth, Around::Test));
-        } else if !around.iter().any(|(_, a)| *a == Around::Test) {
-            if syntax.types.contains(&node.kind()) {
-                let name = node.child_by_field_name("type").or(node.child_by_field_name("name"));
-                around.extend(name.map(|name| (depth, Around::Type(plain(name, text)))));
-            } else if let Some(name) = function(node, text, syntax) {
-                let outer = around.iter().rev().find_map(|(_, a)| match a {
-                    Around::Type(name) => Some(*name),
-                    _ => None,
-                });
-                let outer = outer.or_else(|| receiver(node, text));
-                let name = outer.map_or(name.into(), |outer| format!("{outer}{}{name}", syntax.joint));
-                let (at, line) = (file.functions.len(), node.start_position().row + 1);
-                own(&mut owners, node, Owner::Function(at));
-                around.push((depth, Around::Function(at)));
-                file.functions.push(Function { name, line, lines: 0, complexity: 0 });
-                ways.push(1);
+        }
+    }
+
+    /// Notes what `node` is. False when it is a comment, with nothing inside.
+    fn enter(&mut self, node: Node, depth: u32) -> bool {
+        while self.around.pop_if(|(outer, _)| *outer >= depth).is_some() {}
+        if node.kind().ends_with("comment") || self.syntax.has_docstrings && is_docstring(node) {
+            let comment = self.code[node.byte_range()].iter_mut();
+            comment.filter(|byte| **byte != b'\n').for_each(|byte| *byte = b' ');
+            return false;
+        }
+        if node.kind() == "attribute_item" {
+            if marks_test(self.words(node)) {
+                self.marked = Some(depth);
             }
-            let current = around.iter().rev().find_map(|(_, a)| match a {
-                Around::Function(at) => Some(*at),
+            if self.marked == Some(depth) {
+                own(&mut self.owners, node, Owner::Test);
+            }
+        } else if self.marked.take_if(|marked| *marked == depth).is_some() {
+            own(&mut self.owners, node, Owner::Test);
+            self.around.push((depth, Around::Test));
+        } else if !self.around.iter().any(|(_, a)| *a == Around::Test) {
+            self.begin(node, depth);
+            self.weigh(node);
+        }
+        true
+    }
+
+    fn words(&self, node: Node) -> &'a str {
+        self.text.get(node.byte_range()).unwrap_or_default()
+    }
+
+    /// Notes the type or the function that `node` is, if it is one.
+    fn begin(&mut self, node: Node, depth: u32) {
+        if self.syntax.types.contains(&node.kind()) {
+            let name = node.child_by_field_name("type").or(node.child_by_field_name("name"));
+            self.around.extend(name.map(|name| (depth, Around::Type(plain(name, self.text)))));
+        } else if let Some(name) = function(node, self.text, self.syntax) {
+            let outer = self.around.iter().rev().find_map(|(_, a)| match a {
+                Around::Type(name) => Some(*name),
                 _ => None,
             });
-            if let Some(at) = current {
-                let decides = syntax.decisions.contains(&node.kind()) && !is_default(words);
-                ways[at] += isize::from(decides) - isize::from(syntax.exhaustive.contains(&node.kind()));
-            }
+            let outer = outer.or_else(|| receiver(node, self.text));
+            let name = outer.map_or(name.into(), |outer| format!("{outer}{}{name}", self.syntax.joint));
+            let (at, line) = (self.functions.len(), node.start_position().row + 1);
+            own(&mut self.owners, node, Owner::Function(at));
+            self.around.push((depth, Around::Function(at)));
+            self.functions.push(Function { name, line, lines: 0, complexity: 0 });
+            self.ways.push(1);
         }
-        if !is_comment && cursor.goto_first_child() {
-            depth += 1;
-            continue;
-        }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
-                for (function, ways) in file.functions.iter_mut().zip(ways) {
-                    function.complexity = ways.max(1) as usize;
-                }
-                count(&code, &owners, file);
-                return Ok(());
-            }
-            depth -= 1;
-        }
+    }
+
+    /// Counts `node` for the function it is in, if it is a decision.
+    fn weigh(&mut self, node: Node) {
+        let current = self.around.iter().rev().find_map(|(_, a)| match a {
+            Around::Function(at) => Some(*at),
+            _ => None,
+        });
+        let Some(at) = current else { return };
+        let decides = self.syntax.decisions.contains(&node.kind()) && !is_default(self.words(node));
+        let is_exhaustive = self.syntax.exhaustive.contains(&node.kind());
+        self.ways[at] += isize::from(decides) - isize::from(is_exhaustive);
     }
 }
 

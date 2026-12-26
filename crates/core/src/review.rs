@@ -15,7 +15,7 @@ use crate::facts::Facts;
 use crate::git::{self, Commit, Diff, Git};
 use crate::sessions::{self, Edit, Session, Tool, Turn};
 use crate::text::last_question;
-use crate::todo;
+use crate::todo::{self, Ticket};
 
 pub struct Review {
     /// How the last turn went, as far as that is known. `Working` when it isn't over, though the agent
@@ -53,52 +53,24 @@ pub enum Left {
 pub fn read(home: &Path, facts: &Facts, session: &Session) -> Result<Review> {
     let recalled = sessions::recall(home, session)?;
     let dir = &facts.project.path;
-    let commits = match &facts.git {
-        Some(git) => commits(dir, git, facts, session)?,
-        None => Vec::new(),
+    let (commits, files) = match &facts.git {
+        Some(git) => (commits(dir, git, facts, session)?, uncommitted(dir, git, &recalled.edits)?),
+        None => (Vec::new(), Vec::new()),
     };
 
     let mut left: Vec<Left> = recalled.questions.into_iter().map(Left::Question).collect();
     if let (Some(State::Asked), Some(turn)) = (recalled.state, recalled.turns.last()) {
         left.push(Left::Question(last_question(&turn.answer).to_owned()));
     }
-    let file = if dir.is_dir() { todo::file(dir)? } else { None };
     let mut tickets = Vec::new();
-    if let Some((name, text)) = &file {
-        let mut edits: Vec<&Edit> =
-            recalled.edits.iter().filter(|edit| edit.path == dir.join(name)).collect();
-        edits.sort_by_key(|edit| Reverse(edit.time));
-        let mut diffs: Vec<Diff> = edits.into_iter().map(|edit| edit.diff.clone()).collect();
-        diffs.extend(git::diffs(dir, &commits, name)?);
-        let added: HashSet<&str> =
-            diffs.iter().flat_map(|diff| &diff.added).map(|line| line.trim()).collect();
-        let now = todo::read(text).unwrap_or_default();
-        let is_own = |note: &todo::Note| added.contains(note.line);
-        for ticket in &now {
-            let questions = ticket.questions().into_iter().filter(is_own);
-            let left_by =
-                |note: todo::Note| Left::TicketQuestion { question: note.text, ticket: ticket.title.clone() };
-            left.extend(questions.map(left_by));
-        }
-        for ticket in &now {
-            let assumptions = ticket.assumptions().into_iter().filter(is_own);
-            let left_by =
-                |note: todo::Note| Left::Assumption { assumed: note.text, ticket: ticket.title.clone() };
-            left.extend(assumptions.map(left_by));
-        }
-        // Some are gone from the file since, but none that is there and open is finished.
-        let is_open = |title: &str| text.lines().any(|line| checkbox(line) == Some((false, title)));
-        for title in diffs.iter().flat_map(todo::ticked).filter(|title| !is_open(title)) {
-            if !tickets.iter().any(|known| known == title) {
-                tickets.push(title.to_owned());
-            }
-        }
+    if dir.is_dir()
+        && let Some((name, text)) = todo::file(dir)?
+    {
+        let diffs = diffs(dir, &name, &recalled.edits, &commits)?;
+        left.extend(noted(&todo::read(&text).unwrap_or_default(), &diffs));
+        tickets = finished(&text, &diffs);
     }
     left.extend(unmerged(&commits));
-    let files = match &facts.git {
-        Some(git) => uncommitted(dir, git, &recalled.edits)?,
-        None => Vec::new(),
-    };
     if !files.is_empty() {
         left.push(Left::Uncommitted(files));
     }
@@ -126,6 +98,48 @@ fn commits(dir: &Path, git: &Git, facts: &Facts, session: &Session) -> Result<Ve
         maker(&facts.sessions, commit).is_some_and(|maker| maker.sources == session.sources)
     });
     Ok(commits)
+}
+
+/// What the session did to the file `name`, with its tools and in its commits.
+fn diffs(dir: &Path, name: &str, edits: &[Edit], commits: &[Commit]) -> Result<Vec<Diff>> {
+    let file = dir.join(name);
+    let mut edits: Vec<&Edit> = edits.iter().filter(|edit| edit.path == file).collect();
+    edits.sort_by_key(|edit| Reverse(edit.time));
+    let mut diffs: Vec<Diff> = edits.into_iter().map(|edit| edit.diff.clone()).collect();
+    diffs.extend(git::diffs(dir, commits, name)?);
+    Ok(diffs)
+}
+
+/// The questions and assumptions below `tickets` that are from the session, by what it did to the file.
+fn noted(tickets: &[Ticket], diffs: &[Diff]) -> Vec<Left> {
+    let added: HashSet<&str> = diffs.iter().flat_map(|diff| &diff.added).map(|line| line.trim()).collect();
+    let mut left = Vec::new();
+    for ticket in tickets {
+        let questions = ticket.questions().into_iter().filter(|note| added.contains(note.line));
+        left.extend(
+            questions.map(|note| Left::TicketQuestion { question: note.text, ticket: ticket.title.clone() }),
+        );
+    }
+    for ticket in tickets {
+        let assumptions = ticket.assumptions().into_iter().filter(|note| added.contains(note.line));
+        left.extend(
+            assumptions.map(|note| Left::Assumption { assumed: note.text, ticket: ticket.title.clone() }),
+        );
+    }
+    left
+}
+
+/// Titles of the tickets that the session ticked in the file, which has `text` now.
+fn finished(text: &str, diffs: &[Diff]) -> Vec<String> {
+    // Some are gone from the file since, but none that is there and open is finished.
+    let is_open = |title: &str| text.lines().any(|line| checkbox(line) == Some((false, title)));
+    let mut finished: Vec<String> = Vec::new();
+    for title in diffs.iter().flat_map(todo::ticked).filter(|title| !is_open(title)) {
+        if !finished.iter().any(|known| known == title) {
+            finished.push(title.to_owned());
+        }
+    }
+    finished
 }
 
 fn unmerged(commits: &[Commit]) -> Vec<Left> {
