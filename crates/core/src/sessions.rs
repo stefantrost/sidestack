@@ -351,6 +351,43 @@ impl Notes {
         Ok(talk.notes.unwrap_or_default())
     }
 
+    /// Takes in what a line says about costs, if it isn't part of the conversation.
+    fn count(&mut self, line: &Line, about: &About) {
+        if let Some(total) = line.total_cost {
+            // It is written now and then, so what comes later isn't in it.
+            (self.cost, self.is_unpriced) = (total, line.has_unknown_model_cost);
+            self.is_added_up = true;
+        } else if line.kind == "model_usage" && !about.has_copied(line, line.time()) {
+            self.spend(line.usage);
+        }
+    }
+
+    /// Notes what a message cost, and what it says that a tool did.
+    fn note_work(&mut self, line: &Line, message: &Message, time: Timestamp) {
+        if message.role.as_deref() == Some("assistant") {
+            self.spend(message.usage);
+        }
+        let edits = |name: &str| matches!(name, "edit" | "write" | "ast_edit");
+        let edited = message.tool_name.as_deref().is_some_and(edits) && !message.is_error;
+        if let Some(result) = line.tool_use_result.or(message.details.filter(|_| edited)) {
+            self.note_edits(result, time);
+        }
+    }
+
+    /// Notes what a message asks the user, and forgets what it answers. `answered` is the call that it is
+    /// the result of.
+    fn follow_questions(&mut self, blocks: &[Block], answered: Option<&str>) {
+        for block in blocks.iter().filter(|block| block.asks()) {
+            if let (Some(id), Some(input)) = (&block.id, block.input) {
+                self.asks.push((id.clone(), asked(input.get())));
+            }
+        }
+        self.asks.retain(|(id, _)| {
+            let id = Some(id.as_str());
+            answered != id && blocks.iter().all(|block| block.tool_use_id.as_deref() != id)
+        });
+    }
+
     /// Adds the cost of something the agent asked its model.
     fn spend(&mut self, usage: Option<&RawValue>) {
         #[derive(Deserialize)]
@@ -616,6 +653,28 @@ struct Line<'a> {
     message: Option<Message<'a>>,
 }
 
+impl Line<'_> {
+    fn time(&self) -> Option<Timestamp> {
+        serde_json::from_str(self.timestamp?.get()).ok()
+    }
+
+    /// Whether it belongs to the conversation of its transcript, which may be that of a subagent.
+    fn is_said(&self, by_helper: bool) -> bool {
+        matches!(&*self.kind, "user" | "assistant" | "message")
+            && (by_helper || !self.is_sidechain)
+            && !self.is_meta
+            && !self.is_compact_summary
+    }
+
+    /// Whether the user wrote `text`, which is what the message says in their name.
+    fn is_typed(&self, message: &Message, text: &str) -> bool {
+        let is_injected = self.prompt_source.as_deref() == Some("system")
+            || message.attribution.as_deref() == Some("agent");
+        // Tool results have no text; `<…>` and `[Request interrupted` come from the agent.
+        !(is_injected || text.is_empty() || text.starts_with('<') || text.starts_with("[Request interrupted"))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Message<'a> {
@@ -650,8 +709,10 @@ struct Block<'a> {
 }
 
 impl<'a> Message<'a> {
+    /// What the user or the agent said. Empty for others, such as tools in omp and pi.
     fn blocks(&self) -> Vec<Block<'a>> {
-        let Some(content) = self.content.map(RawValue::get) else { return Vec::new() };
+        let is_said = matches!(self.role.as_deref(), Some("user" | "assistant"));
+        let Some(content) = self.content.filter(|_| is_said).map(RawValue::get) else { return Vec::new() };
         if content.starts_with('"') {
             return vec![Block {
                 kind: "text".into(),
@@ -749,6 +810,29 @@ impl Talk {
         }
     }
 
+    /// Takes in a message of a transcript.
+    fn hear(&mut self, line: &Line, message: &Message, about: &About) {
+        let time = line.time();
+        let blocks = message.blocks();
+        let answered = message.tool_call_id.as_deref();
+        let own = time.filter(|_| !about.has_copied(line, time));
+        if let Some(time) = own {
+            self.worked(time);
+            self.follow_calls(&blocks, answered, time);
+        }
+        if let Some(notes) = &mut self.notes {
+            own.into_iter().for_each(|time| notes.note_work(line, message, time));
+            notes.follow_questions(&blocks, answered);
+        }
+        let text = text_of(blocks);
+        match message.role.as_deref() {
+            Some("user") if line.is_typed(message, text.trim()) => self.user(text.trim(), time),
+            Some("assistant") => self.agent(&text),
+            _ => return,
+        }
+        self.ended = time.or(self.ended);
+    }
+
     /// Takes in what an agent keeps in a database.
     fn listen(&mut self, messages: Vec<databases::Message>) {
         for message in messages {
@@ -799,112 +883,70 @@ fn digest(tool: Tool, file: &Path, scope: &[PathBuf]) -> Result<Option<Session>>
     Ok(about.and_then(|(cwd, title)| talk.finish(tool, title, cwd)))
 }
 
+/// What a transcript says about its session.
+#[derive(Default)]
+struct About {
+    cwd: Option<PathBuf>,
+    /// Only in omp and pi.
+    began: Option<Timestamp>,
+    custom_title: Option<String>,
+    auto_title: Option<String>,
+}
+
+impl About {
+    /// Takes in a line. False when the session isn't the user's or not from a folder in `scope`.
+    fn note(&mut self, line: &mut Line, scope: &[PathBuf]) -> bool {
+        if self.cwd.is_none()
+            && let Some(dir) = line.cwd.take()
+        {
+            if !scope.iter().any(|group| dir.starts_with(group)) {
+                return false;
+            }
+            self.cwd = Some(dir);
+        }
+        // One-off scripted runs, such as naming a chat, are not the user's work.
+        if line.entrypoint.as_deref() == Some("sdk-cli") {
+            return false;
+        }
+        self.custom_title = line.custom_title.take().or(self.custom_title.take());
+        self.auto_title = line.ai_title.take().or(line.title.take()).or(self.auto_title.take());
+        if line.kind == "session" {
+            self.began = line.time();
+        }
+        true
+    }
+
+    /// Whether a line of this time is from another session, which did that work: a fork begins with a copy
+    /// of it. In omp and pi, only the times tell.
+    fn has_copied(&self, line: &Line, time: Option<Timestamp>) -> bool {
+        line.forked_from.is_some() || time.is_some_and(|time| Some(time) < self.began)
+    }
+}
+
 /// Takes in a transcript. Returns the folder and title of the session, or `None` when it isn't the
 /// user's or not from a folder in `scope`.
 fn read(file: &Path, scope: &[PathBuf], talk: &mut Talk) -> Result<Option<(PathBuf, Option<String>)>> {
     let mut reader = BufReader::with_capacity(1 << 16, File::open(file)?);
     let mut buffer = Vec::new();
-    let mut cwd: Option<PathBuf> = None;
-    let mut began: Option<Timestamp> = None;
-    let (mut custom_title, mut auto_title) = (None, None);
+    let mut about = About::default();
+    let is_helper = talk.notes.as_ref().is_some_and(|notes| notes.is_helper);
     loop {
         buffer.clear();
         if reader.read_until(b'\n', &mut buffer)? == 0 {
             break;
         }
         // The last line may be half-written while the agent runs; unknown lines are not ours.
-        let Ok(line) = serde_json::from_slice::<Line>(&buffer) else { continue };
-        if cwd.is_none()
-            && let Some(dir) = line.cwd
-        {
-            if !scope.iter().any(|group| dir.starts_with(group)) {
-                return Ok(None);
-            }
-            cwd = Some(dir);
-        }
-        // One-off scripted runs, such as naming a chat, are not the user's work.
-        if line.entrypoint.as_deref() == Some("sdk-cli") {
+        let Ok(mut line) = serde_json::from_slice::<Line>(&buffer) else { continue };
+        if !about.note(&mut line, scope) {
             return Ok(None);
         }
-        custom_title = line.custom_title.or(custom_title);
-        auto_title = line.ai_title.or(line.title).or(auto_title);
-        let time = || line.timestamp.and_then(|t| serde_json::from_str::<Timestamp>(t.get()).ok());
-        if line.kind == "session" {
-            began = time();
-        }
-        // A fork begins with a copy of the other session, which did that work. In omp and pi, only
-        // the times tell.
-        let is_copied = |time: Option<Timestamp>| {
-            line.forked_from.is_some() || time.is_some_and(|time| Some(time) < began)
-        };
         if let Some(notes) = &mut talk.notes {
-            if let Some(total) = line.total_cost {
-                // It is written now and then, so what comes later isn't in it.
-                (notes.cost, notes.is_unpriced) = (total, line.has_unknown_model_cost);
-                notes.is_added_up = true;
-            } else if line.kind == "model_usage" && !is_copied(time()) {
-                notes.spend(line.usage);
-            }
+            notes.count(&line, &about);
         }
-        if (line.is_sidechain && !talk.notes.as_ref().is_some_and(|notes| notes.is_helper))
-            || line.is_meta
-            || line.is_compact_summary
-            || !matches!(&*line.kind, "user" | "assistant" | "message")
-        {
-            continue;
+        if let Some(message) = line.message.as_ref().filter(|_| line.is_said(is_helper)) {
+            talk.hear(&line, message, &about);
         }
-        let time = time();
-        let Some(message) = line.message else { continue };
-        let blocks = match message.role.as_deref() {
-            Some("user" | "assistant") => message.blocks(),
-            _ => Vec::new(),
-        };
-        let own = time.filter(|_| !is_copied(time));
-        if let Some(time) = own {
-            talk.worked(time);
-            talk.follow_calls(&blocks, message.tool_call_id.as_deref(), time);
-        }
-        if let Some(notes) = &mut talk.notes {
-            if let Some(time) = own {
-                if message.role.as_deref() == Some("assistant") {
-                    notes.spend(message.usage);
-                }
-                let edits = |name: &String| matches!(name.as_str(), "edit" | "write" | "ast_edit");
-                let edited = message.tool_name.as_ref().is_some_and(edits) && !message.is_error;
-                let result = line.tool_use_result.or(message.details.filter(|_| edited));
-                result.into_iter().for_each(|result| notes.note_edits(result, time));
-            }
-            for block in &blocks {
-                if let (Some(id), Some(input), true) = (&block.id, block.input, block.asks()) {
-                    notes.asks.push((id.clone(), asked(input.get())));
-                }
-            }
-            let answered = |id: &str| {
-                message.tool_call_id.as_deref() == Some(id)
-                    || blocks.iter().any(|block| block.tool_use_id.as_deref() == Some(id))
-            };
-            notes.asks.retain(|(id, _)| !answered(id));
-        }
-        match message.role.as_deref() {
-            Some("user") => {
-                let injected = line.prompt_source.as_deref() == Some("system")
-                    || message.attribution.as_deref() == Some("agent");
-                let text = text_of(blocks);
-                let text = text.trim();
-                // Tool results have no text; `<…>` and `[Request interrupted` come from the agent.
-                if injected
-                    || text.is_empty()
-                    || text.starts_with('<')
-                    || text.starts_with("[Request interrupted")
-                {
-                    continue;
-                }
-                talk.user(text, time);
-            }
-            Some("assistant") => talk.agent(&text_of(blocks)),
-            _ => continue,
-        }
-        talk.ended = time.or(talk.ended);
     }
-    Ok(cwd.map(|cwd| (cwd, custom_title.or(auto_title))))
+    let title = about.custom_title.or(about.auto_title);
+    Ok(about.cwd.map(|cwd| (cwd, title)))
 }
