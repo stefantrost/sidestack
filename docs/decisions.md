@@ -382,7 +382,8 @@ First came what helps to decide where to work:
 - Duplicated code and ignored errors. A comment that says why takes an ignored error off the list.
 - Duplicated code also has functions that are only almost the same, by name and in yellow. At first there were exact copies only.
   In a project of the user's, two parsers for the same files had drifted apart, which was a bug, and they showed as two nameless
-  pieces of 12 and 8 lines. They have 35 of 61 lines in common.
+  pieces of 12 and 8 lines. They have 35 of 61 lines in common. Exact copies are found in any language, such as HTML and Svelte.
+  The part is always there: that there are no duplicates is worth knowing, too.
 - The gate stays as it is, with cyclomatic complexity.
 
 Sidestack's own reader stayed and got the new numbers, instead of the other way around: it knows Swift and shell scripts. So both

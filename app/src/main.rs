@@ -1068,6 +1068,12 @@ mod tests {
         window.pick("insights");
         window.until("a project without code", is_read);
         assert!(window.shows("There is no code here"));
+        // Without functions, there can still be duplicates, or none.
+        let zeta = window.home.path().join("Projects/personal/zeta");
+        fs::write(zeta.join("a.css"), "a {\n  color: red;\n}\n").unwrap();
+        window.rt.state.scan();
+        window.wait("the style", |w| w.shows("No code is there more than once."));
+        assert!(window.rt.find("insight-Duplicated code").is_some() && !window.shows("No function has"));
 
         // Two files that always change together, in different folders.
         fs::create_dir_all(alpha.join("core")).unwrap();

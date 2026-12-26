@@ -15,7 +15,7 @@ use sidestack_core::{Facts, Sidestack, text};
 
 use crate::render::{Style, heading};
 
-/// Lines of each list before one asks for it.
+/// Lines of each list before one asks for it, and places of a copy.
 const FIRST: usize = 5;
 /// The parts, by the word that asks for one.
 const PARTS: [&str; 11] = [
@@ -202,8 +202,12 @@ fn copied(copy: &Copied) -> String {
         Some(function) => format!("{path}:{line} {function}"),
         None => format!("{path}:{line}"),
     };
-    let places: Vec<String> = copy.places.iter().map(place).collect();
-    format!("{}: {}", words::copied(copy), places.join(" + "))
+    let places: Vec<String> = copy.places.iter().take(FIRST).map(place).collect();
+    let more = match copy.places.len().saturating_sub(FIRST) {
+        0 => String::new(),
+        more => format!(" + {more} more"),
+    };
+    format!("{}: {}{more}", words::copied(copy), places.join(" + "))
 }
 
 /// How often two files changed at once, of all their changes.

@@ -131,6 +131,17 @@ fn duplicates_and_ignored_errors_are_listed_with_their_places() {
         "1 piece of code is there more than once, with differences. Exact copies are 43 % of all lines.";
     assert_eq!(list("duplicates"), format!("DUPLICATES\n{conclusion}\n{copy}"));
 
+    // In any language, and with the first places only.
+    let style: String = (0..6).map(|i| format!("  a{i}: b;\n")).collect();
+    for i in 0..7 {
+        write(home, &format!("code/other/{i}.css"), &format!("a{i} {{\n{style}}}\n"));
+    }
+    let styles = insights(home, "code/other", &["duplicates"]).unwrap();
+    assert!(
+        styles.contains("- 6 lines: 0.css:2 + 1.css:2 + 2.css:2 + 3.css:2 + 4.css:2 + 2 more\n"),
+        "{styles}"
+    );
+
     write(home, "code/other/run.sh", "a || true\n");
     fs::remove_file(home.join("code/other/src/x.py")).unwrap();
     let errors = insights(home, "code/other", &["errors"]).unwrap();

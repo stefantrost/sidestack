@@ -13,8 +13,8 @@ nothing about Sidestack, so that it can become a repository of its own.
 | Ignored errors | See below | |
 | Changes of a function | Commits that changed its lines since it was written. It is followed back through the patches, also when its file was moved | |
 
-Languages: Rust, Go, Python, Swift, TypeScript, JavaScript and shell scripts. Of others, only the lines are counted. Tests are
-counted and then left out, also `mod tests` in Rust.
+Languages: Rust, Go, Python, Swift, TypeScript, JavaScript and shell scripts. Of others, only the lines are counted, with
+comments, and copies of the same lines are found. Tests are counted and then left out, also `mod tests` in Rust.
 
 What research says: cognitive complexity [goes along with the time people need](https://arxiv.org/abs/2007.12520) to understand
 code. Copies are disputed: in [one study](https://wwwbroy.in.tum.de/publ/papers/Wagner2009_DoCode.pdf), 28 % of the differences

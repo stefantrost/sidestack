@@ -76,9 +76,9 @@ The Insights tab (⌘I) shows where work on the code is hard. Each list starts w
 - **Focus**: whether work went into a few files or many, by day, week or month
 
 What comes from commits is about the year before the latest one, and needs five commits that change code. Functions are read in
-Rust, Go, Python, Swift, TypeScript, JavaScript and shell scripts. Of other languages, only the lines are counted. Tests are
-counted and then left out. Nothing leaves your computer for this. How each number is counted, and where the limits come from, is
-in [`crates/metrics`](crates/metrics/README.md).
+Rust, Go, Python, Swift, TypeScript, JavaScript and shell scripts. Of other languages, lines are counted and duplicates found.
+Tests are counted and then left out. Nothing leaves your computer for this. How each number is counted, and where the limits
+come from, is in [`crates/metrics`](crates/metrics/README.md).
 
 `sidestack insights` prints the same in a terminal, above all for coding agents: the worst of each list, in few words. Agents
 that Sidestack starts are told about it. Tell others in their global instructions.

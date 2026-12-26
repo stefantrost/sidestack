@@ -21,6 +21,8 @@ use crate::view::{paragraph, section, small};
 
 /// Lines of a list before the user asks for more.
 const FIRST: usize = 5;
+/// Places of a copy to name.
+const PLACES: usize = 8;
 /// Languages with a color of their own.
 const LANGUAGES: usize = 4;
 /// Height of the bars for each day, week or month.
@@ -71,31 +73,38 @@ fn code(page: &Page, read: &Insights, k: &Kit) -> Vec<El> {
         let about = format!("{path}\n{}", words::lines(*lines));
         Entry { value: number(*lines), about, ..Entry::file(path, share(*lines, most), k) }
     });
-    let mut parts = vec![part(
+    let size = part(
         "Size",
         &words::size(read),
         &about,
         [languages(&read.languages, k), self::entries("largest", largest.collect(), page, k)],
         k,
-    )];
+    );
+    let copies = copies(page, read, k);
+    // Nothing is known of functions in languages of which only the lines are counted.
     if read.longest.is_empty() {
-        return parts;
+        return vec![size, copies];
     }
+    let [length, complexity] = sizes(page, read, k);
+    vec![size, length, complexity, cognitive(page, read, k), copies, ignored(page, read, k)]
+}
 
+/// How long and how complex the functions are.
+fn sizes(page: &Page, read: &Insights, k: &Kit) -> [El; 2] {
     let length = words::length(read);
     let entries = functions(&read.longest, |f| f.lines, LENGTHS, k);
     let about = "The bar shows how much code is in functions of each length.";
     let bar = classes(&read.lengths, LENGTHS, "lines", k);
-    parts.push(part("Function length", &length, about, [bar, self::entries("longest", entries, page, k)], k));
+    let length =
+        part("Function length", &length, about, [bar, self::entries("longest", entries, page, k)], k);
 
     let complexity = words::complexity(read);
     let entries = functions(&read.most_complex, |f| f.complexity, COMPLEXITIES, k);
     let about = "Cyclomatic complexity: one more than the decisions in a function, such as if, case, loops and \
                  “and”. It takes about as many tests to try each of them.";
     let bar = classes(&read.complexities, COMPLEXITIES, "", k);
-    parts.push(part("Complexity", &complexity, about, [bar, self::entries("complex", entries, page, k)], k));
-    parts.extend([cognitive(page, read, k), copies(page, read, k), ignored(page, read, k)]);
-    parts
+    let list = self::entries("complex", entries, page, k);
+    [length, part("Complexity", &complexity, about, [bar, list], k)]
 }
 
 fn cognitive(page: &Page, read: &Insights, k: &Kit) -> El {
@@ -121,12 +130,16 @@ fn copies(page: &Page, read: &Insights, k: &Kit) -> El {
         }
         let files =
             if one.path == other.path { one.path.clone() } else { format!("{} + {}", one.path, other.path) };
-        let places = copy.places.iter().map(|at| format!("\n{}, line {}", at.path, at.line));
+        let mut places: String =
+            copy.places.iter().take(PLACES).map(|at| format!("\n{}, line {}", at.path, at.line)).collect();
+        if copy.places.len() > PLACES {
+            places += &format!("\nand {} more", copy.places.len() - PLACES);
+        }
         let value = words::copied(copy);
         Some(Entry {
             name: names.clone(),
             place: files,
-            about: format!("{names}\n{value} are the same{}", places.collect::<String>()),
+            about: format!("{names}\n{value} are the same{places}"),
             value,
             color: if copy.differs() { k.c.warning.icon } else { k.c.icon_muted },
             open: Open::Places([one, other].map(|at| (at.path.clone(), at.line))),

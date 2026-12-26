@@ -28,7 +28,8 @@ pub struct File {
     /// Where something can go wrong and the code goes on without telling anyone, with the beginning of that code.
     /// `None` when it isn't known for the language.
     pub ignored: Option<Vec<Spot>>,
-    /// Its lines of code, with single spaces. [`copies`](crate::copies()) compares them.
+    /// Its lines of code, with single spaces. [`copies`](crate::copies()) compares them. In languages of which only
+    /// the lines are counted, comments are among them.
     pub code: Vec<Spot>,
 }
 
@@ -70,7 +71,10 @@ pub fn read(path: &str, text: &str) -> Result<Option<File>> {
     };
     match &language.syntax {
         Some(syntax) => outline(text, syntax, &mut file).with_context(|| format!("can't read {path}"))?,
-        None => file.lines = text.lines().filter(|line| !line.trim().is_empty()).count(),
+        None => {
+            file.code = text.lines().enumerate().filter_map(|(row, line)| spot(row, line)).collect();
+            file.lines = file.code.len();
+        }
     }
     if is_test(path) {
         file.tests += std::mem::take(&mut file.lines);
@@ -262,10 +266,20 @@ fn own(owners: &mut [Owner], node: Node, owner: Owner) {
     owners[node.start_position().row..=node.end_position().row].fill(owner);
 }
 
+/// A line with single spaces. `None` when it is empty.
+fn spot(row: usize, line: &str) -> Option<Spot> {
+    let text = single_spaces(line);
+    (!text.is_empty()).then_some(Spot { line: row + 1, text })
+}
+
+fn single_spaces(code: &str) -> String {
+    code.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The beginning of some code, on one line.
 fn one_line(code: &str) -> String {
     const LONGEST: usize = 100;
-    let line = code.split_whitespace().collect::<Vec<_>>().join(" ");
+    let line = single_spaces(code);
     match line.char_indices().nth(LONGEST) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line,
@@ -274,7 +288,8 @@ fn one_line(code: &str) -> String {
 
 fn count(code: &[u8], owners: &[Owner], file: &mut File) {
     let lines = code.split(|byte| *byte == b'\n').zip(owners).enumerate();
-    for (row, (line, owner)) in lines.filter(|(_, (line, _))| !line.trim_ascii().is_empty()) {
+    for (row, (line, owner)) in lines {
+        let Some(spot) = spot(row, &String::from_utf8_lossy(line)) else { continue };
         if let Owner::Test = owner {
             file.tests += 1;
             continue;
@@ -283,9 +298,7 @@ fn count(code: &[u8], owners: &[Owner], file: &mut File) {
             file.functions[*at].lines += 1;
         }
         file.lines += 1;
-        let line = String::from_utf8_lossy(line);
-        let text = line.split_whitespace().collect::<Vec<_>>().join(" ");
-        file.code.push(Spot { line: row + 1, text });
+        file.code.push(spot);
     }
     // One that shares its only line with the next.
     file.functions.iter_mut().for_each(|function| function.lines = function.lines.max(1));
@@ -530,6 +543,10 @@ mod tests {
         let file = read("a.rs", "// About\nfn a() {\n    b(1,   2); // why\n}\n").unwrap().unwrap();
         let code: Vec<_> = file.code.iter().map(|spot| (spot.line, &*spot.text)).collect();
         assert_eq!(code, [(2, "fn a() {"), (3, "b(1, 2);"), (4, "}")]);
+        // Also of a language whose functions aren't read. There, comments can't be told apart.
+        let file = read("a.css", "/* About */\n\na {\n  color:  red;\n}\n").unwrap().unwrap();
+        let code: Vec<_> = file.code.iter().map(|spot| (spot.line, &*spot.text)).collect();
+        assert_eq!((file.lines, &code[..2]), (4, &[(1, "/* About */"), (3, "a {")][..]));
     }
 
     #[test]
