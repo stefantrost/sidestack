@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use libghostty_vt::color::{self, PaletteIndex};
 use libghostty_vt::fmt::{Format, Formatter};
+use libghostty_vt::key::Key as K;
 use libghostty_vt::mode::Mode;
 use libghostty_vt::paste::Options;
 use libghostty_vt::point::{Coordinate, Point};
@@ -242,84 +243,55 @@ fn mods(mods: Mods) -> key::Mods {
 }
 
 /// The key, and the character it types without modifiers.
-fn physical(key: &Key) -> Option<(key::Key, char)> {
-    use key::Key as K;
-    const LETTERS: [K; 26] = [
-        K::A,
-        K::B,
-        K::C,
-        K::D,
-        K::E,
-        K::F,
-        K::G,
-        K::H,
-        K::I,
-        K::J,
-        K::K,
-        K::L,
-        K::M,
-        K::N,
-        K::O,
-        K::P,
-        K::Q,
-        K::R,
-        K::S,
-        K::T,
-        K::U,
-        K::V,
-        K::W,
-        K::X,
-        K::Y,
-        K::Z,
-    ];
-    const DIGITS: [K; 10] = [
-        K::Digit0,
-        K::Digit1,
-        K::Digit2,
-        K::Digit3,
-        K::Digit4,
-        K::Digit5,
-        K::Digit6,
-        K::Digit7,
-        K::Digit8,
-        K::Digit9,
-    ];
-    const FUNCTIONS: [K; 12] =
-        [K::F1, K::F2, K::F3, K::F4, K::F5, K::F6, K::F7, K::F8, K::F9, K::F10, K::F11, K::F12];
-    let named = |key| Some((key, '\0'));
-    match key {
-        Key::Enter => named(K::Enter),
-        Key::Tab => named(K::Tab),
-        Key::Backspace => named(K::Backspace),
-        Key::Escape => named(K::Escape),
-        Key::Up => named(K::ArrowUp),
-        Key::Down => named(K::ArrowDown),
-        Key::Left => named(K::ArrowLeft),
-        Key::Right => named(K::ArrowRight),
-        Key::Home => named(K::Home),
-        Key::End => named(K::End),
-        Key::Insert => named(K::Insert),
-        Key::Delete => named(K::Delete),
-        Key::PageUp => named(K::PageUp),
-        Key::PageDown => named(K::PageDown),
-        Key::Function(n @ 1..=12) => named(FUNCTIONS[usize::from(n - 1)]),
+fn physical(key: &Key) -> Option<(K, char)> {
+    let named = match key {
         Key::Text(text) => {
             let c = text.chars().next()?.to_lowercase().next()?;
-            let key = match c {
-                'a'..='z' => LETTERS[(c as u8 - b'a') as usize],
-                '0'..='9' => DIGITS[(c as u8 - b'0') as usize],
-                ' ' => K::Space,
-                '[' => K::BracketLeft,
-                ']' => K::BracketRight,
-                '\\' => K::Backslash,
-                '/' => K::Slash,
-                '-' => K::Minus,
-                _ => K::Unidentified,
-            };
-            Some((key, c))
+            return Some((typing(c), c));
         }
-        _ => None,
+        Key::Enter => K::Enter,
+        Key::Tab => K::Tab,
+        Key::Backspace => K::Backspace,
+        Key::Escape => K::Escape,
+        Key::Up => K::ArrowUp,
+        Key::Down => K::ArrowDown,
+        Key::Left => K::ArrowLeft,
+        Key::Right => K::ArrowRight,
+        Key::Home => K::Home,
+        Key::End => K::End,
+        Key::Insert => K::Insert,
+        Key::Delete => K::Delete,
+        Key::PageUp => K::PageUp,
+        Key::PageDown => K::PageDown,
+        Key::Function(n @ 1..=12) => after(K::F1, n - 1),
+        _ => return None,
+    };
+    Some((named, '\0'))
+}
+
+/// The key that types a lowercase character.
+fn typing(c: char) -> K {
+    match c {
+        'a'..='z' => after(K::A, c as u8 - b'a'),
+        '0'..='9' => after(K::Digit0, c as u8 - b'0'),
+        ' ' => K::Space,
+        '[' => K::BracketLeft,
+        ']' => K::BracketRight,
+        '\\' => K::Backslash,
+        '/' => K::Slash,
+        '-' => K::Minus,
+        _ => K::Unidentified,
     }
+}
+
+/// The key that is `steps` after `first`. Letters, digits and function keys are numbered in a row.
+fn after(first: K, steps: u8) -> K {
+    const {
+        assert!(K::Z as i32 - K::A as i32 == 25);
+        assert!(K::Digit9 as i32 - K::Digit0 as i32 == 9);
+        assert!(K::F12 as i32 - K::F1 as i32 == 11);
+    }
+    K::try_from(first as i32 + i32::from(steps)).unwrap_or(K::Unidentified)
 }
 
 impl Ghostty {
