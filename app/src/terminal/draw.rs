@@ -1,8 +1,10 @@
 //! Turns a line of cells into a row of Rune's grid.
 
+use std::sync::LazyLock;
+
 use rune::{Color, GridRow, LineCap, Path, Shape as Vector, Span, TextDecoration, TextStyle};
 
-use super::{Cursor, Font, Line, Rgb, Shape, Theme};
+use super::{Cell, Cursor, Font, Line, Rgb, Shape, Theme};
 
 fn color([r, g, b]: Rgb) -> Color {
     Color::srgb_u8(r, g, b)
@@ -23,113 +25,164 @@ fn is_plain(text: &str) -> bool {
 }
 
 pub fn row(line: &Line, cursor: Option<Cursor>, font: &Font, theme: &Theme) -> GridRow {
-    let mut text = String::with_capacity(line.cells.len());
-    let mut spans: Vec<Span> = Vec::new();
-    let mut last = None;
-    let mut fills: Vec<(u16, u16, Rgb)> = Vec::new();
-    let mut placed = Vec::new();
-    let mut strikes = Vec::new();
-    let mut over = Vector::new();
+    let mut row = Row { text: String::with_capacity(line.cells.len()), ..Row::default() };
+    let block = cursor.filter(|cursor| cursor.shape == Shape::Block).map(|cursor| cursor.col);
     for (col, cell, content) in line.iter() {
-        let on_block = cursor.is_some_and(|c| c.col == col && c.shape == Shape::Block);
-        let back = cell.bg.unwrap_or(theme.background);
-        let mut ink = if cell.dim { dimmed(cell.fg, back) } else { cell.fg };
-        let mut fill = if cell.selected { Some(theme.selection) } else { cell.bg };
-        if on_block {
-            (ink, fill) = (theme.background, Some(theme.cursor));
-        }
-        let end = col + u16::from(cell.width);
+        let (ink, fill) = colors(cell, block == Some(col), theme);
         if let Some(fill) = fill {
-            match fills.last_mut() {
-                Some(run) if run.1 == col && run.2 == fill => run.1 = end,
-                _ => fills.push((col, end, fill)),
-            }
+            row.fill(col, col + u16::from(cell.width), fill);
         }
-        let start = text.len();
-        let drawn = content.chars().next().filter(|_| content.chars().count() == 1);
-        if is_plain(content) {
-            text.push_str(content);
-        } else {
-            (0..cell.width).for_each(|_| text.push(' '));
-            let x = f32::from(col) * font.width;
-            match drawn.and_then(|c| draw(&mut over, c, x, font, color(ink))) {
-                Some(()) => {}
-                None => placed.push((col, cell.width.into(), content.to_owned(), cell.bold, color(ink))),
-            }
-        }
-        let look = (ink, cell.bold, cell.italic, cell.underline);
-        match spans.last_mut() {
-            Some(span) if last == Some(look) => span.end = text.len() as u32,
-            _ => {
-                let mut span = Span::new(start, text.len()).color(color(ink));
-                if cell.bold {
-                    span = span.weight(700.0);
-                }
-                if cell.italic {
-                    span = span.italic();
-                }
-                span.underline = cell.underline.then(|| color(ink));
-                spans.push(span);
-                last = Some(look);
-            }
-        }
-        if cell.strike {
-            strikes.push(TextDecoration::strikethrough(start..text.len()));
-        }
+        row.write(col, cell, content, ink, font);
     }
     if let Some(cursor) = cursor {
-        let x = f32::from(cursor.col) * font.width;
-        let ink = color(theme.cursor);
-        over = match cursor.shape {
-            Shape::Block => over,
-            Shape::Bar => over.rect([x, 0.0, 2.0, font.height], ink),
-            Shape::Underline => over.rect([x, font.height - 2.0, font.width, 2.0], ink),
-        };
+        row.point(cursor, color(theme.cursor), font);
     }
-    let mut row = GridRow::new(text, spans, font.style).text_decorations(strikes);
-    for (start, end, fill) in fills {
-        row = row.fill(start, end, color(fill));
-    }
-    for (col, width, content, bold, ink) in placed {
-        let icon = content.starts_with(|c| matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}'));
-        let style = if icon { font.icons } else { font.style };
-        let style = TextStyle { weight: if bold { 700.0 } else { style.weight }, ..style };
-        row = row.cell(col, width, content, style, ink);
-    }
-    row.shape(over)
+    row.finish(font.style)
 }
 
-/// Strokes from the middle of a cell to its top, bottom, left and right: 0 none, 1 thin, 2 thick.
+/// The colors of a cell's text and of what is behind it.
+fn colors(cell: &Cell, under_block: bool, theme: &Theme) -> (Rgb, Option<Rgb>) {
+    if under_block {
+        return (theme.background, Some(theme.cursor));
+    }
+    let ink = if cell.dim { dimmed(cell.fg, cell.bg.unwrap_or(theme.background)) } else { cell.fg };
+    (ink, if cell.selected { Some(theme.selection) } else { cell.bg })
+}
+
+/// The parts of a row, which come in cell by cell.
+#[derive(Default)]
+struct Row {
+    /// With spaces for what is drawn or placed.
+    text: String,
+    spans: Vec<Span>,
+    /// Color, bold, italic and underlined, as the last span has it.
+    look: Option<(Rgb, bool, bool, bool)>,
+    strikes: Vec<TextDecoration>,
+    /// What is behind the text, from one column to before another.
+    fills: Vec<(u16, u16, Rgb)>,
+    /// Characters with a place of their own: column and width come first.
+    placed: Vec<(u16, u16, String, TextStyle, Color)>,
+    /// Lines, blocks and the cursor.
+    over: Vector,
+}
+
+impl Row {
+    fn fill(&mut self, start: u16, end: u16, fill: Rgb) {
+        match self.fills.last_mut() {
+            Some(run) if run.1 == start && run.2 == fill => run.1 = end,
+            _ => self.fills.push((start, end, fill)),
+        }
+    }
+
+    fn write(&mut self, col: u16, cell: &Cell, content: &str, ink: Rgb, font: &Font) {
+        let start = self.text.len();
+        if is_plain(content) {
+            self.text.push_str(content);
+        } else {
+            (0..cell.width).for_each(|_| self.text.push(' '));
+            self.place(col, cell, content, color(ink), font);
+        }
+        self.style(start, cell, ink);
+        if cell.strike {
+            self.strikes.push(TextDecoration::strikethrough(start..self.text.len()));
+        }
+    }
+
+    /// Draws the content of a cell, or gives it a place of its own.
+    fn place(&mut self, col: u16, cell: &Cell, content: &str, ink: Color, font: &Font) {
+        let mut chars = content.chars();
+        if let (Some(c), None) = (chars.next(), chars.next())
+            && draw(&mut self.over, c, f32::from(col) * font.width, font, ink).is_some()
+        {
+            return;
+        }
+        let icon = content.starts_with(|c| matches!(c, '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}'));
+        let mut style = if icon { font.icons } else { font.style };
+        if cell.bold {
+            style.weight = 700.0;
+        }
+        self.placed.push((col, cell.width.into(), content.to_owned(), style, ink));
+    }
+
+    /// Has the text from `start` on look as its cell says.
+    fn style(&mut self, start: usize, cell: &Cell, ink: Rgb) {
+        let look = Some((ink, cell.bold, cell.italic, cell.underline));
+        if let Some(span) = self.spans.last_mut().filter(|_| self.look == look) {
+            span.end = self.text.len() as u32;
+            return;
+        }
+        let mut span = Span::new(start, self.text.len()).color(color(ink));
+        if cell.bold {
+            span = span.weight(700.0);
+        }
+        if cell.italic {
+            span = span.italic();
+        }
+        span.underline = cell.underline.then(|| color(ink));
+        self.spans.push(span);
+        self.look = look;
+    }
+
+    /// Draws the cursor, unless it is a block: that is in the colors of its cell.
+    fn point(&mut self, cursor: Cursor, ink: Color, font: &Font) {
+        let x = f32::from(cursor.col) * font.width;
+        let rect = match cursor.shape {
+            Shape::Block => return,
+            Shape::Bar => [x, 0.0, 2.0, font.height],
+            Shape::Underline => [x, font.height - 2.0, font.width, 2.0],
+        };
+        self.over = std::mem::take(&mut self.over).rect(rect, ink);
+    }
+
+    fn finish(self, style: TextStyle) -> GridRow {
+        let mut row = GridRow::new(self.text, self.spans, style).text_decorations(self.strikes);
+        for (start, end, fill) in self.fills {
+            row = row.fill(start, end, color(fill));
+        }
+        for (col, width, content, style, ink) in self.placed {
+            row = row.cell(col, width, content, style, ink);
+        }
+        row.shape(self.over)
+    }
+}
+
+/// Characters of lines, thin and thick, by where they go from the middle of a cell: to its top, bottom,
+/// left and right.
+const LINES: [(&str, &str, [u8; 4]); 15] = [
+    ("─╌┄┈", "━╍┅┉", [0, 0, 1, 1]),
+    ("│╎┆┊", "┃╏┇┋", [1, 1, 0, 0]),
+    ("┌", "┏", [0, 1, 0, 1]),
+    ("┐", "┓", [0, 1, 1, 0]),
+    ("└", "┗", [1, 0, 0, 1]),
+    ("┘", "┛", [1, 0, 1, 0]),
+    ("├", "┣", [1, 1, 0, 1]),
+    ("┤", "┫", [1, 1, 1, 0]),
+    ("┬", "┳", [0, 1, 1, 1]),
+    ("┴", "┻", [1, 0, 1, 1]),
+    ("┼", "╋", [1, 1, 1, 1]),
+    ("╴", "", [0, 0, 1, 0]),
+    ("╵", "", [1, 0, 0, 0]),
+    ("╶", "", [0, 0, 0, 1]),
+    ("╷", "", [0, 1, 0, 0]),
+];
+
+/// The strokes of each character from `─` on. A search in [`LINES`] takes too long for rows full of them.
+static STROKES: LazyLock<[[u8; 4]; 128]> = LazyLock::new(|| {
+    let mut strokes = [[0; 4]; 128];
+    for (thin, thick, sides) in LINES {
+        for (characters, width) in [(thin, 1), (thick, 2)] {
+            for c in characters.chars() {
+                strokes[c as usize - '─' as usize] = sides.map(|side| side * width);
+            }
+        }
+    }
+    strokes
+});
+
+/// How wide the strokes of a line are to each side, in the order of [`LINES`]: 0 none, 1 thin, 2 thick.
 fn strokes(c: char) -> Option<[u8; 4]> {
-    Some(match c {
-        '─' | '╌' | '┄' | '┈' => [0, 0, 1, 1],
-        '│' | '╎' | '┆' | '┊' => [1, 1, 0, 0],
-        '┌' => [0, 1, 0, 1],
-        '┐' => [0, 1, 1, 0],
-        '└' => [1, 0, 0, 1],
-        '┘' => [1, 0, 1, 0],
-        '├' => [1, 1, 0, 1],
-        '┤' => [1, 1, 1, 0],
-        '┬' => [0, 1, 1, 1],
-        '┴' => [1, 0, 1, 1],
-        '┼' => [1, 1, 1, 1],
-        '╴' => [0, 0, 1, 0],
-        '╵' => [1, 0, 0, 0],
-        '╶' => [0, 0, 0, 1],
-        '╷' => [0, 1, 0, 0],
-        '━' | '╍' | '┅' | '┉' => [0, 0, 2, 2],
-        '┃' | '╏' | '┇' | '┋' => [2, 2, 0, 0],
-        '┏' => [0, 2, 0, 2],
-        '┓' => [0, 2, 2, 0],
-        '┗' => [2, 0, 0, 2],
-        '┛' => [2, 0, 2, 0],
-        '┣' => [2, 2, 0, 2],
-        '┫' => [2, 2, 2, 0],
-        '┳' => [0, 2, 2, 2],
-        '┻' => [2, 0, 2, 2],
-        '╋' => [2, 2, 2, 2],
-        _ => return None,
-    })
+    let strokes = STROKES.get((c as usize).checked_sub('─' as usize)?)?;
+    (*strokes != [0; 4]).then_some(*strokes)
 }
 
 /// Parts of a cell that block characters fill: left, top, right and bottom, as fractions.
