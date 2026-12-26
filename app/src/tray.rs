@@ -4,6 +4,7 @@ use rune::login_item::LoginItemStatus;
 use rune::{AppHandle, Tray, TrayError, TrayEvent, TrayIcon, TrayItem, TraySpec};
 use sidestack_core::describe::{name, risks};
 
+use crate::settings;
 use crate::state::App;
 
 const PROJECTS: usize = 5;
@@ -29,7 +30,7 @@ pub fn new(app: AppHandle<App>) -> Result<Tray, TrayError> {
         TrayEvent::Activate { .. } => app.open(),
         TrayEvent::Menu(id) => match id.as_str() {
             OPEN => app.open(),
-            SETTINGS => app.update(|s, _| s.show_settings()),
+            SETTINGS => app.update(|s, _| settings::show(s)),
             LOGIN => app.update(|s, _| s.toggle_login()),
             QUIT => app.quit(),
             id => {
@@ -41,6 +42,12 @@ pub fn new(app: AppHandle<App>) -> Result<Tray, TrayError> {
         },
         _ => {}
     })
+}
+
+/// Brings the icon's menu up to date.
+pub fn update(s: &mut App) {
+    let menu = menu(s);
+    s.set_tray_menu(menu);
 }
 
 pub fn menu(s: &App) -> Vec<TrayItem> {

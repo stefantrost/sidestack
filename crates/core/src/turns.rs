@@ -1,4 +1,4 @@
-//! How a session's last turn went, read from the end of its transcript (Claude Code, omp).
+//! What an agent is doing or how its last turn went, read from the end of a transcript (Claude Code, omp).
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -8,11 +8,25 @@ use anyhow::Result;
 use jiff::Timestamp;
 use serde::Deserialize;
 
-use crate::agents::State;
-
 const TAIL: u64 = 1 << 16;
 /// Tools agents ask the user with.
-pub const ASKING: [&str; 2] = ["ask", "AskUserQuestion"];
+pub(crate) const ASKING: [&str; 2] = ["ask", "AskUserQuestion"];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum State {
+    /// Can't go on without the user's permission or answer.
+    Waiting,
+    /// Finished its turn with a question.
+    Asked,
+    /// An error ended its turn.
+    Failed,
+    Working,
+    /// Finished its turn without a question.
+    Done,
+    /// Open, but wasn't asked anything yet or was stopped by the user.
+    Idle,
+    Unknown,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -81,7 +95,7 @@ impl Content {
 }
 
 /// `Working` when the turn isn't over. `None` when nobody said anything yet.
-pub fn last(transcript: &Path) -> Result<Option<(State, Option<Timestamp>)>> {
+pub(crate) fn last(transcript: &Path) -> Result<Option<(State, Option<Timestamp>)>> {
     let mut file = File::open(transcript)?;
     let length = file.metadata()?.len();
     let mut size = TAIL;
@@ -170,7 +184,7 @@ impl Later {
 }
 
 /// The state of an agent whose turn ended with `text`. Most questions are asked this way.
-pub fn finished(text: &str) -> State {
+pub(crate) fn finished(text: &str) -> State {
     let end = text.trim_end_matches(|c: char| c.is_whitespace() || "*_`\"')”’".contains(c));
     if end.ends_with('?') { State::Asked } else { State::Done }
 }

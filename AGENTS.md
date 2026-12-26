@@ -37,9 +37,9 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 
 - `crates/core`: everything Sidestack knows and does. Wording shared by both front ends is in `describe.rs`.
 - `crates/cli`: the `sidestack` command. `crates/metrics`: measures code. A library that never knows about Sidestack.
-- `gate` checks this: `crates/core` must not use `rune` or `rune_kit`, and `crates/metrics` must not use `crates/core`.
-- `app`: the window, built with Rune. `view`, `top_bar`, `sidebar` and `tabs` draw what `state.rs` and `state/` hold. Slow work
-  reports to `state/news.rs`. `terminal/` is the terminal tab. `scripts/bundle.sh` makes a Mac app, `docs/releasing.md` publishes it.
+- `gate` checks this: `crates/core` must not use `rune` or `rune_kit`, and `crates/metrics` must not use `crates/core`. New loops fail, too.
+- `app`: the window, built with Rune. `window` joins the pages, which draw what `state/` holds. The state knows no page: `main.rs`
+  connects them. Slow work reports to `state/news.rs`. `scripts/bundle.sh` makes a Mac app, `docs/releasing.md` publishes it.
 - `crates/core/tests/traces.rs`: tests on real files, repositories and stand-in LLMs. Copy from it for new ones.
 - `app/tests/e2e.rs`: starts the real app without a screen, clicks, and checks which commands it runs.
 

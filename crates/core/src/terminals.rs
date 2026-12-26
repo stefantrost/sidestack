@@ -1,34 +1,17 @@
-//! Finds agents in terminals, goes to them, and finds the commands to call.
+//! Finds agents among the processes in terminals, and tells which programs are installed.
 
 use std::collections::{BTreeMap, HashMap};
-use std::env;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use anyhow::{Context, Result, bail};
+use anyhow::Result;
 
-use crate::agents::Agent;
-use crate::sessions::Tool;
-use crate::{git, text, tmux};
+use crate::programs::{find, run};
+use crate::tools::Tool;
+use crate::{git, tmux};
 
 const NO_NVIM: &str =
     "Files open in nvim, and it wasn't found. Install it, for example with `brew install neovim`.";
-
-/// Brings `agent` to the front of its tmux session, which it returns. One outside of tmux can't be shown.
-pub fn go_to(agent: &Agent) -> Result<String> {
-    let Agent { pid, tty, .. } = agent;
-    if Processes::read()?.0.get(pid).is_none_or(|p| p.tty != *tty) {
-        bail!("The agent has just ended.");
-    }
-    let Some(pane) = tmux::Pane::at(tty) else {
-        bail!(
-            "It runs in another terminal ({tty}) without tmux, so it can't be shown here. Quit it there, \
-             then continue it here."
-        );
-    };
-    pane.select()?;
-    Ok(pane.session_name)
-}
 
 /// Every process with its parent, terminal and command line.
 pub struct Processes(HashMap<u32, Process>);
@@ -58,6 +41,11 @@ impl Processes {
             Some((pid.parse().ok()?, process))
         };
         Processes(list.lines().filter_map(process).collect())
+    }
+
+    /// Whether this process still runs in this terminal.
+    pub fn has(&self, pid: u32, tty: &str) -> bool {
+        self.0.get(&pid).is_some_and(|process| process.tty == tty)
     }
 
     /// `pid` and the processes it was started from, nearest first.
@@ -140,17 +128,6 @@ fn tool(name: &str) -> PathBuf {
     find(name).unwrap_or(name.into())
 }
 
-/// Finds a command, also where apps started from the Dock don't search.
-pub(crate) fn find(name: &str) -> Option<PathBuf> {
-    let path = env::var_os("PATH").unwrap_or_default();
-    let usual = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/sbin"].map(PathBuf::from);
-    let home = env::var_os("HOME").map(PathBuf::from);
-    // Where installers of coding agents put them.
-    let own = [".local/bin", "bin", ".bun/bin", ".opencode/bin", ".npm-global/bin", ".cargo/bin"];
-    let own = home.iter().flat_map(|home| own.map(|dir| home.join(dir)));
-    env::split_paths(&path).chain(usual).chain(own).map(|dir| dir.join(name)).find(|p| p.is_file())
-}
-
 /// The coding agents installed, in the order they are offered.
 pub fn agents_installed() -> Vec<Tool> {
     Tool::ALL.into_iter().filter(|tool| find(tool.command()).is_some()).collect()
@@ -164,22 +141,6 @@ pub fn missing() -> Vec<&'static str> {
         (find("nvim").is_some(), NO_NVIM),
     ];
     programs.into_iter().filter(|(there, _)| !there).map(|(_, say)| say).collect()
-}
-
-/// For a shell to read back as one word.
-pub fn quote(word: &str) -> String {
-    format!("'{}'", word.replace('\'', r"'\''"))
-}
-
-pub(crate) fn run(command: &mut Command) -> Result<String> {
-    let name =
-        Path::new(command.get_program()).file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let out = command.output().with_context(|| format!("can't run {name}"))?;
-    if !out.status.success() {
-        let error = text::clean(String::from_utf8_lossy(&out.stderr).trim());
-        bail!("{name} failed: {}", text::clip(&error, 300));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
 #[cfg(test)]
@@ -232,7 +193,7 @@ mod tests {
     #[test]
     fn folders_of_running_processes_are_read() {
         let me = std::process::id();
-        let here = env::current_dir().unwrap().canonicalize().unwrap();
+        let here = std::env::current_dir().unwrap().canonicalize().unwrap();
         assert_eq!(folders(&[me, u32::MAX >> 1]), BTreeMap::from([(me, here)]));
     }
 }

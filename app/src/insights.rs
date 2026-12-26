@@ -3,8 +3,6 @@
 
 mod architecture;
 
-use std::collections::HashSet;
-
 use jiff::civil::Date;
 use rune::{Color, Cursor, El, LineCap, Path, Shape, canvas_with, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
@@ -14,13 +12,12 @@ use sidestack_core::describe::insights::{
 use sidestack_core::describe::{count, list};
 use sidestack_core::git::Commit;
 use sidestack_core::insights::{
-    COGNITIVE, COMPLEXITIES, CopyPlace, Coupled, Function, History, Insights, LENGTHS, Language, MOST, Place,
-    Rewritten, Span, Step, class,
+    CopyPlace, Coupled, Function, History, Insights, Language, MOST, Place, Rewritten, Span, Step,
 };
-
+use sidestack_core::scope::{COGNITIVE, COMPLEXITIES, LENGTHS, class};
 use sidestack_core::trend::{Change, Measure};
 
-use crate::state::App;
+use crate::state::{App, InsightsPage};
 use crate::view::{paragraph, section, small};
 
 /// Lines of a list before the user asks for more.
@@ -33,16 +30,6 @@ const LANGUAGES: usize = 4;
 const TREND: [f32; 2] = [96.0, 22.0];
 /// Height of the bars for each day, week or month.
 const BARS: f32 = 96.0;
-
-#[derive(Default)]
-pub struct Page {
-    /// Number of the request whose answer is awaited or shown.
-    pub request: u32,
-    /// `None` until the code was read, or why it can't be.
-    pub read: Option<Result<Insights, String>>,
-    /// Lists to show in full, by key.
-    whole: HashSet<&'static str>,
-}
 
 pub fn page(s: &App, k: &Kit) -> El {
     let Some(page) = &s.insights else { return col() };
@@ -67,7 +54,7 @@ pub fn page(s: &App, k: &Kit) -> El {
 }
 
 /// What the code tells as it is now.
-fn code(page: &Page, read: &Insights, k: &Kit) -> Vec<El> {
+fn code(page: &InsightsPage, read: &Insights, k: &Kit) -> Vec<El> {
     let mut about = "Without empty lines and comments. Tests are left out of everything below.".to_owned();
     // A few lines of one aren't worth the words.
     let counted = read.languages.iter().filter(|l| !l.is_parsed && l.lines * 100 >= read.now.lines);
@@ -139,7 +126,7 @@ fn line(values: &[f32], [width, height]: [f32; 2], color: Color, zero: Color) ->
 }
 
 /// How long and how complex the functions are.
-fn sizes(page: &Page, read: &Insights, k: &Kit) -> [El; 2] {
+fn sizes(page: &InsightsPage, read: &Insights, k: &Kit) -> [El; 2] {
     let length = words::length(read);
     let entries = functions(&read.longest, |f| f.lines, LENGTHS, k);
     let about = "The bar shows how much code is in functions of each length.";
@@ -156,7 +143,7 @@ fn sizes(page: &Page, read: &Insights, k: &Kit) -> [El; 2] {
     [length, part("Complexity", &complexity, about, with_trend(read, Measure::Complex, [bar, list], k), k)]
 }
 
-fn cognitive(page: &Page, read: &Insights, k: &Kit) -> El {
+fn cognitive(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
     let entries = functions(&read.hardest, |f| f.cognitive, COGNITIVE, k);
     let about = "How hard a function is to follow. Unlike above, what is inside of other branches and loops counts \
                  more, and a whole switch counts once.";
@@ -171,7 +158,7 @@ fn cognitive(page: &Page, read: &Insights, k: &Kit) -> El {
     )
 }
 
-fn copies(page: &Page, read: &Insights, k: &Kit) -> El {
+fn copies(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
     let most = read.copies.iter().map(|copy| copy.lines).max().unwrap_or(0);
     let entries = read.copies.iter().take(MOST).filter_map(|copy| {
         let [one, other, ..] = &copy.places[..] else { return None };
@@ -208,7 +195,7 @@ fn copies(page: &Page, read: &Insights, k: &Kit) -> El {
     part("Duplicated code", &words::copies(read), about, with_trend(read, Measure::Copied, [list], k), k)
 }
 
-fn ignored(page: &Page, read: &Insights, k: &Kit) -> El {
+fn ignored(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
     let entries = read.ignored.iter().flatten().take(MOST).map(|(path, spot)| Entry {
         name: format!("{}:{}", split(path).1, spot.line),
         code: Some(spot.text.clone()),
@@ -223,7 +210,7 @@ fn ignored(page: &Page, read: &Insights, k: &Kit) -> El {
 }
 
 /// What the commits tell.
-fn work(page: &Page, history: &History, k: &Kit) -> Vec<El> {
+fn work(page: &InsightsPage, history: &History, k: &Kit) -> Vec<El> {
     vec![
         small(&words::period(history), k).key("period"),
         hotspots(page, history, k),
@@ -234,7 +221,7 @@ fn work(page: &Page, history: &History, k: &Kit) -> Vec<El> {
     ]
 }
 
-fn hotspots(page: &Page, history: &History, k: &Kit) -> El {
+fn hotspots(page: &InsightsPage, history: &History, k: &Kit) -> El {
     let hotspots = &history.hotspots;
     let cost = |(place, changes): &(Place, usize)| place.function.cognitive * changes;
     let most = hotspots.first().map_or(0, cost);
@@ -252,7 +239,7 @@ fn hotspots(page: &Page, history: &History, k: &Kit) -> El {
     part("Hotspots", &words::hotspots(history), about, [list], k)
 }
 
-fn rewritten(page: &Page, rewritten: &[Rewritten], k: &Kit) -> El {
+fn rewritten(page: &InsightsPage, rewritten: &[Rewritten], k: &Kit) -> El {
     let most = rewritten.first().map_or(1.0, |file| file.share().max(1.0));
     let entries = rewritten.iter().take(MOST).map(|file| {
         let color = if file.share() >= 1.0 { k.c.warning.icon } else { k.c.icon_muted };
@@ -273,7 +260,7 @@ fn rewritten(page: &Page, rewritten: &[Rewritten], k: &Kit) -> El {
     part("Relative churn", &words::churn(rewritten), about, [list], k)
 }
 
-fn fixes(page: &Page, history: &History, k: &Kit) -> El {
+fn fixes(page: &InsightsPage, history: &History, k: &Kit) -> El {
     let entries = history.fixed.iter().take(MOST).map(|(path, fixes)| Entry {
         value: format!("{} fixes", fixes.len()),
         about: path.clone(),
@@ -291,7 +278,7 @@ fn fixes(page: &Page, history: &History, k: &Kit) -> El {
     part("Past bug fixes", &words::fixes(history), about, [list], k)
 }
 
-fn coupled(page: &Page, coupled: &[Coupled], k: &Kit) -> El {
+fn coupled(page: &InsightsPage, coupled: &[Coupled], k: &Kit) -> El {
     let entries = coupled.iter().take(MOST).map(|pair| {
         let [one, other] = &pair.paths;
         let ((one_folder, one_name), (other_folder, other_name)) = (split(one), split(other));
@@ -520,7 +507,7 @@ impl Entry {
 }
 
 /// The first of them, with a button for the others.
-fn entries(key: &'static str, entries: Vec<Entry>, page: &Page, k: &Kit) -> El {
+fn entries(key: &'static str, entries: Vec<Entry>, page: &InsightsPage, k: &Kit) -> El {
     let whole = page.whole.contains(key);
     let more = entries.len().saturating_sub(FIRST);
     let shown = entries.into_iter().take(if whole { usize::MAX } else { FIRST });

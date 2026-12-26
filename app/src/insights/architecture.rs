@@ -9,10 +9,11 @@ use sidestack_core::describe::insights::{history, percent};
 use sidestack_core::insights::{Insights, MOST, Pair};
 use sidestack_core::trend::Measure;
 
-use super::{Entry, Open, Page, entries, or_top, part, share, split, with_trend};
+use super::{Entry, Open, entries, or_top, part, share, split, with_trend};
+use crate::state::InsightsPage;
 use crate::view::small;
 
-pub(super) fn parts(page: &Page, read: &Insights, k: &Kit) -> Vec<El> {
+pub(super) fn parts(page: &InsightsPage, read: &Insights, k: &Kit) -> Vec<El> {
     let about = match words::about(read) {
         Ok(about) => small(&about, k).key("architecture"),
         Err(note) => return vec![small(&note, k).key("no-architecture")],
@@ -29,7 +30,7 @@ pub(super) fn parts(page: &Page, read: &Insights, k: &Kit) -> Vec<El> {
     parts.into_iter().chain(pairs).collect()
 }
 
-fn loops(page: &Page, read: &Insights, k: &Kit) -> El {
+fn loops(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
     let modules = &read.architecture.modules;
     let closing: Vec<&Link> = modules.loops.iter().flat_map(|group| modules.closing(group)).collect();
     let groups = modules.loops.iter().take(MOST).map(|group| {
@@ -70,7 +71,7 @@ fn loops(page: &Page, read: &Insights, k: &Kit) -> El {
     part("Dependency loops", &words::loops(read), about, content, k)
 }
 
-fn rules(page: &Page, architecture: &Architecture, k: &Kit) -> El {
+fn rules(page: &InsightsPage, architecture: &Architecture, k: &Kit) -> El {
     let broken = architecture.breaches.iter().map(|breach| {
         let against = words::against(architecture, breach);
         Entry {
@@ -106,7 +107,7 @@ fn rules(page: &Page, architecture: &Architecture, k: &Kit) -> El {
     part("Rule violations", &words::rules(architecture), about, [list], k)
 }
 
-fn links(page: &Page, read: &Insights, k: &Kit) -> El {
+fn links(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
     let modules = &read.architecture.modules;
     let sum = |module: &Module| module.uses.len() + module.used_by.len();
     let all = read.architecture.most_linked();
@@ -133,7 +134,7 @@ fn links(page: &Page, read: &Insights, k: &Kit) -> El {
     part("Links in and out", &words::links(read), about, with_trend(read, Measure::Linked, [list], k), k)
 }
 
-fn reach(page: &Page, read: &Insights, k: &Kit) -> El {
+fn reach(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
     let modules = &read.architecture.modules;
     let all = read.architecture.furthest();
     let list = all.iter().take(MOST).map(|module| {
@@ -149,7 +150,7 @@ fn reach(page: &Page, read: &Insights, k: &Kit) -> El {
     part("Propagation cost", &words::reach(read), about, with_trend(read, Measure::Reach, [list], k), k)
 }
 
-fn pairs(page: &Page, modules: &Modules, pairs: &[Pair], k: &Kit) -> El {
+fn pairs(page: &InsightsPage, modules: &Modules, pairs: &[Pair], k: &Kit) -> El {
     let most = pairs.first().map_or(0, |pair| pair.together);
     let list = pairs.iter().take(MOST).map(|pair| {
         let [one, other] = pair.modules.map(|at| &modules.all[at]);

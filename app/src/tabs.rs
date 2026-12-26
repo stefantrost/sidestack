@@ -1,90 +1,19 @@
-//! The tabs of a project's page. A tab is only there when it has something to show.
-
-use std::path::PathBuf;
+//! The tabs of a project's page, and what is in them.
 
 use jiff::Timestamp;
-use jiff::tz::TimeZone;
 use rune::{El, Tx, col, el, row};
-use rune_kit::{
-    Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, MissingImage, SegmentedControl,
-    SegmentedMetrics, Spinner,
-};
-use sidestack_core::describe::{Stint, age, timeline};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, SegmentedControl, SegmentedMetrics, Spinner};
+use sidestack_core::describe::age;
 use sidestack_core::docs::{Part, Plan};
-use sidestack_core::git::{COMMITS, Commit};
-use sidestack_core::sessions::Session;
-use sidestack_core::{Facts, Status, text as plain};
+use sidestack_core::{Facts, Status};
 
-use crate::state::App;
-use crate::view::{button, markdown, paragraph, section, small};
-use crate::{details, insights, tickets};
-
-/// Uncommitted files listed before the rest is only counted.
-const FILES: usize = 20;
-
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum Tab {
-    /// The project's README, or the way to get one.
-    #[default]
-    Readme,
-    History,
-    Plan,
-    /// What the code tells about where work is hard.
-    Insights,
-    /// Programs running in tmux.
-    Terminal,
-    /// Another document, by path.
-    Doc(String),
-}
-
-impl Tab {
-    fn label(&self) -> &str {
-        match self {
-            Tab::Readme => "README",
-            Tab::History => "History",
-            Tab::Plan => "Plan",
-            Tab::Insights => "Insights",
-            Tab::Terminal => "Terminal",
-            Tab::Doc(path) => path,
-        }
-    }
-
-    pub fn id(&self) -> &str {
-        match self {
-            Tab::Readme => "readme",
-            Tab::History => "history",
-            Tab::Plan => "plan",
-            Tab::Insights => "insights",
-            Tab::Terminal => "terminal",
-            Tab::Doc(path) => path,
-        }
-    }
-}
-
-fn of(s: &App, facts: &Facts) -> Vec<Tab> {
-    let git = facts.git.as_ref().is_some_and(|g| !g.commits.is_empty() || !g.changed.is_empty());
-    let mut tabs = Vec::new();
-    tabs.extend((facts.status != Status::Gone).then_some(Tab::Readme));
-    tabs.extend((s.session().is_some() && !s.split_is_open()).then_some(Tab::Terminal));
-    tabs.extend((git || !facts.sessions.is_empty()).then_some(Tab::History));
-    // Also without a plan: that is where the first ticket is added.
-    tabs.extend((facts.status != Status::Gone).then_some(Tab::Plan));
-    // Whether there is code is only known once it was read.
-    tabs.extend((!matches!(facts.status, Status::Gone | Status::Empty)).then_some(Tab::Insights));
-    let others = facts.docs.iter().filter(|doc| !doc.is_readme());
-    tabs.extend(others.map(|doc| Tab::Doc(doc.path.clone())));
-    tabs
-}
-
-/// The chosen tab, or the first one once that has nothing to show anymore.
-pub fn shown(s: &App, facts: &Facts) -> Tab {
-    let tabs = of(s, facts);
-    if tabs.contains(&s.tab) { s.tab.clone() } else { tabs.into_iter().next().unwrap_or_default() }
-}
+use crate::state::{App, Tab};
+use crate::view::{button, document, paragraph, section, small};
+use crate::{details, history, insights, settings, tickets};
 
 /// `None` when there is only one.
 pub fn bar(s: &App, facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
-    let tabs = of(s, facts);
+    let tabs = s.tabs(facts);
     let labels: Vec<&str> = tabs.iter().map(Tab::label).collect();
     let selected = tabs.iter().position(|tab| tab == shown);
     // Each as wide as its label: as wide as the longest, they wouldn't all fit next to the icons.
@@ -98,7 +27,7 @@ pub fn bar(s: &App, facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
         bar = bar.segment_key(i, format!("tab-{}", tab.id()));
     }
     let bar = bar.on_pick(|s: &mut App, i, _: &mut Tx| {
-        if let Some(tab) = s.project().and_then(|facts| of(s, facts).into_iter().nth(i)) {
+        if let Some(tab) = s.project().and_then(|facts| s.tabs(facts).into_iter().nth(i)) {
             s.show_tab(tab);
         }
     });
@@ -115,7 +44,7 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
         },
         Tab::History => match s.details.as_ref().zip(s.detailed()) {
             Some((details, session)) => details::page(s, facts, session, details, k),
-            None => history(s, facts, k),
+            None => history::page(s, facts, k),
         },
         Tab::Plan => {
             let plans = facts.plans.iter().map(|p| plan(p, s, k).key(p.path.clone()));
@@ -146,7 +75,7 @@ fn no_readme(s: &App, facts: &Facts, k: &Kit) -> El {
         return body;
     }
     if !s.has_llm() {
-        let choose = button("Choose who writes it", ButtonVariant::Outline, App::show_settings, k);
+        let choose = button("Choose who writes it", ButtonVariant::Outline, settings::show, k);
         let note = "Claude or a model on this computer can write one.";
         return body.child(small(note, k)).child(row().child(choose.key("choose-llm")));
     }
@@ -160,15 +89,6 @@ fn no_readme(s: &App, facts: &Facts, k: &Kit) -> El {
         s.model()
     );
     body.children(why).child(small(&note, k)).child(row().child(write))
-}
-
-/// The text of a file, or a part of it. `path` is the file's in the project.
-pub fn document(text: &str, path: &str, k: &Kit) -> El {
-    // Data for other programs above the text would be drawn as one big heading.
-    let front = text.strip_prefix("---\n").and_then(|rest| rest.split_once("\n---\n"));
-    let front = front.filter(|(data, _)| data.lines().next().is_some_and(|line| line.contains(':')));
-    let text = front.map_or(text, |(_, text)| text);
-    markdown(text, path).missing_image(MissingImage::AltText).build(k)
 }
 
 /// What is left of a plan. The whole file only when asked for, or when it has no checkboxes to tell.
@@ -228,98 +148,4 @@ fn part(part: &Part, path: &str, k: &Kit) -> El {
     let progress = format!("{} of {} done", part.done, part.done + part.items.len());
     let progress = (part.done > 0).then(|| small(&progress, k));
     section(heading, progress.into_iter().chain([items]).collect(), k)
-}
-
-fn history(s: &App, facts: &Facts, k: &Kit) -> El {
-    let mut body = col().gap(22.0);
-    let changed = facts.git.iter().flat_map(|g| &g.changed);
-    let mut files: Vec<El> = changed
-        .clone()
-        .take(FILES)
-        .map(|path| paragraph(&plain::clean(&path.to_string_lossy()), k.c.text_base, k))
-        .collect();
-    let more = changed.count() - files.len();
-    if more > 0 {
-        files.push(small(&format!("and {more} more"), k));
-    }
-    if !files.is_empty() {
-        body = body.child(section("Uncommitted", files, k).key("uncommitted"));
-    }
-    for day in timeline(facts, &s.now.to_zoned_datetime(TimeZone::system())) {
-        let stints = day.stints.iter().map(|stint| {
-            let source = stint.session.sources.first().cloned().unwrap_or_default();
-            let name = source.file_stem().unwrap_or_default().to_string_lossy();
-            self::stint(s, stint, format!("session-{}-{name}", day.date), source.clone(), k)
-        });
-        let others = (!day.others.is_empty()).then(|| {
-            // Without any session, there was none to look for.
-            let title = (!facts.sessions.is_empty()).then(|| small("No session found", k));
-            col().w_full().gap(6.0).children(title).children(day.others.iter().map(|c| commit(c, LISTED, k)))
-        });
-        let rows = col().w_full().gap(14.0).children(stints).children(others);
-        body = body.child(section(&day.title, vec![rows], k).key(day.title));
-    }
-    if facts.git.as_ref().is_some_and(|g| g.commits.len() + g.elsewhere.len() >= COMMITS) {
-        body = body.child(small(&format!("Older commits than the latest {COMMITS} are not listed."), k));
-    }
-    body
-}
-
-/// A session with the commits it made that day. `key` is for its headline.
-fn stint(s: &App, stint: &Stint, key: String, source: PathBuf, k: &Kit) -> El {
-    let session = stint.session;
-    let headline = key.clone();
-    let title = Link::new(session.base_title().unwrap_or("untitled"))
-        .variant(LinkVariant::Neutral)
-        .font(k.ty.body)
-        .wrap()
-        .on_press(move |s: &mut App| s.show_details(source.clone(), headline.clone()))
-        .build(k);
-    let title = col().items_start().gap(2.0).child(title.key(key)).child(small(&stint.about(), k));
-    let resume = stint.is_latest.then(|| resume(s, session, k));
-    let line = line(title, k.c.text_base, k).children(resume);
-    col().w_full().gap(6.0).child(line).children(stint.commits.iter().map(|c| commit(c, LISTED, k)))
-}
-
-/// The way to go on with a session, or why there is none.
-pub fn resume(s: &App, session: &Session, k: &Kit) -> El {
-    match (&session.id, session.resume()) {
-        _ if s.agent_in(session).is_some() => small("open now", k),
-        (Some(id), Some(command)) => {
-            let (dir, tool) = (session.cwd.clone(), session.tool);
-            let button = Button::new("Continue")
-                .variant(ButtonVariant::Outline)
-                .control_size(ControlSize::Small)
-                .on_press(move |s: &mut App| s.continue_session(dir.clone(), tool, command.clone()))
-                .build(k);
-            button.key(format!("continue-{id}"))
-        }
-        _ => small("deleted", k),
-    }
-}
-
-/// Where a page lists its commits. Elsewhere on it, one of them may be there again.
-pub const LISTED: &str = "commit";
-
-/// A commit to click. `place` tells it from the same one elsewhere on the page.
-pub fn commit(commit: &Commit, place: &str, k: &Kit) -> El {
-    let branch = commit.branch.as_ref().map(|branch| small(&format!("not merged, on {branch}"), k));
-    let key = format!("{place}-{}", commit.hash);
-    let (opened, from) = (commit.clone(), key.clone());
-    let subject = Link::new(&commit.subject)
-        .variant(LinkVariant::Muted)
-        .font(k.ty.body)
-        .wrap()
-        .on_press(move |s: &mut App| s.show_commit(opened.clone(), from.clone()))
-        .build(k);
-    let subject = col().grow(1.0).min_w(0.0).items_start().gap(2.0).child(subject.key(key)).children(branch);
-    // All as wide, so that the subjects line up.
-    let hash = small(&commit.hash, k).w(56.0);
-    row().w_full().items_center().gap(10.0).pl(20.0).child(hash).child(subject)
-}
-
-/// A dot, `content` and room for more at the end.
-fn line(content: El, dot: rune::Color, k: &Kit) -> El {
-    let dot = rune::text("●").font(k.ty.small).color(dot);
-    row().w_full().items_center().gap(10.0).child(dot).child(content.grow(1.0).min_w(0.0))
 }

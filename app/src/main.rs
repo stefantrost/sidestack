@@ -1,5 +1,6 @@
 mod commit;
 mod details;
+mod history;
 mod ideas;
 mod insights;
 mod menu;
@@ -12,18 +13,20 @@ mod split;
 mod state;
 mod tabs;
 mod terminal;
+mod terminal_view;
 mod tickets;
 mod top_bar;
 mod tray;
 mod view;
 mod welcome;
+mod window;
 
 use rune::{AppSpec, Chrome, Ime, KeyEvent, Tx};
 use rune_kit::shell;
 use sidestack_core::Sidestack;
 
 use outside::Outside;
-use state::{App, News};
+use state::{App, News, Offers};
 
 fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
@@ -38,18 +41,28 @@ fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
     true
 }
 
+/// [`App::poll`], and what shows the state outside of the window.
+fn poll(s: &mut App, time: f64, tx: &mut Tx) -> bool {
+    let changed = s.poll(time, tx);
+    menu::update(s);
+    if changed {
+        tray::update(s);
+    }
+    changed
+}
+
 fn app(state: App) -> rune::App<App> {
     let chrome = Chrome { full_size_content: true, traffic_lights: Some((16.0, 17.0)), drag_regions: true };
     let outbox = state.outbox();
     let placement = state.placement;
     let spec = AppSpec {
         setup: Some(App::start),
-        poll: Some(App::poll),
+        poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new("Sidestack", (1040.0, 680.0), || unreachable!("started with a state"), view::view)
+        ..AppSpec::new("Sidestack", (1040.0, 680.0), || unreachable!("started with a state"), window::view)
     };
     let app = spec.with_state(state).chrome(chrome);
-    let app = menu::items(&menu::Shown::default()).into_iter().fold(app, |app, item| app.menu_item(item));
+    let app = menu::items(&Offers::default()).into_iter().fold(app, |app, item| app.menu_item(item));
     let app = app
         // The icon in the top bar stays when the window is closed.
         .keep_running()
@@ -94,7 +107,10 @@ fn main() {
             clicked.open();
         });
         match tray::new(app.handle()) {
-            Ok(tray) => app.handle().update(|s, _| s.attach(tray)),
+            Ok(icon) => app.handle().update(|s, _| {
+                s.attach(icon);
+                tray::update(s);
+            }),
             Err(e) => eprintln!("sidestack: no icon in the top bar: {e}"),
         }
     }
@@ -115,11 +131,12 @@ mod tests {
     use anyhow::Result;
     use rune::{Env, Key, MenuItem, Mods, Runtime, TrayItem};
     use serde_json::{Value, json};
-    use sidestack_core::Config;
-    use sidestack_core::agents::{Agent, State};
     use sidestack_core::config::{Day, Provider};
     use sidestack_core::git::Commit;
-    use sidestack_core::sessions::Tool;
+    use sidestack_core::tools::Tool;
+    use sidestack_core::turns::State;
+    use sidestack_core::{Agent, Config};
+    use state::Tab;
     use tempfile::TempDir;
     use terminal::Screen;
 
@@ -252,7 +269,7 @@ mod tests {
                 }
             }
             let mut all = Vec::new();
-            add(&menu::items(&menu::Shown::of(&self.rt.state)), &mut all);
+            add(&menu::items(&self.rt.state.offers()), &mut all);
             all
         }
 
@@ -441,7 +458,7 @@ mod tests {
         window.click("./AGENTS.md");
         assert!(window.rt.state.error.is_none());
         window.click("README.md");
-        assert!(window.rt.state.tab == tabs::Tab::Readme);
+        assert!(window.rt.state.tab == Tab::Readme);
         window.click("./AGENTS.md");
         let opened = window.click_and_open("docs/a%20guide.md#start");
         let nvim = Some("nvim -- 'docs/a guide.md'".into());
@@ -508,7 +525,7 @@ mod tests {
         window.click("personal/zeta");
         let zeta = || "Projects/personal/zeta".to_owned();
         assert_eq!(window.pick_and_open("open-terminal"), (zeta(), None));
-        assert!(window.rt.state.tab == tabs::Tab::Terminal);
+        assert!(window.rt.state.tab == Tab::Terminal);
         assert_eq!(window.pick_and_open("edit"), (zeta(), Some("nvim .".into())));
         assert_eq!(window.offers("browse"), None, "without a remote there is no page");
         window.click("ideas");
@@ -747,7 +764,7 @@ mod tests {
         window.wait("the third file", |w| w.shows("the end"));
         let nvim = Some("nvim -- 'short.txt'".into());
         assert_eq!(window.click_and_open("open-2"), ("Projects/playground/alpha".into(), nvim));
-        assert!(window.rt.state.tab == tabs::Tab::Terminal);
+        assert!(window.rt.state.tab == Tab::Terminal);
         window.click("tab-history");
         window.settle();
         assert!(window.shows("3 files, +205 −0"), "back from nvim, the commit is still open");
@@ -1533,7 +1550,7 @@ mod tests {
         window.press(Key::Left);
         write(&mut window, "");
         window.wait("the arrow after a tab", |w| w.prints("[^[[D]"));
-        assert!(window.rt.state.tab == tabs::Tab::Plan, "the arrow stays out of the tabs");
+        assert!(window.rt.state.tab == Tab::Plan, "the arrow stays out of the tabs");
 
         // So has the button of a menu, once the menu is closed.
         window.click("add-trigger");

@@ -12,7 +12,6 @@ use sidestack_core::project::suggest_name;
 use sidestack_core::todo::Ticket;
 
 use super::App;
-use crate::new_project::NewProject;
 
 /// What the user is doing with the list of projects.
 #[derive(Default)]
@@ -30,6 +29,16 @@ pub struct Arranging {
     pub(super) created: Option<String>,
     /// Key of a project to scroll to in the list.
     pub(super) reveal: Option<String>,
+}
+
+/// What the user has said so far about a project to create.
+pub struct NewProject {
+    pub name: TextEdit,
+    /// The folder it will be in.
+    pub place: PathBuf,
+    /// What it comes from. Ticked once the project is there.
+    pub idea: Option<Ticket>,
+    pub problem: Option<String>,
 }
 
 /// Which group a name is typed for.

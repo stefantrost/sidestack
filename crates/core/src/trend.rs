@@ -11,10 +11,8 @@ use jiff::Timestamp;
 use crate::architecture::Shape;
 use crate::facts::Facts;
 use crate::git::{self, Blob};
-use crate::insights::{
-    CHANGES, COGNITIVE, COMPLEXITIES, Insights, LARGE, LENGTHS, class, is_code, is_manifest, since,
-};
 use crate::parallel;
+use crate::scope::{CHANGES, COGNITIVE, COMPLEXITIES, LARGE, LENGTHS, class, is_code, is_manifest, since};
 
 /// How many earlier versions are measured, spread evenly over the commits that changed code.
 const VERSIONS: usize = 15;
@@ -155,13 +153,14 @@ impl Trend {
     }
 }
 
-impl Insights {
-    /// `None` when there is too little to compare with.
-    pub fn trend(&self, measure: Measure) -> Option<Trend> {
+impl Earlier {
+    /// How a number got from the first version to what it is `now`. `None` when there is too little to compare
+    /// with.
+    pub(crate) fn trend(&self, now: &Numbers, measure: Measure) -> Option<Trend> {
         // Shares of very little code jump up and down.
-        let versions = self.earlier.versions.iter().filter(|(_, then)| then.lines * 5 > self.now.lines);
+        let versions = self.versions.iter().filter(|(_, then)| then.lines * 5 > now.lines);
         let past: Vec<_> = versions.filter_map(|(time, then)| Some((*time, then.get(measure)?))).collect();
-        (past.len() > 1).then_some(Trend { measure, past, now: self.now.get(measure)? })
+        (past.len() > 1).then_some(Trend { measure, past, now: now.get(measure)? })
     }
 }
 

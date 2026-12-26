@@ -21,8 +21,10 @@ const LOCAL: &str = "local";
 const NOBODY: &str = "nobody";
 const CLAUDE_MODEL: &str = "claude-sonnet-5-6";
 
-pub fn window() -> SharedWindowSpec<App> {
-    SharedWindowSpec::new("settings", "Sidestack Settings", (520.0, 640.0), view).min_size((460.0, 420.0))
+/// Shows them, for a button or a menu.
+pub fn show(s: &mut App) {
+    let window = SharedWindowSpec::new("settings", "Sidestack Settings", (520.0, 640.0), view);
+    s.show_settings(window.min_size((460.0, 420.0)));
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {

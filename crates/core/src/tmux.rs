@@ -6,7 +6,7 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::terminals::{find, run};
+use crate::programs::{find, run};
 
 pub const MISSING: &str = "Sidestack runs programs in tmux, so that they go on when it is closed, and tmux isn't \
                            installed. Install it, for example with `brew install tmux`.";

@@ -107,9 +107,15 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [x] Don't count the changes of a deleted file for another one that got its name
       In the insights: delete `b.rs`, then move `a.rs` to `b.rs`. Relative churn lists the new one with the old one's changes.
       The same when `b.rs` is written anew. One that is brought back as it was keeps its past.
-- [ ] Take the dependency loops of `app` and `crates/core` apart
+- [x] Take the dependency loops of `app` and `crates/core` apart
       16 of the 19 modules in `app` need each other, and 10 of 24 in `crates/core`. `sidestack insights loops` lists the links that
       close them. In `app`, most pages take `App` from `state`, which in turn knows the pages.
+- [ ] Take the last loop apart, `copies` and `similar` in `crates/metrics`
+      `similar` takes only `is_worth` from `copies`. That can move to `text.rs`.
+- [ ] Let rules and loops see what is used inside of macros
+      `format!("{}", rune::x())` in `crates/core` passes `sidestack gate`, tried on 2026-12-26 in a copy. `rust` in
+      `crates/metrics/src/uses.rs` looks for paths, and tree-sitter has only single words inside of a macro. Nothing in this
+      project is hidden that way: a script that looks at the text found as many links.
 
 ## To try
 

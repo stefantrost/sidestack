@@ -1,9 +1,11 @@
 //! What the page of a project shows: its tabs, a session, the insights or a commit, and links in documents.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
+use jiff::Timestamp;
 use rune_kit::diff::DiffState;
 use sidestack_core::git::Commit;
 use sidestack_core::insights::Insights;
@@ -11,11 +13,33 @@ use sidestack_core::review::Review;
 use sidestack_core::sessions::Session;
 use sidestack_core::{Facts, docs};
 
-use super::{App, News};
-use crate::commit::{self, Opened};
-use crate::details::Details;
-use crate::tabs::{self, Tab};
+use super::commit::{self, Opened, diff_key};
+use super::{App, News, Tab};
 use crate::terminal;
+
+/// A session shown in detail.
+pub struct Details {
+    /// One of the session's transcripts, which tells it from others.
+    pub source: PathBuf,
+    /// Key of the headline that was clicked.
+    pub headline: String,
+    /// `None` until it was read, or why it can't be.
+    pub review: Option<Result<Review, String>>,
+    pub shows_messages: bool,
+    pub shows_conversation: bool,
+    /// Turns to show in full, by time.
+    pub whole: HashSet<Timestamp>,
+}
+
+#[derive(Default)]
+pub struct InsightsPage {
+    /// Number of the request whose answer is awaited or shown.
+    request: u32,
+    /// `None` until the code was read, or why it can't be.
+    pub read: Option<Result<Insights, String>>,
+    /// Lists to show in full, by key.
+    pub whole: HashSet<&'static str>,
+}
 
 /// What was read for the page shown.
 pub enum Answer {
@@ -39,7 +63,7 @@ impl App {
             self.commit.as_ref().filter(|_| tab == Tab::History && self.tab == Tab::Terminal)
         {
             // Back from nvim, which one of its files was opened in.
-            self.focus = Some(commit::diff_key(&opened.commit.hash));
+            self.focus = Some(diff_key(&opened.commit.hash));
             self.tab = tab;
             return;
         }
@@ -63,7 +87,14 @@ impl App {
 
     /// Shows what happened in a session. `headline` is the key of what was clicked.
     pub fn show_details(&mut self, source: PathBuf, headline: String) {
-        self.details = Some(Details::new(source, headline));
+        self.details = Some(Details {
+            source,
+            headline,
+            review: None,
+            shows_messages: false,
+            shows_conversation: false,
+            whole: HashSet::new(),
+        });
         self.read_details();
     }
 
@@ -142,7 +173,7 @@ impl App {
             self.diff = shown.diff.into_state();
             // For its keys. The terminal gets them all while it is shown.
             if !terminal_is_shown {
-                self.focus = Some(commit::diff_key(hash));
+                self.focus = Some(diff_key(hash));
             }
             shown.about
         });
@@ -156,7 +187,7 @@ impl App {
 
     /// Whether a commit is on screen, in place of the project's page.
     pub fn shows_commit(&self) -> bool {
-        let is_history = |facts: &Arc<Facts>| tabs::shown(self, facts) == Tab::History;
+        let is_history = |facts: &Arc<Facts>| self.shown_tab(facts) == Tab::History;
         self.commit.is_some() && self.project().is_some_and(is_history)
     }
 

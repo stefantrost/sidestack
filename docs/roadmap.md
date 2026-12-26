@@ -36,6 +36,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   change together (decision 56). `sidestack gate` also fails for more modules in loops and for broken rules. The user asked for
   exactly these parts, but hasn't seen them yet. Next, step by step: pictures of what a change touches and how parts belong
   together.
+- Since 2026-12-26, no modules in `app` or `crates/core` need each other anymore (decision 57). Only two in `crates/metrics` do.
+  So the gate fails for nearly every new loop. All rules held, also by a script that only looks at the text.
 - `row` in `app/src/terminal/draw.rs` runs for each row that changes: time it before and after, a slower lookup shows at once.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates and reopens it.
@@ -156,7 +158,8 @@ Planned behavior, told to the user:
 
 Done when: the user gets from a project in Sidestack to its last conversation with one click.
 
-Pointers: `crates/core/src/agents.rs` finds agents, `terminals.rs` goes to them, `tmux.rs` opens windows.
+Pointers: `crates/core/src/agents.rs` finds agents and goes to them, `terminals.rs` reads which processes run, `tmux.rs` opens
+windows, `tools.rs` knows the command of each agent.
 
 Found out (2026-12-22, omp 19.8.9, Claude Code 2.1.345):
 
@@ -202,13 +205,13 @@ Found out about transcripts (2026-12-25, omp 19.8.14, Claude Code 2.1):
   counts for ten minutes (`UNANSWERED` in `sessions.rs`).
 
 Found out about the menu bar (2026-12-25): Rune replaces all of the app's items at once, so `app/src/menu.rs` makes all of them
-from what they depend on, and `poll` in `app/src/state.rs` sets them when that has changed. In scripts for the window,
-`{"menu": "edit"}` chooses an item by its id.
+from what they depend on, and `poll` in `app/src/main.rs` sets them when that has changed. In scripts for the window,
+`{"t": 5, "menu": "edit"}` chooses an item by its id. Before the projects are read, most items are disabled.
 
 Pointers: `app/src/top_bar.rs` draws the top bar, from `signs` in `crates/core/src/describe.rs`.
-`app/src/tabs.rs` decides which tabs there are and draws them. `crates/core/src/readme.rs` writes a README, and
-decides which files the LLM gets to see. `timeline` in `crates/core/src/describe.rs` makes the days of History, from what
-`digest` in `sessions.rs` notes of each transcript. `app/src/details.rs` draws a session. What it shows is put together in
+`app/src/state/tabs.rs` decides which tabs there are, `app/src/tabs.rs` draws them. `crates/core/src/readme.rs` writes a README, and
+decides which files the LLM gets to see. `app/src/history.rs` draws History. `timeline` in `crates/core/src/describe.rs` makes its
+days, from what `digest` in `sessions.rs` notes of each transcript. `app/src/details.rs` draws a session. What it shows is put together in
 `crates/core/src/review.rs`, from what `recall` in `sessions.rs` reads again. `app/src/commit.rs` draws a commit, from what `show` in
 `crates/core/src/git.rs` reads. The diff itself is `App::diff`, which Rune's view scrolls and folds.
 `markdown` in `app/src/view.rs` draws text with links, `follow` in `app/src/state/page.rs` opens them. A test clicks a link by its
@@ -482,7 +485,8 @@ After this, the user knows which code of a project is worth cleaning up before g
 Done when: the user cleaned something up because of this page.
 
 Pointers: `crates/metrics` measures files and follows functions through patches, `changes` and `patches` in `git.rs` read what each
-commit did, `crates/core/src/insights.rs` puts it together. `trend.rs` beside it measures earlier versions.
+commit did, `crates/core/src/insights.rs` puts it together. `trend.rs` beside it measures earlier versions, `scope.rs` has the limits
+and which files count.
 `app/src/insights.rs` draws the page. It is read when the tab opens, and again after each scan while it is shown.
 `crates/cli/src/insights.rs` prints it. The sentences of both are in `crates/core/src/describe/insights.rs`. What is about modules
 has a file `architecture.rs` in each of these places. In `crates/metrics`, `uses.rs` reads what a file takes from elsewhere,

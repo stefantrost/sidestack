@@ -7,8 +7,8 @@ use anyhow::{Context, Result, ensure};
 use jiff::Timestamp;
 use rune_notify::Notification;
 use sidestack_core::reminder::Message;
-use sidestack_core::sessions::Tool;
-use sidestack_core::{Agent, Sidestack, terminals, tmux};
+use sidestack_core::tools::Tool;
+use sidestack_core::{Agent, Sidestack, agents, terminals, tmux};
 
 /// Where a click on the reminder finds the project to show.
 pub const PROJECT: &str = "project";
@@ -42,7 +42,7 @@ impl Outside {
             attach: tmux::attach,
             agents: Sidestack::agents,
             programs: tmux::programs,
-            go_to: terminals::go_to,
+            go_to: agents::go_to,
             browse,
             notify: rune_notify::available().then_some(notify),
         }

@@ -5,9 +5,8 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use super::count;
-use crate::insights::{
-    BULK, CHANGES, COGNITIVE, COMPLEXITIES, Copied, Coupled, History, Insights, LONG, Rewritten, Step,
-};
+use crate::insights::{BULK, Copied, Coupled, History, Insights, LONG, Rewritten, Step};
+use crate::scope::{CHANGES, COGNITIVE, COMPLEXITIES};
 use crate::trend::{Change, Measure, Trend};
 
 pub fn size(read: &Insights) -> String {

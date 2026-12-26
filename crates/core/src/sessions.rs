@@ -19,12 +19,12 @@ use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::agents::State;
 use crate::databases::{self, Database};
-use crate::git::Diff;
+use crate::git::{Commit, Diff};
 use crate::project::Places;
-use crate::terminals::quote;
-use crate::{store, text, todo, turns};
+use crate::tools::Tool;
+use crate::turns::{self, State};
+use crate::{store, text, todo};
 
 /// Raise when [`Session`] changes: the file is written anew, and transcripts that still exist are read again.
 const VERSION: u32 = 6;
@@ -33,16 +33,6 @@ const VERSION: u32 = 6;
 const UNANSWERED: SignedDuration = SignedDuration::from_mins(10);
 /// A break this long ends a period of work.
 const PAUSE: SignedDuration = SignedDuration::from_mins(30);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Tool {
-    Claude,
-    Omp,
-    Pi,
-    Opencode,
-    Hermes,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Period {
@@ -84,51 +74,6 @@ pub struct Turn {
     pub answer: String,
 }
 
-impl Tool {
-    /// In the order they are offered.
-    pub const ALL: [Tool; 5] = [Tool::Omp, Tool::Claude, Tool::Opencode, Tool::Pi, Tool::Hermes];
-
-    /// The command that starts a new session.
-    pub fn command(self) -> &'static str {
-        match self {
-            Tool::Claude => "claude",
-            Tool::Omp => "omp",
-            Tool::Pi => "pi",
-            Tool::Opencode => "opencode",
-            Tool::Hermes => "hermes",
-        }
-    }
-
-    /// The command that starts a new session with a first message and the instructions in the file
-    /// `rules`.
-    pub fn command_with(self, message: &str, rules: &Path) -> String {
-        let message = quote(message);
-        let flag = match self {
-            Tool::Claude | Tool::Omp | Tool::Pi => {
-                return self.with_rules(&format!("{} {message}", self.command()), rules);
-            }
-            Tool::Opencode => "--prompt",
-            // Versions from before September 2026 answer it and end.
-            Tool::Hermes => "chat -q",
-        };
-        // Only the message can hold them. The shell reads the file, which keeps the typed line short.
-        let rules = quote(&rules.to_string_lossy());
-        format!("{} {flag} {message}\"$(echo; echo; cat {rules})\"", self.command())
-    }
-
-    /// `command`, which starts or continues this agent, with the instructions in the file `rules`.
-    /// Without them for an agent that has no way to take them.
-    pub fn with_rules(self, command: &str, rules: &Path) -> String {
-        let flag = match self {
-            Tool::Claude => "--append-system-prompt-file",
-            // Takes text too, but reads a file that exists.
-            Tool::Omp | Tool::Pi => "--append-system-prompt",
-            Tool::Opencode | Tool::Hermes => return command.into(),
-        };
-        format!("{command} {flag} {}", quote(&rules.to_string_lossy()))
-    }
-}
-
 impl Session {
     /// The command that continues it, to run in its folder.
     pub fn resume(&self) -> Option<String> {
@@ -155,6 +100,12 @@ impl Session {
         let second = time.as_second();
         self.committing.iter().any(|p| (p.from.as_second()..=p.to.as_second()).contains(&second))
     }
+}
+
+/// The session in which a commit was made. With two that fit, either could be wrong.
+pub(crate) fn maker<'a>(sessions: &'a [Session], commit: &Commit) -> Option<&'a Session> {
+    let mut makers = sessions.iter().filter(|session| session.may_have_committed(commit.authored));
+    makers.next().filter(|_| makers.next().is_none())
 }
 
 #[derive(Default, Serialize, Deserialize)]

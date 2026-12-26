@@ -1,4 +1,5 @@
-//! The terminal, in its tab or in a split: shows a tmux session of the project.
+//! The terminal: a tmux session, what it shows, and what the keys and the mouse do in it. The window around it is
+//! none of its business.
 
 mod draw;
 mod ghostty;
@@ -17,12 +18,12 @@ use rune::{
     Waker, WheelEvent, el, grid,
 };
 
-use crate::state::App;
 use ghostty::Ghostty;
 use shell::Shell;
 
 pub const KEY: &str = "terminal-screen";
-const PADDING: f32 = 8.0;
+/// Room around the rows.
+pub const PADDING: f32 = 8.0;
 /// Bytes taken in before the window is drawn again.
 const BITE: usize = 1 << 20;
 /// How long to wait before looking again at a program that holds drawing back.
@@ -219,6 +220,12 @@ fn icon_font() -> Option<String> {
     names.min()
 }
 
+/// What is behind the rows.
+pub fn background(dark: bool) -> Color {
+    let [r, g, b] = Theme::of(dark).background;
+    Color::srgb_u8(r, g, b)
+}
+
 /// A tmux session and what it shows.
 pub struct Screen {
     pub session: String,
@@ -331,8 +338,36 @@ impl Screen {
         self.cursor.is_some()
     }
 
+    /// The rows as they were built last.
+    pub fn grid(&self) -> El {
+        let grid = grid(self.size.cols, FONT.width, FONT.height, self.rows.clone());
+        match self.cursor {
+            Some(cursor) => grid.grid_caret(cursor.col, cursor.row),
+            None => grid,
+        }
+    }
+
+    /// The place where `rows` draws the [`Screen::grid`], which it can do without the rest of the window.
+    pub fn region<S: 'static>(&self, rows: fn(&S, &mut Cx<S>) -> El) -> El {
+        let Size { cols, rows: count, .. } = self.size;
+        // Without a fixed size, the whole window would be laid out again.
+        let size = (f32::from(cols) * FONT.width, f32::from(count) * FONT.height);
+        self.region.view("terminal-rows", rows).size(size.0, size.1)
+    }
+
+    /// Accents and other input methods show their choices there. A region can't hold that, so it is moved instead
+    /// of built again.
+    pub fn caret(&self) -> Option<El> {
+        self.has_caret().then(|| {
+            el().pin(Some(PADDING), Some(PADDING), None, None)
+                .size(FONT.width, FONT.height)
+                .live_offset(&self.caret)
+                .ime_cursor()
+        })
+    }
+
     /// Builds the rows that changed. True when there were any.
-    fn build(&mut self) -> bool {
+    pub fn build(&mut self) -> bool {
         let mut changed = Vec::new();
         let lines = &mut self.lines;
         let drawn = self.engine.draw(&mut |y, line| {
@@ -420,7 +455,7 @@ impl Screen {
         (cell(x, FONT.width, self.size.cols), cell(y, FONT.height, self.size.rows))
     }
 
-    fn drag(&mut self, drag: &Drag, mods: Mods) {
+    pub fn drag(&mut self, drag: &Drag, mods: Mods) {
         let at = self.at(drag.x, drag.y);
         // Shift selects even when the program wants the mouse.
         let program = match (drag.phase, self.pressed) {
@@ -462,6 +497,12 @@ impl Screen {
         }
     }
 
+    /// The web address at a point of the screen where the pointer went down to open one. Nothing is selected then.
+    pub fn click_link(&mut self, x: f32, y: f32) -> Option<String> {
+        self.pressed = None;
+        self.link(x, y)
+    }
+
     /// The web address at a point of the screen.
     fn link(&self, x: f32, y: f32) -> Option<String> {
         let at = self.at(x, y);
@@ -472,7 +513,7 @@ impl Screen {
         given.or_else(written)
     }
 
-    fn wheel(&mut self, event: WheelEvent) {
+    pub fn wheel(&mut self, event: WheelEvent) {
         self.wheel += event.dy;
         let lines = (self.wheel / FONT.height) as i32;
         self.wheel -= lines as f32 * FONT.height;
@@ -489,71 +530,6 @@ impl Screen {
         }
         self.shell.send(&out);
     }
-}
-
-/// The rows. All that is drawn anew when a program prints, so nothing else may depend on them.
-fn rows(s: &App, _: &mut Cx<App>) -> El {
-    let Some(screen) = &s.screen else { return el() };
-    let grid = grid(screen.size.cols, FONT.width, FONT.height, screen.rows.clone());
-    match screen.cursor {
-        Some(cursor) => grid.grid_caret(cursor.col, cursor.row),
-        None => grid,
-    }
-}
-
-/// Fills what is left of the page. Its size decides the size of the terminal.
-pub fn view(s: &App) -> El {
-    let screen = s.screen.as_ref();
-    // Accents and other input methods show their choices there. A region can't hold that, so it is
-    // moved instead of built again. Below the rows, which get the mouse.
-    let caret = screen.filter(|screen| screen.has_caret()).map(|screen| {
-        el().pin(Some(PADDING), Some(PADDING), None, None)
-            .size(FONT.width, FONT.height)
-            .live_offset(&screen.caret)
-            .ime_cursor()
-    });
-    let rows = screen.map(|screen| {
-        let Size { cols, rows: count, .. } = screen.size;
-        let rows = screen.region.view("terminal-rows", rows);
-        // Without a fixed size, the whole window would be laid out again.
-        let rows = rows.size(f32::from(cols) * FONT.width, f32::from(count) * FONT.height);
-        rows.on_drag(|s: &mut App, drag: &mut Drag, tx: &mut Tx| {
-            let mods = tx.mods();
-            let Some(screen) = &mut s.screen else { return };
-            if drag.phase == Phase::Down {
-                tx.focus(KEY, false);
-                tx.clear_text_selection();
-                if mods.cmd {
-                    screen.pressed = None;
-                    if let Some(link) = screen.link(drag.x, drag.y) {
-                        s.browse_to(link);
-                    }
-                    return;
-                }
-            }
-            screen.drag(drag, mods);
-            screen.build();
-        })
-        .on_wheel(|s: &mut App, event, _: &mut Tx| {
-            if let Some(screen) = &mut s.screen {
-                screen.wheel(event);
-                screen.build();
-            }
-            true
-        })
-    });
-    let [r, g, b] = Theme::of(s.dark.get()).background;
-    el().key(KEY)
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(PADDING)
-        .fill(Color::srgb_u8(r, g, b))
-        .focusable(true)
-        .no_focus_ring()
-        .on_layout(|s: &mut App, [_, _, width, height]: [f32; 4]| s.fit_terminal(width, height))
-        .children(caret)
-        .children(rows)
 }
 
 #[cfg(test)]

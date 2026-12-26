@@ -6,16 +6,12 @@ use rune_kit::{
     SortableList, SortableMove, TextInput,
 };
 use sidestack_core::Facts;
-use sidestack_core::agents::State;
 use sidestack_core::todo::{Section, Ticket};
+use sidestack_core::turns::State;
 
 use crate::sidebar::icon_button;
-use crate::state::App;
-use crate::tabs::Tab;
-use crate::view::{page_key, small};
-
-/// Key of the lists. The page they scroll with has to know it.
-pub const LISTS: &str = "tickets";
+use crate::state::{App, Tab};
+use crate::view::{LISTS, page_key, small};
 
 static BIN: Icon = Icon {
     name: "bin",

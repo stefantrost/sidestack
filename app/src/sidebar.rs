@@ -9,10 +9,10 @@ use rune_kit::{
     ControlSize, IconButton, IconButtonVariant, Kit, Menu, MenuItem, SegmentedControl, Spinner, TextInput,
     glyphs,
 };
-use sidestack_core::Facts;
-use sidestack_core::agents::{Agent, State};
 use sidestack_core::arrangement::{Arrangement, Section};
 use sidestack_core::describe::{ago, risks, running};
+use sidestack_core::turns::State;
+use sidestack_core::{Agent, Facts};
 
 use crate::state::{App, Naming};
 use crate::view::small;

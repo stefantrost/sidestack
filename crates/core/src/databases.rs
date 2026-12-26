@@ -11,9 +11,8 @@ use jiff::Timestamp;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
 use serde::Deserialize;
 
-use crate::agents::State;
-use crate::sessions::Tool;
-use crate::turns;
+use crate::tools::Tool;
+use crate::turns::{self, State};
 
 pub struct Database {
     tool: Tool,

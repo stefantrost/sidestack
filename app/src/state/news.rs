@@ -13,10 +13,9 @@ use rune_notify::Permission;
 use sidestack_core::todo::Ticket;
 use sidestack_core::{Agent, Facts, Sidestack, agents};
 
-use super::App;
 use super::page::Answer;
+use super::{App, Tab};
 use crate::outside::Outside;
-use crate::tabs::Tab;
 
 /// How often to look for agents that came or went while the window is shown. That lists every process
 /// of the computer.
@@ -252,9 +251,6 @@ impl App {
         let mut changed = self.refresh_terminal();
         while let Ok(news) = self.inbox.try_recv() {
             changed |= self.take(news);
-        }
-        if changed {
-            self.update_tray();
         }
         changed
     }

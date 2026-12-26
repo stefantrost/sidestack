@@ -5,11 +5,10 @@ use std::sync::Arc;
 use anyhow::Result;
 use rune::TextEdit;
 use rune_kit::SortableState;
-use sidestack_core::sessions::Tool;
 use sidestack_core::todo::{self, Change, Ticket};
+use sidestack_core::tools::Tool;
 
 use super::App;
-use crate::ideas::Editing;
 
 /// What the user is doing with the tickets or ideas on screen.
 #[derive(Default)]
@@ -28,6 +27,15 @@ pub struct Planning {
     deleted: Option<(Ticket, Option<Ticket>)>,
     /// Tickets the user ticked since the plan is shown. They stay, so that a slip can be taken back.
     ticked: Vec<Ticket>,
+}
+
+/// An idea while its words are changed.
+pub struct Editing {
+    /// Which of those on screen it is.
+    pub id: String,
+    pub idea: Ticket,
+    pub title: TextEdit,
+    pub description: TextEdit,
 }
 
 impl App {

@@ -147,6 +147,11 @@ impl Config {
         self.folders.is_empty() && self.projects.is_empty()
     }
 
+    /// Where the projects are. Fails when one of these places is inside another one.
+    pub(crate) fn places(&self, home: &Path) -> Result<Places> {
+        Places::new(&self.folders, &self.projects, home)
+    }
+
     pub fn load(file: &Path) -> Result<Config> {
         let text = match fs::read_to_string(file) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Config::default()),
@@ -162,8 +167,8 @@ impl Config {
         let file = fs::canonicalize(file).unwrap_or_else(|_| file.to_owned());
         let mut json = store::read(&file)?.unwrap_or_else(|| Value::Object(Default::default()));
         merge(&mut json, changes);
-        let config = serde_json::from_value(json.clone()).context("these settings are not valid")?;
-        Places::new(&config, home)?;
+        let config: Config = serde_json::from_value(json.clone()).context("these settings are not valid")?;
+        config.places(home)?;
         store::write_pretty(&file, &json)?;
         Ok(config)
     }

@@ -9,7 +9,7 @@ use std::thread;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 use serde_json::{Value, json};
-use sidestack_core::agents::{self, Agent, State};
+use sidestack_core::agents::{self, Agent};
 use sidestack_core::arrangement::{Arrangement, Section};
 use sidestack_core::config::{Day, Provider, Reminder};
 use sidestack_core::describe::{Topic, signs, timeline};
@@ -17,8 +17,10 @@ use sidestack_core::git::{Commit, Git};
 use sidestack_core::insights::Insights;
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::review::{Left, Review};
-use sidestack_core::sessions::{Session, Tool};
+use sidestack_core::sessions::Session;
+use sidestack_core::tools::Tool;
 use sidestack_core::trend::{Change, Measure};
+use sidestack_core::turns::State;
 use sidestack_core::{
     Config, Facts, Project, Sidestack, Status, describe, docs, facts, git, insights, project,
 };

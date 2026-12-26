@@ -2,27 +2,17 @@
 
 use std::path::PathBuf;
 
-use rune::{El, FileDialogOptions, TextEdit, Tx, col, row};
+use rune::{El, FileDialogOptions, Tx, col, row};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Field, Kit, Select, SelectAppearance, SelectOption, TextInput,
 };
-use sidestack_core::todo::Ticket;
 
-use crate::state::App;
+use crate::state::{App, NewProject};
 
 pub const PLACE: &str = "new-project-place";
 const OTHER: &str = "other";
 const WIDTH: f32 = 440.0;
 const PADDING: f32 = 16.0;
-
-pub struct NewProject {
-    pub name: TextEdit,
-    /// The folder it will be in.
-    pub place: PathBuf,
-    /// What it comes from. Ticked once the project is there.
-    pub idea: Option<Ticket>,
-    pub problem: Option<String>,
-}
 
 pub fn dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let (Some(new), Some(config)) = (&s.new_project, s.config()) else { return };

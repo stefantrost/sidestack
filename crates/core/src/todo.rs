@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
-use crate::docs::{Fences, checkbox, heading};
 use crate::git::Diff;
+use crate::markdown::{Fences, checkbox, heading};
 use crate::text::one_line;
 
 pub const FILE: &str = "TODO.md";

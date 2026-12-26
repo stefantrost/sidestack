@@ -8,14 +8,14 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use jiff::Timestamp;
 
-use crate::agents::State;
-use crate::describe::maker;
-use crate::docs::checkbox;
 use crate::facts::Facts;
 use crate::git::{self, Commit, Diff, Git};
-use crate::sessions::{self, Edit, Session, Tool, Turn};
+use crate::markdown::checkbox;
+use crate::sessions::{self, Edit, Session, Turn, maker};
 use crate::text::last_question;
 use crate::todo::{self, Ticket};
+use crate::tools::Tool;
+use crate::turns::State;
 
 pub struct Review {
     /// How the last turn went, as far as that is known. `Working` when it isn't over, though the agent

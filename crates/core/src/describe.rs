@@ -11,25 +11,14 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
-use crate::agents::{Agent, State};
+use crate::agents::Agent;
 use crate::docs::Plan;
 use crate::facts::{Facts, Status};
 use crate::git::{COMMITS, Commit, Git};
 use crate::review::{Left, Review};
-use crate::sessions::{Period, Session, Tool, Turn};
+use crate::sessions::{Period, Session, Turn, maker};
 use crate::text;
-
-impl Tool {
-    pub fn label(self) -> &'static str {
-        match self {
-            Tool::Claude => "Claude Code",
-            Tool::Omp => "omp",
-            Tool::Pi => "pi",
-            Tool::Opencode => "opencode",
-            Tool::Hermes => "Hermes",
-        }
-    }
-}
+use crate::turns::State;
 
 /// A sentence about a running agent.
 pub fn running(agent: &Agent, now: Timestamp) -> String {
@@ -358,12 +347,6 @@ pub fn timeline<'a>(facts: &'a Facts, now: &ZonedDateTime) -> Vec<Day<'a>> {
         day
     });
     days.collect()
-}
-
-/// The session in which a commit was made. With two that fit, either could be wrong.
-pub fn maker<'a>(sessions: &'a [Session], commit: &Commit) -> Option<&'a Session> {
-    let mut makers = sessions.iter().filter(|session| session.may_have_committed(commit.authored));
-    makers.next().filter(|_| makers.next().is_none())
 }
 
 /// A day of a single session. Everything in it is newest first.

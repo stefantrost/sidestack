@@ -4,8 +4,6 @@ use std::{fs, io};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
-use crate::config::Config;
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Project {
     /// The folder it is in, by name.
@@ -34,10 +32,11 @@ struct Place {
 }
 
 impl Places {
-    /// Fails when a place is inside another one: its projects would be there twice.
-    pub fn new(config: &Config, home: &Path) -> Result<Places> {
-        let folders = config.folders.iter().map(|text| (text, false));
-        let projects = config.projects.iter().map(|text| (text, true));
+    /// `folders` hold projects, and `projects` are some themselves, both as written in the config. Fails when a
+    /// place is inside another one: its projects would be there twice.
+    pub(crate) fn new(folders: &[String], projects: &[String], home: &Path) -> Result<Places> {
+        let folders = folders.iter().map(|text| (text, false));
+        let projects = projects.iter().map(|text| (text, true));
         let mut listed: Vec<(&str, Place)> = Vec::new();
         // The folder behind each group. Two of the same name get longer names, to tell them apart.
         let mut groups: Vec<(PathBuf, String)> = Vec::new();

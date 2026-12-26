@@ -1,57 +1,17 @@
 //! A commit with what it changed. It takes the place of the whole page, because code needs the room.
 
-use std::path::Path;
-
-use anyhow::Result;
 use jiff::tz::TimeZone;
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::diff::{DiffMode, DiffView, FileDiff, PreparedDiff, parse_folded};
+use rune_kit::diff::DiffView;
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, Spinner, glyphs};
 use sidestack_core::describe::{count, when};
-use sidestack_core::docs;
-use sidestack_core::git::{self, Commit};
 use sidestack_core::text::clip;
 
-use crate::state::App;
+use crate::state::{App, Opened, diff_key};
 use crate::view::{paragraph, small};
 
-/// Unchanged lines shown around each change. The others are folded.
-const AROUND: u32 = 3;
 /// Characters of the message below the subject before it is cut.
 const MESSAGE: usize = 600;
-
-pub struct Opened {
-    pub commit: Commit,
-    /// Key of what was clicked.
-    pub from: String,
-    /// `None` until it was read, or why it can't be. What it changed is in [`App::diff`].
-    pub about: Option<Result<About, String>>,
-}
-
-pub struct About {
-    author: String,
-    /// The message without its first line.
-    body: String,
-    /// For each file, its path to open it. `None` when it isn't there anymore, or isn't text.
-    paths: Vec<Option<String>>,
-}
-
-pub struct Shown {
-    pub about: About,
-    pub diff: PreparedDiff,
-}
-
-/// Reads a commit of the repository in `dir`.
-pub fn read(dir: &Path, hash: &str) -> Result<Box<Shown>> {
-    let shown = git::show(dir, hash)?;
-    let body = shown.message.split_once('\n').map_or("", |(_, body)| body).trim().to_owned();
-    // Long lines wrap: next to the terminal there is little room.
-    let files = parse_folded(&shown.patch, AROUND);
-    let path = |file: &FileDiff| docs::file(dir, file.path()).filter(|_| !file.binary);
-    let about = About { author: shown.author, body, paths: files.iter().map(path).collect() };
-    let diff = PreparedDiff::with_options(files, DiffMode::Unified, true, None);
-    Ok(Box::new(Shown { about, diff }))
-}
 
 /// Opens a file as it is now.
 fn open_button(s: &App, file: usize, k: &Kit) -> Option<El> {
@@ -59,11 +19,6 @@ fn open_button(s: &App, file: usize, k: &Kit) -> Option<El> {
     let path = about.paths.get(file)?.clone()?;
     let button = Button::new("Open in nvim").variant(ButtonVariant::Outline).control_size(ControlSize::Small);
     Some(button.on_press(move |s: &mut App| s.edit_file(&path)).build(k).key(format!("open-{file}")))
-}
-
-/// Another one for each commit, so that its changes start at the top.
-pub fn diff_key(hash: &str) -> String {
-    format!("diff-{hash}")
 }
 
 /// Height that the changes keep in a small window. What is above them scrolls then.

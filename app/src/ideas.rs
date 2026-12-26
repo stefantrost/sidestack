@@ -1,26 +1,17 @@
 //! The page with the user's ideas for projects: a list to sort, with a way to start each one.
 
-use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row};
+use rune::{El, Key, KeyEvent, Tx, col, el, row};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Kit, SortableGroup, SortableItem, SortableList, SortableMove,
     TextArea, TextInput,
 };
 use sidestack_core::todo::{Section, Ticket};
 
-use crate::state::App;
-use crate::view::{WIDTH, paragraph, small, viewport};
-use crate::{terminal, tickets};
+use crate::state::{App, Editing};
+use crate::view::{LISTS, WIDTH, paragraph, small, viewport};
+use crate::{terminal_view, tickets};
 
 const PAGE: &str = "page/ideas";
-
-/// An idea while its words are changed.
-pub struct Editing {
-    /// Which of those on screen it is.
-    pub id: String,
-    pub idea: Ticket,
-    pub title: TextEdit,
-    pub description: TextEdit,
-}
 
 /// `top` stays in place while the list is scrolled.
 pub fn page(s: &App, top: El, k: &Kit) -> El {
@@ -36,7 +27,7 @@ pub fn page(s: &App, top: El, k: &Kit) -> El {
     let about = row().w_full().items_center().gap(10.0).child(about).child(switch);
     let top = top.child(about.key("about"));
     if edits {
-        return col().key("ideas-file").w_full().h_full().child(top.pb(12.0)).child(terminal::view(s));
+        return col().key("ideas-file").w_full().h_full().child(top.pb(12.0)).child(terminal_view::view(s));
     }
     let top = top.child(add(s, k));
     let content = viewport(PAGE.into()).child(col().w_full().max_w(WIDTH).padding(24.0).child(list(s, k)));
@@ -87,7 +78,7 @@ fn list(s: &App, k: &Kit) -> El {
     let title = Section::Ideas.title();
     // The page's title says it already.
     let group = SortableGroup::new(title, title).header(el()).empty_placeholder(small(empty, k).py(6.0));
-    SortableList::<App>::new(tickets::LISTS)
+    SortableList::<App>::new(LISTS)
         .label(title)
         .gap(2.0)
         .scroll_viewport_key(PAGE)

@@ -10,9 +10,10 @@ use anyhow::{Context, Result, bail};
 use sidestack_core::describe::count;
 use sidestack_core::describe::insights::{self as words, files, lines, number, spell, times};
 use sidestack_core::insights::{
-    COGNITIVE, COMPLEXITIES, Copied, CopyPlace, Coupled, Function, History, Insights, LENGTHS,
-    MAX_COMPLEXITY, MAX_LINES, MOST, Past, Place, Single, class,
+    Copied, CopyPlace, Coupled, Function, History, Insights, MAX_COMPLEXITY, MAX_LINES, MOST, Past, Place,
+    Single,
 };
+use sidestack_core::scope::{COGNITIVE, COMPLEXITIES, LENGTHS, class};
 use sidestack_core::trend::Measure;
 use sidestack_core::{Facts, Sidestack, text};
 

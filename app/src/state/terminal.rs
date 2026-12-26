@@ -4,14 +4,14 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use rune::{KeyEvent, Tx};
-use sidestack_core::sessions::{Session, Tool};
-use sidestack_core::terminals::quote;
+use sidestack_core::programs::quote;
+use sidestack_core::sessions::Session;
+use sidestack_core::tools::Tool;
 use sidestack_core::{Agent, Status, agents, tmux, todo};
 
-use super::{App, News};
+use super::{App, News, Tab};
 use crate::outside::Outside;
 use crate::split::Side;
-use crate::tabs::{self, Tab};
 use crate::terminal::{self, Screen};
 
 /// Stands for the ideas where a terminal needs the key of a project.
@@ -192,7 +192,7 @@ impl App {
     }
 
     pub(super) fn terminal_is_shown(&self) -> bool {
-        let tab = || self.project().is_some_and(|facts| tabs::shown(self, facts) == Tab::Terminal);
+        let tab = || self.project().is_some_and(|facts| self.shown_tab(facts) == Tab::Terminal);
         self.edits_ideas() || self.split_is_open() || tab()
     }
 

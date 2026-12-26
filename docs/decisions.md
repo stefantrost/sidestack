@@ -435,3 +435,18 @@ The first two are for the gate, the others to watch. Agent's choices:
 
 Not chosen: a drawing of all modules. With 16 of them in a loop, it is a ball of lines. It can still come for one module and what
 is around it. Also not `code-metrics` as a whole, which follows each call: imports are enough for modules.
+
+## 57. Modules use each other in one direction only (user asked for it, agent chose how, 2026-12-26)
+In `app`, 16 of 19 modules needed each other, and in `crates/core` 10 of 24, with three smaller loops. Now none do. A change to a
+module can reach 32 % of `app` on average, of 85 before, and 30 % of `crates/core`, of 52.
+
+- The state of the window is below all pages and calls none. What a page remembers, such as which parts are open, is a type in
+  `state/`. For the menu bar, the icon's menu and the settings, the state only takes what is made elsewhere: `poll` in `main.rs`
+  has the menus brought up to date, and `settings::show` hands over its window.
+- `view.rs` has what pages are made of, and `window.rs` puts them together. Both in one file made a loop with every page.
+- The terminal doesn't know the window: `terminal/` runs a session and draws its rows, `terminal_view.rs` puts them on a page.
+- In the core, what several modules need went below them: `tools.rs` (the agents and their commands), `programs.rs` (finding and
+  running commands), `markdown.rs`, and `scope.rs` (what the insights count, and their limits).
+
+Not chosen: traits or functions that the state is given to call the pages with. The tool would show no loop then, but the state
+would still depend on them. Also not one module with all pages, which only hides the loops inside of it.

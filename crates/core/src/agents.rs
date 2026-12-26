@@ -1,4 +1,4 @@
-//! Coding agents running right now, in whatever terminal.
+//! Coding agents running right now, in whatever terminal, and the way to them.
 //!
 //! The user's other projects have agents too. Only an agent's folder is looked at before it is
 //! known to be in a project Sidestack may read; everything else about it is read after that.
@@ -8,33 +8,18 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::databases::Database;
 use crate::facts::Facts;
 use crate::project::Places;
-use crate::sessions::Tool;
 use crate::store;
 use crate::terminals::{self, Processes};
-use crate::turns;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum State {
-    /// Can't go on without the user's permission or answer.
-    Waiting,
-    /// Finished its turn with a question.
-    Asked,
-    /// An error ended its turn.
-    Failed,
-    Working,
-    /// Finished its turn without a question.
-    Done,
-    /// Open, but wasn't asked anything yet or was stopped by the user.
-    Idle,
-    Unknown,
-}
+use crate::tmux::Pane;
+use crate::tools::Tool;
+use crate::turns::{self, State};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Agent {
@@ -67,6 +52,22 @@ pub fn look(home: &Path, mut agents: Vec<Agent>) -> Vec<Agent> {
     }
     sort(&mut agents);
     agents
+}
+
+/// Brings `agent` to the front of its tmux session, which it returns. One outside of tmux can't be shown.
+pub fn go_to(agent: &Agent) -> Result<String> {
+    let Agent { pid, tty, .. } = agent;
+    if !Processes::read()?.has(*pid, tty) {
+        bail!("The agent has just ended.");
+    }
+    let Some(pane) = Pane::at(tty) else {
+        bail!(
+            "It runs in another terminal ({tty}) without tmux, so it can't be shown here. Quit it there, \
+             then continue it here."
+        );
+    };
+    pane.select()?;
+    Ok(pane.session_name)
 }
 
 /// Takes a question at the end of a turn for settled once the user wrote to another session of the
@@ -180,7 +181,7 @@ mod tests {
 
     fn places() -> Places {
         let config = Config { folders: vec!["~/Projects/personal".into()], ..Config::default() };
-        Places::new(&config, Path::new("/home/me")).unwrap()
+        config.places(Path::new("/home/me")).unwrap()
     }
 
     #[test]

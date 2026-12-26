@@ -72,7 +72,7 @@ pub fn view(s: &App, k: &Kit) -> Toolbar {
     let Some(facts) = s.project() else { return bar };
     let name = &facts.project.name;
     let mut bar = bar.label(name.clone()).leading(title(name, k));
-    if let Some(tabs) = tabs::bar(s, facts, &tabs::shown(s, facts), k) {
+    if let Some(tabs) = tabs::bar(s, facts, &s.shown_tab(facts), k) {
         bar = bar.leading(tabs);
     }
     let signs = signs(facts).into_iter().map(|about| sign(about, k));

@@ -13,19 +13,23 @@ pub mod facts;
 pub mod git;
 pub mod insights;
 pub mod llm;
+mod markdown;
 mod parallel;
+pub mod programs;
 pub mod project;
 mod readme;
 pub mod reminder;
 pub mod review;
+pub mod scope;
 pub mod sessions;
 pub mod store;
 pub mod terminals;
 pub mod text;
 pub mod tmux;
 pub mod todo;
+pub mod tools;
 pub mod trend;
-mod turns;
+pub mod turns;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -85,7 +89,7 @@ impl Sidestack {
     }
 
     fn places(&self) -> Result<Places> {
-        Places::new(&self.config, &self.home)
+        self.config.places(&self.home)
     }
 
     /// The folder that `text` stands for in the config.

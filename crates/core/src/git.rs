@@ -10,7 +10,7 @@ use anyhow::{Context, Result, bail, ensure};
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::{terminals, text};
+use crate::{programs, text};
 
 pub const MISSING: &str = "git isn't installed. Get it with `xcode-select --install`.";
 
@@ -504,7 +504,7 @@ pub fn is_installed() -> bool {
     let Ok(mut known) = KNOWN.lock() else { return true };
     if !*known {
         let tools = || Command::new("xcode-select").arg("-p").output().is_ok_and(|out| out.status.success());
-        *known = match terminals::find("git") {
+        *known = match programs::find("git") {
             Some(git) if cfg!(target_os = "macos") && git == Path::new("/usr/bin/git") => tools(),
             git => git.is_some(),
         };

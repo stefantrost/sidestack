@@ -1,9 +1,12 @@
 //! The window's state. Everything slow runs in the background and reports back as [`News`].
 
+mod commit;
+mod menus;
 mod news;
 mod page;
 mod projects;
 mod reminders;
+mod tabs;
 mod terminal;
 mod tickets;
 
@@ -16,7 +19,7 @@ use std::sync::mpsc::{self, Receiver};
 use anyhow::Result;
 use jiff::Timestamp;
 use rune::login_item::{self, LoginItemError, LoginItemStatus};
-use rune::{AppHandle, Tray, TrayItem, Tx, Waker, WindowHandle, WindowPlacement};
+use rune::{AppHandle, SharedWindowSpec, Tray, TrayItem, Tx, Waker, WindowHandle, WindowPlacement};
 use rune_kit::CopyButtonState;
 use rune_kit::diff::DiffState;
 use rune_kit::shell::PaneState;
@@ -24,27 +27,27 @@ use rune_notify::Permission;
 use serde_json::Value;
 use sidestack_core::config::Provider;
 use sidestack_core::reminder::Log;
-use sidestack_core::sessions::Tool;
 use sidestack_core::todo::{self, Ticket};
+use sidestack_core::tools::Tool;
 use sidestack_core::{Agent, Arrangement, Config, Facts, Sidestack};
 
-use crate::commit::Opened;
-use crate::details::Details;
-use crate::new_project::NewProject;
 use crate::outside::Outside;
+use crate::placement;
 use crate::split::{self, Split};
-use crate::tabs::Tab;
 use crate::terminal::{Screen, Size};
-use crate::{insights, menu, placement, settings, tray};
 
 use news::{Outbox, Underway};
 use projects::Arranging;
 use reminders::Remind;
 use tickets::Planning;
 
+pub use commit::{Opened, diff_key};
+pub use menus::Offers;
 pub use news::News;
-pub use page::can_follow;
-pub use projects::Naming;
+pub use page::{Details, InsightsPage, can_follow};
+pub use projects::{Naming, NewProject};
+pub use tabs::Tab;
+pub use tickets::Editing;
 
 pub struct App {
     pub sidebar: PaneState,
@@ -73,12 +76,12 @@ pub struct App {
     pub ideas_shown: bool,
     pub ideas: Vec<Ticket>,
     pub planning: Planning,
-    /// The tab chosen for that project; see [`crate::tabs::shown`].
+    /// The tab chosen for that project; see [`App::shown_tab`].
     pub tab: Tab,
     /// The session shown in the History tab in place of the list.
     pub details: Option<Details>,
     /// What the project's code tells, since that tab was first opened.
-    pub insights: Option<insights::Page>,
+    pub insights: Option<InsightsPage>,
     /// How often a session or the code was read.
     requests: u32,
     /// The commit shown in place of the page.
@@ -103,7 +106,7 @@ pub struct App {
     /// The icon in the top bar and the menu it shows. `None` in tests.
     tray: Option<(Tray, Vec<TrayItem>)>,
     /// What the menu bar was made for.
-    menu: menu::Shown,
+    offers: Offers,
     /// Shows the window when something needs the user, and changes the menu bar. `None` in tests of the
     /// window.
     handle: Option<AppHandle<App>>,
@@ -189,7 +192,7 @@ impl App {
             placement: sidestack.as_ref().and_then(|s| placement::load(s.data())),
             login: None,
             tray: None,
-            menu: menu::Shown::default(),
+            offers: Offers::default(),
             handle: None,
             notifications: None,
             open_select: None,
@@ -254,13 +257,14 @@ impl App {
         self.sidestack.as_ref().map(|s| s.shorten(path)).unwrap_or_default()
     }
 
-    pub fn show_settings(&mut self) {
+    /// Shows `window`, which is the one for the settings, or the one that is open already.
+    pub fn show_settings(&mut self, window: SharedWindowSpec<App>) {
         let Some(handle) = &self.handle else { return };
         match &self.settings_window {
-            Some(window) if !window.is_closed() => window.open(),
+            Some(open) if !open.is_closed() => open.open(),
             _ => {
                 self.reminder_answer = None;
-                self.settings_window = Some(handle.open_shared_window(settings::window()));
+                self.settings_window = Some(handle.open_shared_window(window));
             }
         }
         self.check_notifications();
@@ -318,42 +322,10 @@ impl App {
         self.handle = Some(handle);
     }
 
-    pub fn attach(&mut self, tray: Tray) {
-        self.tray = Some((tray, Vec::new()));
-        if let Some(handle) = self.handle.clone() {
-            self.watch(handle);
-        }
-        self.update_tray();
-    }
-
     /// Brings the window back when it is closed: the menu bar is still there then.
     pub fn show_window(&self) {
         if let Some(handle) = self.handle.as_ref().filter(|handle| !handle.is_visible()) {
             handle.open();
-        }
-    }
-
-    pub fn menu_is_outdated(&self) -> bool {
-        self.handle.is_some() && self.menu != menu::Shown::of(self)
-    }
-
-    fn update_menu(&mut self) {
-        let shown = menu::Shown::of(self);
-        if let Some(handle) = self.handle.as_ref().filter(|_| self.menu != shown) {
-            if let Err(e) = handle.set_menu(menu::items(&shown)) {
-                eprintln!("sidestack: can't change the menu bar: {e}");
-            }
-            self.menu = shown;
-        }
-    }
-
-    fn update_tray(&mut self) {
-        let menu = tray::menu(self);
-        if let Some((tray, shown)) = &mut self.tray
-            && *shown != menu
-        {
-            tray.set_menu(menu.clone());
-            *shown = menu;
         }
     }
 
@@ -434,7 +406,6 @@ impl App {
     pub fn poll(&mut self, _: f64, tx: &mut Tx) -> bool {
         let mut changed = self.receive();
         changed |= self.path_copied.poll(tx.clock());
-        self.update_menu();
         if std::mem::take(&mut self.redraw_terminal)
             && let Some(screen) = &self.screen
         {

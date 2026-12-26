@@ -8,7 +8,8 @@ use std::sync::LazyLock;
 use code_metrics::{File, Manifest};
 use regex::Regex;
 
-use crate::docs::{Doc, Fences};
+use crate::docs::Doc;
+use crate::markdown::Fences;
 
 pub use code_metrics::{Against, Breach, Link, Module, Modules, Package};
 

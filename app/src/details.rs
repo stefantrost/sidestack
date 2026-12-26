@@ -1,55 +1,26 @@
 //! A session in the History tab: what came of it and what is left for the user, with the conversation
 //! folded below.
 
-use std::collections::HashSet;
-use std::path::PathBuf;
-
+use jiff::ZonedDateTime;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ZonedDateTime};
 use rune::{El, Tx, col, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Collapsible, ControlSize, Kit, Link, LinkVariant, Spinner, glyphs};
-use sidestack_core::agents::State;
 use sidestack_core::describe::{came_out, count, left, session_days, standing, times};
 use sidestack_core::git::Commit;
 use sidestack_core::review::{Left, Review};
 use sidestack_core::sessions::{Session, Turn};
+use sidestack_core::turns::State;
 use sidestack_core::{Facts, text as plain, todo};
 
+use crate::history::{LISTED, commit, resume};
 use crate::sidebar::mark;
-use crate::state::App;
-use crate::tabs::{LISTED, commit, document, resume};
-use crate::view::{paragraph, section, small};
+use crate::state::{App, Details};
+use crate::view::{document, paragraph, section, small};
 
 /// Characters of the first message shown before it is cut.
 const REQUEST: usize = 300;
 /// The commits in the conversation, which are also listed above it.
 const SAID: &str = "said";
-
-pub struct Details {
-    /// One of the session's transcripts, which tells it from others.
-    pub source: PathBuf,
-    /// Key of the headline that was clicked.
-    pub headline: String,
-    /// `None` until it was read, or why it can't be.
-    pub review: Option<Result<Review, String>>,
-    shows_messages: bool,
-    shows_conversation: bool,
-    /// Turns to show in full, by time.
-    whole: HashSet<Timestamp>,
-}
-
-impl Details {
-    pub fn new(source: PathBuf, headline: String) -> Details {
-        Details {
-            source,
-            headline,
-            review: None,
-            shows_messages: false,
-            shows_conversation: false,
-            whole: HashSet::new(),
-        }
-    }
-}
 
 pub fn page(s: &App, facts: &Facts, session: &Session, details: &Details, k: &Kit) -> El {
     let now = s.now.to_zoned_datetime(TimeZone::system());
