@@ -26,8 +26,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Since 2026-12-25, `sidestack insights` prints the same for agents, who are told about it in their rules (decision 52). No agent
   was seen to use it because of those rules yet.
 - On 2026-12-25 and 26, the code was cleaned up by its own insights, from the worst hotspot to the last function over the user's
-  limits: 60 lines and a complexity of 10. `App::new` in `app/src/state.rs` has exactly 60. A field that belongs to others goes
-  into their struct, such as `Arranging`, `Planning` or `Underway`.
+  limits: 60 lines and a complexity of 10. `sidestack gate`, one of the checks, fails above them (decision 53). `App::new` in
+  `app/src/state.rs` has exactly 60. A field that belongs to others goes into their struct, such as `Arranging` or `Planning`.
 - `row` in `app/src/terminal/draw.rs` runs for each row that changes: time it before and after, a slower lookup shows at once.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates and reopens it.
@@ -463,6 +463,7 @@ After this, the user knows which code of a project is worth cleaning up before g
       change coupling and focus
 - [x] A click opens the function or file in nvim, for a pair both side by side
 - [x] `sidestack insights` for agents: the worst of each list, one list, or one file
+- [x] `sidestack gate` fails when a function is too long or too complex
 - [ ] The user finds the page useful, and says which parts to keep
 
 Done when: the user cleaned something up because of this page.

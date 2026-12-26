@@ -6,11 +6,14 @@ use std::process::Command;
 
 use tempfile::TempDir;
 
-/// What the command prints in this folder, or why it fails.
 fn insights(home: &Path, folder: &str, what: &[&str]) -> Result<String, String> {
+    run(home, folder, &[&["insights"], what].concat())
+}
+
+/// What the command prints in this folder, or why it fails.
+fn run(home: &Path, folder: &str, args: &[&str]) -> Result<String, String> {
     let out = Command::new(env!("CARGO_BIN_EXE_sidestack"))
-        .arg("insights")
-        .args(what)
+        .args(args)
         .current_dir(home.join(folder))
         .env_clear()
         .env("HOME", home)
@@ -93,6 +96,40 @@ fn a_file_is_found_by_the_paths_that_are_printed() {
     for path in ["src/a.rs", home.join("code/app/src/a.rs").to_str().unwrap()] {
         assert_eq!(insights(home, "code/app/core", &[path]).as_ref(), Ok(&file), "{path}");
     }
+}
+
+#[test]
+fn the_gate_names_the_functions_over_a_limit() {
+    let home = home();
+    let home = home.path();
+    let gate = || run(home, "code/app/src", &["gate"]);
+    let long = |name: &str, lines: usize| format!("fn {name}() {{\n{}}}\n", "    a();\n".repeat(lines - 2));
+    let complex =
+        |name: &str, complexity: usize| format!("fn {name}() {{ {}}}\n", "if a {} ".repeat(complexity - 1));
+    let limits = "more than 60 lines or a complexity above 10";
+    let fits = long("full", 60) + &complex("dense", 10);
+    write(home, "code/app/src/a.rs", &fits);
+    write(home, "code/app/tests/t.rs", &long("test", 90));
+    assert_eq!(gate(), Ok(format!("Passed: none of the 2 functions has {limits}.\n")));
+
+    write(home, "code/app/src/a.rs", &(fits.clone() + &long("long", 61)));
+    let one = format!(
+        "sidestack: 1 of the 3 functions has {limits}:\n- src/a.rs:62 long, 61 lines, complexity 1\n"
+    );
+    assert_eq!(gate(), Err(one));
+    write(home, "code/app/src/a.rs", &(fits + &long("long", 61) + &complex("tangled", 11)));
+    let both = format!(
+        "sidestack: 2 of the 4 functions have {limits}:\n- src/a.rs:123 tangled, 1 line, complexity 11\n\
+         - src/a.rs:62 long, 61 lines, complexity 1\n"
+    );
+    assert_eq!(gate(), Err(both));
+
+    let many: String = (0..25).map(|i| long(&format!("f{i}"), 61)).collect();
+    write(home, "code/app/src/a.rs", &many);
+    let many = gate().unwrap_err();
+    assert!(many.matches("\n- ").count() == 20 && many.ends_with("\n5 more.\n"), "{many}");
+    // What can't be measured doesn't pass.
+    assert!(run(home, "secret", &["gate"]).unwrap_err().contains("in none of the projects"));
 }
 
 #[test]

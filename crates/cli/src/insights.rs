@@ -1,5 +1,5 @@
 //! `sidestack insights`: what the app's Insights tab shows, for agents. They pay for every word, so it begins
-//! with the worst of each list and has the rest on request.
+//! with the worst of each list and has the rest on request. `sidestack gate` fails by the same measure.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -8,7 +8,8 @@ use anyhow::{Context, Result, bail};
 use sidestack_core::describe::count;
 use sidestack_core::describe::insights::{self as words, files, lines, number, spell, times};
 use sidestack_core::insights::{
-    COMPLEXITIES, Coupled, Function, History, Insights, LENGTHS, MOST, Past, Place, Single, class,
+    COMPLEXITIES, Coupled, Function, Gate, History, Insights, LENGTHS, MAX_COMPLEXITY, MAX_LINES, MOST, Past,
+    Place, Single, class,
 };
 use sidestack_core::{Facts, Sidestack, text};
 
@@ -29,7 +30,7 @@ struct Part {
 /// `what` is one of [`PARTS`], a file or a project's folder. Without it, the project is that of the current
 /// folder.
 pub fn run(sidestack: &Sidestack, what: Option<&str>, style: &Style) -> Result<String> {
-    let here = std::env::current_dir().context("can't tell the current folder")?;
+    let here = here()?;
     let part = what.filter(|what| PARTS.contains(what));
     let Some(path) = what.filter(|_| part.is_none()) else {
         let facts = sidestack.facts_at(&here)?;
@@ -48,6 +49,28 @@ pub fn run(sidestack: &Sidestack, what: Option<&str>, style: &Style) -> Result<S
         Some(single) => Ok(file(&single, style)),
         None => bail!("{path} has no code in a language that Sidestack knows, or git ignores it"),
     }
+}
+
+fn here() -> Result<PathBuf> {
+    std::env::current_dir().context("can't tell the current folder")
+}
+
+/// Fails when a function in the project of the current folder is too long or too complex, and names those.
+pub fn gate(sidestack: &Sidestack) -> Result<String> {
+    let Gate { functions, over } = sidestack.gate(&sidestack.facts_at(&here()?)?)?;
+    let limits = format!("more than {MAX_LINES} lines or a complexity above {MAX_COMPLEXITY}");
+    let all = number(functions);
+    if over.is_empty() {
+        return Ok(format!("Passed: none of the {all} functions has {limits}.\n"));
+    }
+    let have = if over.len() == 1 { "has" } else { "have" };
+    let mut out = String::new();
+    let places: Vec<String> = over.iter().take(MOST).map(place).collect();
+    list(&mut out, &format!("{} of the {all} functions {have} {limits}:", number(over.len())), &places);
+    if over.len() > MOST {
+        let _ = writeln!(out, "{} more.", number(over.len() - MOST));
+    }
+    bail!("{}", out.trim_end())
 }
 
 /// The file or folder that is meant, and its project. The paths printed here work in any folder of the project.

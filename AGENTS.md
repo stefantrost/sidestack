@@ -15,8 +15,7 @@ This file is loaded into every session. Keep it under 60 lines and put detail in
 5. In the same commit, tick the ticket if you saw it working, and put new ones under New. In `docs/roadmap.md`, update
    "Where it stands" and note anything the next session would otherwise have to find out again.
 6. Record a decision in `docs/decisions.md` when you choose between real alternatives.
-7. After a change to the app, run `scripts/bundle.sh --install`. It closes, updates and reopens the app on the
-   user's screen; the user wants that after every new version, without being asked.
+7. After a change to the app, run `scripts/bundle.sh --install`, without being asked. It updates and reopens the app.
 
 ## Checks
 
@@ -25,6 +24,7 @@ Run `scripts/zig.sh` once: building the app needs Zig, the core and the command 
     cargo fmt --check
     cargo clippy --workspace --all-targets
     cargo test --workspace
+    cargo run -q -p sidestack -- gate
 
 All must pass before a commit. A linker warning about `__eh_frame` in debug builds of the app is known.
 

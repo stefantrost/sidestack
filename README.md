@@ -83,6 +83,9 @@ that Sidestack starts are told about it. Tell others in their global instruction
     sidestack insights hotspots       # one list: size, length, complexity, hotspots, churn, fixes, coupling or focus
     sidestack insights src/main.rs    # one file: its long functions, changes, fixes, and files that change with it
 
+`sidestack gate` keeps functions small: it fails when one has more than 60 lines or a complexity above 10, and names it. Run it
+with your other checks before a commit, and list it in the project's instructions for agents.
+
 ## Tickets
 
 The Plan tab lists the tickets in a project's `TODO.md`. Adding the first one creates the file:

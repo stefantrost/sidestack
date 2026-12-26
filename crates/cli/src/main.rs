@@ -16,6 +16,7 @@ Usage:
   sidestack list [--json]
   sidestack show <project> [--json]
   sidestack insights [<list> | <path>]
+  sidestack gate
 
   <project> is a name, or group/name when two projects share one.
   --json  print JSON
@@ -24,6 +25,9 @@ Usage:
   worst of each list, one list in full, or what there is to know about one file. The path
   can also be the folder of another project. It only counts, and changes nothing.
   <list> is size, length, complexity, hotspots, churn, fixes, coupling or focus.
+
+  gate fails when a function of the project in this folder has more than 60 lines or a
+  complexity above 10, and names those. It is made for checks before a commit.
 ";
 
 fn main() -> ExitCode {
@@ -54,6 +58,7 @@ enum Request<'a> {
     },
     /// About a list or a path.
     Insights(Option<&'a str>),
+    Gate,
 }
 
 /// `None` when it is how to use the command.
@@ -69,6 +74,7 @@ fn parse(args: &[String]) -> Result<Option<Request<'_>>> {
         ["show", name] => (Request::Show { name, json }, &["--json"]),
         ["insights"] => (Request::Insights(None), &[]),
         ["insights", what] => (Request::Insights(Some(what)), &[]),
+        ["gate"] => (Request::Gate, &[]),
         [] => return Ok(None),
         _ => bail!("unknown command\n\n{USAGE}"),
     };
@@ -94,6 +100,7 @@ fn run(args: &[String]) -> Result<String> {
     };
     match request {
         Request::Insights(what) => insights::run(&sidestack, what, &style),
+        Request::Gate => insights::gate(&sidestack),
         Request::List { json } => {
             let all = sidestack.scan()?;
             if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) }

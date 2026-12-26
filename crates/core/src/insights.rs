@@ -25,6 +25,9 @@ pub const LENGTHS: [usize; 3] = [15, 30, 60];
 pub const COMPLEXITIES: [usize; 3] = [5, 10, 25];
 /// A function with more lines than that is long.
 pub const LONG: usize = LENGTHS[1];
+/// The most lines and the highest complexity that pass the [`gate`].
+pub const MAX_LINES: usize = LENGTHS[2];
+pub const MAX_COMPLEXITY: usize = COMPLEXITIES[1];
 /// With fewer changes, a file says nothing about habits. Code Maat has the same limit.
 pub const CHANGES: usize = 5;
 /// A commit that changes more files is about something else, such as a new formatting.
@@ -180,6 +183,27 @@ pub fn read(facts: &Facts, zone: &TimeZone) -> Result<Insights> {
 /// at `path`, which is relative to the project.
 pub fn read_file(facts: &Facts, path: &str) -> Result<Option<Single>> {
     Ok(single(&files(facts)?, path, changes(facts)?))
+}
+
+/// Whether the functions of a project are small enough.
+pub struct Gate {
+    /// How many there are.
+    pub functions: usize,
+    /// Those above [`MAX_LINES`] or [`MAX_COMPLEXITY`], the furthest first.
+    pub over: Vec<Place>,
+}
+
+/// Measures the functions as they are now, without the commits.
+pub fn gate(facts: &Facts) -> Result<Gate> {
+    let files = files(facts)?;
+    let all = files.iter().flat_map(|file| file.functions.iter().map(move |function| (file, function)));
+    let is_over = |function: &Function| function.lines > MAX_LINES || function.complexity > MAX_COMPLEXITY;
+    let over = all.clone().filter(|(_, function)| is_over(function));
+    let mut over: Vec<Place> = over.map(|(file, function)| place(file, function)).collect();
+    // Compares what share of the limit it takes, without fractions.
+    let share = |f: &Function| (f.lines * MAX_COMPLEXITY).max(f.complexity * MAX_LINES);
+    over.sort_by_key(|place| Reverse(share(&place.function)));
+    Ok(Gate { functions: all.count(), over })
 }
 
 /// What each commit of the last year changed, newest first.

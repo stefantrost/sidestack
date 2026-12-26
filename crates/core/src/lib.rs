@@ -37,7 +37,7 @@ pub use agents::Agent;
 pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
-use insights::{Insights, Single};
+use insights::{Gate, Insights, Single};
 pub use project::{Places, Project};
 use review::Review;
 use sessions::Session;
@@ -175,6 +175,11 @@ impl Sidestack {
     /// The same about one file, by its path in the project. `None` when there is no code in it.
     pub fn file_insights(&self, facts: &Facts, path: &str) -> Result<Option<Single>> {
         insights::read_file(facts, path)
+    }
+
+    /// Which functions of a project are too long or too complex.
+    pub fn gate(&self, facts: &Facts) -> Result<Gate> {
+        insights::gate(facts)
     }
 
     /// Coding agents running in the projects, those that need the user first.

@@ -351,3 +351,16 @@ This replaces the end of decision 50, that the command doesn't use the parsers: 
 Not chosen: an MCP server, which has to be set up for each agent and describes its tools in every session, whether they are
 needed or not. It can be added on the same core. Also not a report in the project: it would be out of date, and Sidestack writes
 there only after a click.
+
+## 53. A gate fails by the insights (user, 2026-12-26)
+After the cleanup, no function had more than 60 lines or a complexity above 10. `sidestack gate` keeps it so: it measures as the
+insights do and fails with the functions that are over. It is one of the checks before a commit, run from the source, so that it
+measures as this version does.
+
+- The limits are the user's, and the same as in the insights: where a function gets red for its length, and where it counts as
+  complex. They are the same for each project until one needs others.
+- Only functions: hotspots or files that change together come from work already done, and are no reason to refuse a commit.
+- It fails, too, when it can't measure, such as in a folder that isn't among the user's.
+
+Not chosen: a test, which the user didn't want, and which only this project would have. Clippy has limits for both, but counts in
+other ways, and only Rust.
