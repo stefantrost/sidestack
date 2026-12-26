@@ -1,14 +1,17 @@
 //! Reads source code: its lines, its functions, and how many decisions each of them takes.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
 use anyhow::{Context, Result};
-use tree_sitter::{Node, Parser, TreeCursor};
+use tree_sitter::{Node, Parser, Tree, TreeCursor};
 
 use crate::cognitive::{Cost, costs};
 use crate::ignored::ignored;
 use crate::language::{Syntax, is_test, language};
 use crate::syntax;
+use crate::text::regex;
+use crate::uses::Use;
 
 /// A file with code.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -28,6 +31,9 @@ pub struct File {
     /// Where something can go wrong and the code goes on without telling anyone, with the beginning of that code.
     /// `None` when it isn't known for the language.
     pub ignored: Option<Vec<Spot>>,
+    /// What it takes from other files and from outside, each thing once. `None` when it isn't known for the
+    /// language, and for tests.
+    pub uses: Option<Vec<Use>>,
     /// Its lines of code, with single spaces. [`copies`](crate::copies()) compares them. In languages of which only
     /// the lines are counted, comments are among them.
     pub code: Vec<Spot>,
@@ -76,9 +82,12 @@ pub fn read(path: &str, text: &str) -> Result<Option<File>> {
             file.lines = file.code.len();
         }
     }
+    if let Some(syntax) = &language.scripts {
+        file.uses = Some(in_scripts(text, syntax).with_context(|| format!("can't read {path}"))?);
+    }
     if is_test(path) {
         file.tests += std::mem::take(&mut file.lines);
-        (file.functions, file.ignored, file.code) = Default::default();
+        (file.functions, file.ignored, file.uses, file.code) = Default::default();
     }
     Ok(Some(file))
 }
@@ -121,10 +130,27 @@ struct Outline<'a> {
     marked: Option<u32>,
 }
 
-fn outline(text: &str, syntax: &Syntax, file: &mut File) -> Result<()> {
+fn parse(text: &str, syntax: &Syntax) -> Result<Tree> {
     let mut parser = Parser::new();
     parser.set_language(&(syntax.grammar)())?;
-    let tree = parser.parse(text, None).context("the parser gave up")?;
+    parser.parse(text, None).context("the parser gave up")
+}
+
+/// What the scripts in a page use, such as one of Svelte.
+fn in_scripts(text: &str, syntax: &Syntax) -> Result<Vec<Use>> {
+    let mut found = Vec::new();
+    for script in regex!(r"(?s)<script\b[^>]*>(.*?)</script>").captures_iter(text) {
+        let (Some(code), Some(read)) = (script.get(1), syntax.uses) else { continue };
+        let tree = parse(code.as_str(), syntax)?;
+        let above = text[..code.start()].matches('\n').count();
+        let uses = read(syntax::Node::new(tree.root_node(), code.as_str())).into_iter();
+        found.extend(uses.map(|one| Use { line: one.line + above, ..one }));
+    }
+    Ok(found)
+}
+
+fn outline(text: &str, syntax: &Syntax, file: &mut File) -> Result<()> {
+    let tree = parse(text, syntax)?;
     let length = text.split('\n').count();
     let mut outline = Outline {
         text,
@@ -142,6 +168,7 @@ fn outline(text: &str, syntax: &Syntax, file: &mut File) -> Result<()> {
     let root = syntax::Node::new(tree.root_node(), text);
     outline.add_up(&costs(root, syntax.forks));
     file.ignored = (!syntax.checks.is_empty()).then(|| outline.ignored(root));
+    file.uses = syntax.uses.map(|read| outline.uses(read(root)));
     file.functions = outline.functions;
     count(&outline.code, &outline.owners, file);
     Ok(())
@@ -258,6 +285,16 @@ impl<'a> Outline<'a> {
         let mut spots: Vec<Spot> = nodes.map(spot).collect();
         spots.dedup_by_key(|spot| spot.line);
         spots
+    }
+
+    /// Without those of tests, and only the first of the same.
+    fn uses(&self, mut uses: Vec<Use>) -> Vec<Use> {
+        let mut known = HashSet::new();
+        uses.retain(|one| {
+            !matches!(self.owners[one.line - 1], Owner::Test)
+                && known.insert((one.path.clone(), one.passes_on.clone()))
+        });
+        uses
     }
 }
 

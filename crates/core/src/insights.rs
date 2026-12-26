@@ -2,7 +2,7 @@
 //! in `docs/decisions.md`, number 49.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::ErrorKind;
 use std::sync::LazyLock;
 use std::{fs, io, thread};
@@ -13,12 +13,14 @@ use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use regex::Regex;
 
+use crate::architecture::{Architecture, Before, Breach, Modules, Shape};
 use crate::docs::is_noise;
 use crate::facts::Facts;
 use crate::git::{self, Commit, Fate, Touched};
 use crate::parallel;
 use crate::trend::{self, Earlier, Numbers};
 
+use code_metrics::Manifest;
 pub use code_metrics::{File, Function, Spot};
 
 /// The most lines of a function in each class but the last, as the Software Improvement Group has them.
@@ -36,7 +38,7 @@ pub const MAX_COMPLEXITY: usize = COMPLEXITIES[1];
 pub const CHANGES: usize = 5;
 /// A commit that changes more files is about something else, such as a new formatting.
 pub const BULK: usize = 30;
-/// How often two files have to change together, compared to how often they change.
+/// How often two files or modules have to change together, compared to how often they change.
 const COUPLED: f32 = 0.3;
 /// How much of the history counts, back from the latest commit.
 const SECONDS: i64 = 365 * 86_400;
@@ -64,6 +66,7 @@ pub struct Insights {
     pub copies: Vec<Copied>,
     /// Where an error is ignored, with the file. `None` when that isn't known for any of the languages.
     pub ignored: Option<Vec<(String, Spot)>>,
+    pub architecture: Architecture,
     /// `None` without commits.
     pub history: Option<History>,
 }
@@ -127,6 +130,9 @@ pub struct History {
     pub fixed: Vec<(String, Vec<Commit>)>,
     /// Files that often change together, the closest first.
     pub coupled: Vec<Coupled>,
+    /// Modules that often change together, those with the most commits first. `None` when each of them is only a
+    /// file, because then `coupled` says the same.
+    pub pairs: Option<Vec<Pair>>,
     pub step: Step,
     /// All of the time from the first to the last commit, oldest first.
     pub spans: Vec<Span>,
@@ -166,6 +172,19 @@ impl Coupled {
     }
 }
 
+/// Two modules that often change together.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pair {
+    /// By their places in [`Modules::all`].
+    pub modules: [usize; 2],
+    /// Commits that changed both.
+    pub together: usize,
+    /// See [`Coupled::share`].
+    pub share: f32,
+    /// Whether one of them uses the other. If not, nothing in the code says that they belong together.
+    pub is_linked: bool,
+}
+
 /// One file, also when it is in none of the lists.
 #[derive(Debug, Clone)]
 pub struct Single {
@@ -174,6 +193,9 @@ pub struct Single {
     pub changes: Vec<usize>,
     /// Those with a place in this file.
     pub copies: Vec<Copied>,
+    pub modules: Modules,
+    /// The one that the file belongs to, by its place in [`Modules::all`].
+    pub module: Option<usize>,
     /// `None` for tests, and when no commit of the last year changed it.
     pub past: Option<Past>,
 }
@@ -214,31 +236,58 @@ pub fn read(facts: &Facts, known: Option<&Earlier>, zone: &TimeZone) -> Result<I
         let earlier = scope.spawn(|| trend::read(facts, known));
         (sources(facts), earlier.join().map_err(|_| anyhow!("reading earlier versions crashed")))
     });
-    let Sources { files, changes, by_function } = sources?;
+    let Sources { code: Code { files, manifests }, changes, by_function } = sources?;
     let mut insights = measure(&files);
+    insights.architecture = Architecture::new(&files, &manifests, &facts.docs);
+    let modules = &insights.architecture.modules;
+    insights.now.shape = Shape::new(modules);
     insights.earlier = earlier??;
-    insights.history = history(&files, changes, &by_function, zone);
+    insights.history = history(&files, changes, &by_function, modules, zone);
     Ok(insights)
 }
 
 /// Reads all code too, because other files may change together with this one. `None` when there is no code
 /// at `path`, which is relative to the project.
 pub fn read_file(facts: &Facts, path: &str) -> Result<Option<Single>> {
-    let Sources { files, changes, by_function } = sources(facts)?;
-    Ok(single(&files, path, changes, &by_function))
+    let Sources { code: Code { files, manifests }, changes, by_function } = sources(facts)?;
+    let Some(mut single) = single(&files, path, changes, &by_function) else { return Ok(None) };
+    single.modules = code_metrics::links(&files, &manifests).modules();
+    let at = files.iter().position(|file| file.path == path);
+    single.module = at.and_then(|at| single.modules.of_files[at]);
+    Ok(Some(single))
 }
 
-/// Whether the functions of a project are small enough.
+/// Whether the functions of a project are small enough, and its architecture is no worse than at the last commit.
 pub struct Gate {
-    /// How many there are.
+    /// How many functions there are.
     pub functions: usize,
     /// Those above [`MAX_LINES`] or [`MAX_COMPLEXITY`], the furthest first.
     pub over: Vec<Place>,
+    pub architecture: Architecture,
+    /// Loops with modules that weren't in one at the last commit, by their places. Empty when there are no more in
+    /// loops than then.
+    pub loops: Vec<Vec<usize>>,
+    /// Where a rule is broken, and new places that pass a boundary.
+    pub breaches: Vec<Breach>,
 }
 
-/// Measures the functions as they are now, without the commits.
+impl Gate {
+    pub fn is_passed(&self) -> bool {
+        self.over.is_empty() && self.loops.is_empty() && self.breaches.is_empty()
+    }
+}
+
+/// Measures the code as it is now. Of the history, only the last commit counts.
 pub fn gate(facts: &Facts) -> Result<Gate> {
-    let files = files(facts)?;
+    let Code { files, manifests } = code(facts)?;
+    let architecture = Architecture::new(&files, &manifests, &facts.docs);
+    // Without changes, it can't be worse than at the last commit.
+    let is_same = facts.git.as_ref().is_some_and(|git| git.changed.is_empty() && !git.commits.is_empty());
+    let before = match is_same {
+        true => Before::new(&files.iter().collect::<Vec<_>>(), &manifests.iter().collect::<Vec<_>>()),
+        false => trend::at_last_commit(facts, Before::new)?.unwrap_or_default(),
+    };
+    let (loops, breaches) = (architecture.new_loops(&before), architecture.new_breaches(&before));
     let all = files.iter().flat_map(|file| file.functions.iter().map(move |function| (file, function)));
     let is_over = |function: &Function| function.lines > MAX_LINES || function.complexity > MAX_COMPLEXITY;
     let over = all.clone().filter(|(_, function)| is_over(function));
@@ -246,12 +295,18 @@ pub fn gate(facts: &Facts) -> Result<Gate> {
     // Compares what share of the limit it takes, without fractions.
     let share = |f: &Function| (f.lines * MAX_COMPLEXITY).max(f.complexity * MAX_LINES);
     over.sort_by_key(|place| Reverse(share(&place.function)));
-    Ok(Gate { functions: all.count(), over })
+    Ok(Gate { functions: all.count(), over, architecture, loops, breaches })
+}
+
+/// The code of the project as it is now.
+struct Code {
+    files: Vec<File>,
+    manifests: Vec<Manifest>,
 }
 
 /// What the insights come from.
 struct Sources {
-    files: Vec<File>,
+    code: Code,
     /// What each commit of the last year changed, newest first.
     changes: Vec<(Commit, Vec<Touched>)>,
     /// How often each function was changed in that time, by file and in its order.
@@ -261,19 +316,19 @@ struct Sources {
 /// Reads the code and the history at the same time.
 fn sources(facts: &Facts) -> Result<Sources> {
     let Some(since) = since(facts)? else {
-        let files = files(facts)?;
-        let by_function = code_metrics::changes(&files, "", "", BULK);
-        return Ok(Sources { files, changes: Vec::new(), by_function });
+        let code = code(facts)?;
+        let by_function = code_metrics::changes(&code.files, "", "", BULK);
+        return Ok(Sources { code, changes: Vec::new(), by_function });
     };
     let dir = &facts.project.path;
     thread::scope(|scope| {
         let changes = scope.spawn(|| git::changes(dir, since));
         let patches = scope.spawn(|| git::patches(dir, since));
-        let files = files(facts)?;
+        let code = code(facts)?;
         let crashed = |_| anyhow!("reading the history crashed");
         let (uncommitted, committed) = patches.join().map_err(crashed)??;
-        let by_function = code_metrics::changes(&files, &uncommitted, &committed, BULK);
-        Ok(Sources { files, changes: changes.join().map_err(crashed)??, by_function })
+        let by_function = code_metrics::changes(&code.files, &uncommitted, &committed, BULK);
+        Ok(Sources { code, changes: changes.join().map_err(crashed)??, by_function })
     })
 }
 
@@ -289,19 +344,34 @@ pub(crate) fn is_code(path: &str) -> bool {
     code_metrics::is_code(path) && !path.split('/').any(is_noise)
 }
 
-/// The files with code, in the order git lists them.
-fn files(facts: &Facts) -> Result<Vec<File>> {
+/// The same for one that names a package of the project.
+pub(crate) fn is_manifest(path: &str) -> bool {
+    code_metrics::is_manifest(path) && !path.split('/').any(is_noise)
+}
+
+/// The files with code, in the order git lists them, and those that name packages.
+fn code(facts: &Facts) -> Result<Code> {
     let paths = facts.files()?;
     // One with control characters can't be opened from here: see `docs::file`.
-    let names = paths.iter().filter_map(|path| path.to_str());
-    let names: Vec<&str> = names.filter(|name| is_code(name) && !name.contains(char::is_control)).collect();
-    Ok(parallel::map(&names, |name| read_code(facts, name))?.into_iter().flatten().collect())
+    let names = paths.iter().filter_map(|path| path.to_str()).filter(|name| !name.contains(char::is_control));
+    let own: Vec<&str> = names.clone().filter(|name| is_code(name)).collect();
+    let files = parallel::map(&own, |name| {
+        Ok(read_text(facts, name)?.map(|text| code_metrics::read(name, &text)).transpose()?.flatten())
+    })?;
+    let manifests = names
+        .filter(|name| is_manifest(name))
+        .map(|name| Ok(read_text(facts, name)?.map(|text| Manifest { path: name.into(), text })));
+    let manifests: Vec<Option<Manifest>> = manifests.collect::<Result<_>>()?;
+    Ok(Code {
+        files: files.into_iter().flatten().collect(),
+        manifests: manifests.into_iter().flatten().collect(),
+    })
 }
 
 /// `None` when there is nothing to measure.
-fn read_code(facts: &Facts, name: &str) -> Result<Option<File>> {
+fn read_text(facts: &Facts, name: &str) -> Result<Option<String>> {
     match text(&facts.project.path.join(name)) {
-        Ok(text) => Ok(text.map(|text| code_metrics::read(name, &text)).transpose()?.flatten()),
+        Ok(text) => Ok(text),
         // It was deleted just now, or it isn't text.
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => Ok(None),
         Err(e) => Err(e).with_context(|| format!("can't read {name}")),
@@ -386,6 +456,7 @@ fn history(
     files: &[File],
     changes: Vec<(Commit, Vec<Touched>)>,
     by_function: &[Vec<usize>],
+    modules: &Modules,
     zone: &TimeZone,
 ) -> Option<History> {
     let (names, work) = follow(changes);
@@ -403,6 +474,7 @@ fn history(
         rewritten: tally.rewritten(),
         fixes: work.iter().filter(|work| is_fix(&work.commit.subject)).count(),
         coupled: tally.coupled(),
+        pairs: pairs(&work, modules, &tally.modules(files, modules)),
         fixed: tally.fixed(),
         step,
         spans: spans(&work, step, day),
@@ -439,7 +511,35 @@ fn single(
     });
     let mut copies = copies(files).1;
     copies.retain(|copy| copy.places.iter().any(|place| place.path == path));
-    Some(Single { file: file.clone(), changes: by_function[at].clone(), copies, past })
+    let (modules, module) = (Modules::default(), None);
+    Some(Single { file: file.clone(), changes: by_function[at].clone(), copies, modules, module, past })
+}
+
+/// See [`History::pairs`]. `of_files` has the module of each file, by its number.
+fn pairs(work: &[Work], modules: &Modules, of_files: &[Option<usize>]) -> Option<Vec<Pair>> {
+    let mut changes = vec![0; modules.all.len()];
+    let mut together: BTreeMap<[usize; 2], usize> = BTreeMap::new();
+    for Work { files, .. } in work {
+        let changed: BTreeSet<usize> = files.iter().filter_map(|(file, ..)| of_files[*file]).collect();
+        for (i, one) in changed.iter().enumerate() {
+            changes[*one] += 1;
+            changed.iter().skip(i + 1).for_each(|other| *together.entry([*one, *other]).or_default() += 1);
+        }
+    }
+    let pairs = together.into_iter().filter(|(_, together)| *together >= CHANGES);
+    let pairs = pairs.map(|([one, other], together)| {
+        let share = 2.0 * together as f32 / (changes[one] + changes[other]) as f32;
+        let links = |from, to| modules.links.iter().any(|link| (link.from, link.to) == (from, to));
+        Pair { modules: [one, other], together, share, is_linked: links(one, other) || links(other, one) }
+    });
+    let mut pairs: Vec<Pair> = pairs.filter(|pair| pair.share >= COUPLED).collect();
+    pairs.sort_by(|a, b| b.together.cmp(&a.together).then(b.share.total_cmp(&a.share)));
+    let is_large = |at: &usize| modules.all[*at].files > 1;
+    let says_more = match pairs.is_empty() {
+        true => (0..modules.all.len()).any(|at| is_large(&at)),
+        false => pairs.iter().any(|pair| pair.modules.iter().any(is_large)),
+    };
+    says_more.then_some(pairs)
 }
 
 /// What the commits did to each file, by its number.
@@ -481,6 +581,13 @@ impl<'a> Tally<'a> {
             }
         }
         tally
+    }
+
+    /// The module that each file belongs to now.
+    fn modules(&self, files: &[File], modules: &Modules) -> Vec<Option<usize>> {
+        let known: HashMap<&str, Option<usize>> =
+            files.iter().zip(&modules.of_files).map(|(file, module)| (&*file.path, *module)).collect();
+        self.there.iter().map(|there| known.get(&*(*there)?.path).copied().flatten()).collect()
     }
 
     /// The files that change often.
@@ -699,7 +806,7 @@ mod tests {
 
     fn read(files: &[File], mut newest_first: Vec<(Commit, Vec<Touched>)>) -> Option<History> {
         newest_first.sort_by_key(|(commit, _)| Reverse(commit.authored));
-        history(files, newest_first, &[], &TimeZone::UTC)
+        history(files, newest_first, &[], &Modules::default(), &TimeZone::UTC)
     }
 
     /// A file by its path. No function was changed.
@@ -854,6 +961,54 @@ mod tests {
         let [pair] = &history.coupled[..] else { panic!("{:?}", history.coupled) };
         assert_eq!((pair.paths.clone(), pair.together), (["app/a.rs".into(), "core/b.rs".into()], 6));
         assert!((pair.share - 12.0 / 17.0).abs() < 0.001 && pair.is_apart());
+    }
+
+    #[test]
+    fn modules_change_together_when_any_of_their_files_do() {
+        let texts = [
+            ("app/src/lib.rs", "mod a;\nmod b;\nmod c;\n"),
+            ("app/src/a.rs", "mod x;\nuse crate::b::B;\n"),
+            ("app/src/a/x.rs", "fn x() {}\n"),
+            ("app/src/b.rs", "fn b() {}\n"),
+            ("app/src/c.rs", "fn c() {}\n"),
+        ];
+        let mut files: Vec<File> =
+            texts.iter().map(|(path, text)| code_metrics::read(path, text).unwrap().unwrap()).collect();
+        let manifest = Manifest { path: "app/Cargo.toml".into(), text: "[package]\nname = \"app\"\n".into() };
+        let modules = |files: &[File]| code_metrics::links(files, std::slice::from_ref(&manifest)).modules();
+        let mut work: Vec<_> = (0..12)
+            .map(|day| match day {
+                // Both files of `a` in one commit are one change.
+                0..3 => commit(
+                    day,
+                    "Work",
+                    &[("app/src/a.rs", 1, 0), ("app/src/a/x.rs", 1, 0), ("app/src/b.rs", 1, 0)],
+                ),
+                3..6 => commit(
+                    day,
+                    "Work",
+                    &[("app/src/a/x.rs", 1, 0), ("app/src/b.rs", 1, 0), ("app/src/c.rs", 1, 0)],
+                ),
+                _ => commit(
+                    day,
+                    "Work",
+                    &[("app/src/b.rs", 1, 0), ("app/src/c.rs", 1, 0), ("app/src/lib.rs", 1, 0)],
+                ),
+            })
+            .collect();
+        work.reverse();
+        let pairs = |files: &[File]| {
+            let modules = modules(files);
+            history(files, work.clone(), &[], &modules, &TimeZone::UTC).unwrap().pairs
+        };
+        // `b` and `c` nine times, `a` and `b` six times. `a` and `c` only three times.
+        let expected = [
+            Pair { modules: [1, 2], together: 9, share: 18.0 / 21.0, is_linked: false },
+            Pair { modules: [0, 1], together: 6, share: 12.0 / 18.0, is_linked: true },
+        ];
+        assert_eq!(pairs(&files).as_deref(), Some(&expected[..]));
+        files.remove(2);
+        assert_eq!(pairs(&files), None, "the files say the same");
     }
 
     #[test]

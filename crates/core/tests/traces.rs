@@ -464,6 +464,44 @@ fn a_trend_goes_through_the_versions_of_the_main_branch() {
 }
 
 #[test]
+fn modules_have_a_trend_with_the_packages_of_the_time() {
+    let world = World::new();
+    let dir = world.dir.path().join("Projects/personal/app");
+    let write = |name: &str, text: &str| world.write(&format!("Projects/personal/app/{name}"), text);
+    let commit = || {
+        run_git(&dir, &["add", "."]);
+        run_git(&dir, &["commit", "-qm", "Work"]);
+    };
+    write("old/Cargo.toml", "[package]\nname = \"old\"\n");
+    write("old/src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\n");
+    write("old/src/a.rs", "use old::b::B;\nuse crate::b::B;\n");
+    ["b", "c", "d"].iter().for_each(|name| _ = write(&format!("old/src/{name}.rs"), "fn f() {}\n"));
+    run_git(&dir, &["init", "-qb", "main"]);
+    commit();
+    write("old/src/b.rs", "use crate::a::A;\n");
+    commit();
+    run_git(&dir, &["mv", "old", "new"]);
+    write("new/Cargo.toml", "[package]\nname = \"new\"\n");
+    write("new/src/a.rs", "use new::b::B;\n");
+    commit();
+    write("new/src/e.rs", "fn e() {}\n");
+    commit();
+    write("new/src/e.rs", "use new::d;\n");
+    commit();
+
+    let insights = world.sidestack.insights(&world.facts("personal/app"), None).unwrap();
+    let values = |measure| {
+        let trend = insights.trend(measure)?;
+        Some((trend.past.iter().map(|(_, value)| *value).collect::<Vec<_>>(), trend.now))
+    };
+    assert_eq!(values(Measure::Looped), Some((vec![0.0, 0.5, 0.5, 0.4], 0.4)));
+    // Four modules are too few to say how much they use each other.
+    assert_eq!(values(Measure::Linked), None);
+    let now = &insights.now.shape;
+    assert_eq!((now.links, now.reached, now.reachable), (3, 2 + 2 + 1 + 2 + 1, 25));
+}
+
+#[test]
 fn insights_come_from_the_projects_own_code_and_its_commits() {
     let world = World::new();
     let dir = world.dir.path().join("Projects/personal/app");

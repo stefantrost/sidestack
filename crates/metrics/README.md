@@ -12,6 +12,10 @@ nothing about Sidestack, so that it can become a repository of its own.
 | Changed copies | Functions with at least 8 lines in common, in the same order, and at least half of the longer one. 5 of those lines have to be in no more than 10 functions, so that what everybody writes in a language doesn't count | |
 | Ignored errors | See below | |
 | Changes of a function | Commits that changed its lines since it was written. It is followed back through the patches, also when its file was moved | |
+| Loops | Modules of a package that need each other, directly or through others | [0](https://cwe.mitre.org/data/definitions/1047.html) (CWE-1047) |
+| Links | How many modules of its package a module uses, and how many use it | |
+| Propagation cost | How much of its package a change to a module can reach over any number of steps, on average and with the module itself. Defined by [MacCormack, Rusnak and Baldwin](https://www.hbs.edu/ris/Publication%20Files/05-016.pdf) | |
+| Broken rules and boundaries | See below | 0 |
 
 Languages: Rust, Go, Python, Swift, TypeScript, JavaScript and shell scripts. Of others, only the lines are counted, with
 comments, and copies of the same lines are found. Tests are counted and then left out, also `mod tests` in Rust.
@@ -35,17 +39,37 @@ and handled wrongly.
 What doesn't: places with a comment that says why, cleaning up such as closing a file, and questions where "no" is an answer, such
 as whether a file exists or a text is a number.
 
+## Modules
+
+| Language | What a module is | What a package is |
+|---|---|---|
+| Rust | A name right below the crate, with all that is inside of it. Not `lib.rs`, `main.rs` and programs in `src/bin` | A folder with a `Cargo.toml` |
+| Go | A folder | A folder with a `go.mod` |
+| Python | A file | A folder with a `pyproject.toml` or `setup.py`, or everything |
+| TypeScript, JavaScript, Svelte, Vue | A file | A folder with a `package.json`, or everything |
+
+A module uses another one when it imports something from it or, in Rust, names a path to it. What `lib.rs` only passes on counts for
+the module it comes from. Short names for folders in a `tsconfig.json` are known, and SvelteKit's `$lib`.
+
+A rule says that one file or folder must not use another one, or something from outside. A boundary is passed by an import from
+outside of a folder that goes past its index, when that passes on what is in there (TypeScript, JavaScript), or that takes something
+with an underscore in front of its name (Python).
+
 ## What it can't do
 
 - That a function calls itself isn't noticed. SonarSource's definition has a point for it.
 - A function that moved to another file counts as new there. Only whole files are followed.
 - An inner function with a name counts for itself. One without a name counts for the function around it.
 - Code in Rust's macros isn't read.
+- Which module uses which isn't known for Swift and shell scripts. A `tsconfig.json` that extends another one doesn't get its short
+  names, and an import whose path is put together while the program runs isn't seen.
 
 ## Use
 
 `read` takes the path and the text of a file. `copies` compares the files it returned, and finds both kinds of copies. `changes` needs what git prints: run it with
-`UNCOMMITTED` and `COMMITTED`, each with `PATCH` behind it, and hand over the output. Nothing here opens a file or runs a program.
+`UNCOMMITTED` and `COMMITTED`, each with `PATCH` behind it, and hand over the output. `links` finds what the files take from each other.
+It also needs the text of each file that `is_manifest` is true for, and leads to `modules` and `breaches`. Nothing here opens a file or
+runs a program.
 
 ## Making it a repository of its own
 

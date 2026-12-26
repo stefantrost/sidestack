@@ -1,6 +1,8 @@
 //! `sidestack insights`: what the app's Insights tab shows, for agents. They pay for every word, so it begins
 //! with the worst of each list and has the rest on request. `sidestack gate` fails by the same measure.
 
+mod architecture;
+
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -8,7 +10,7 @@ use anyhow::{Context, Result, bail};
 use sidestack_core::describe::count;
 use sidestack_core::describe::insights::{self as words, files, lines, number, spell, times};
 use sidestack_core::insights::{
-    COGNITIVE, COMPLEXITIES, Copied, CopyPlace, Coupled, Function, Gate, History, Insights, LENGTHS,
+    COGNITIVE, COMPLEXITIES, Copied, CopyPlace, Coupled, Function, History, Insights, LENGTHS,
     MAX_COMPLEXITY, MAX_LINES, MOST, Past, Place, Single, class,
 };
 use sidestack_core::trend::Measure;
@@ -19,13 +21,18 @@ use crate::render::{Style, heading};
 /// Lines of each list before one asks for it, and places of a copy.
 const FIRST: usize = 5;
 /// The parts, by the word that asks for one.
-const PARTS: [&str; 11] = [
+const PARTS: [&str; 16] = [
     "size",
     "length",
     "complexity",
     "cognitive",
     "duplicates",
     "errors",
+    "loops",
+    "rules",
+    "links",
+    "reach",
+    "pairs",
     "hotspots",
     "churn",
     "fixes",
@@ -68,20 +75,30 @@ fn here() -> Result<PathBuf> {
     std::env::current_dir().context("can't tell the current folder")
 }
 
-/// Fails when a function in the project of the current folder is too long or too complex, and names those.
+/// Fails when a function in the project of the current folder is too long or too complex, when a rule for its
+/// modules is broken, or when more of them need each other than before. Names all of those.
 pub fn gate(sidestack: &Sidestack) -> Result<String> {
-    let Gate { functions, over } = sidestack.gate(&sidestack.facts_at(&here()?)?)?;
+    let gate = sidestack.gate(&sidestack.facts_at(&here()?)?)?;
     let limits = format!("more than {MAX_LINES} lines or a complexity above {MAX_COMPLEXITY}");
-    let all = number(functions);
-    if over.is_empty() {
-        return Ok(format!("Passed: none of the {all} functions has {limits}.\n"));
+    let all = number(gate.functions);
+    if gate.is_passed() {
+        return Ok(format!(
+            "Passed: none of the {all} functions has {limits}. No rule is broken, and no more modules need each \
+             other than at the last commit.\n"
+        ));
     }
-    let have = if over.len() == 1 { "has" } else { "have" };
+    let mut failed = architecture::failed(&gate);
+    if !gate.over.is_empty() {
+        let have = if gate.over.len() == 1 { "has" } else { "have" };
+        let conclusion = format!("{} of the {all} functions {have} {limits}:", number(gate.over.len()));
+        failed.insert(0, (conclusion, gate.over.iter().map(place).collect()));
+    }
     let mut out = String::new();
-    let places: Vec<String> = over.iter().take(MOST).map(place).collect();
-    list(&mut out, &format!("{} of the {all} functions {have} {limits}:", number(over.len())), &places);
-    if over.len() > MOST {
-        let _ = writeln!(out, "{} more.", number(over.len() - MOST));
+    for (conclusion, places) in failed {
+        list(&mut out, &conclusion, places.iter().take(MOST));
+        if places.len() > MOST {
+            let _ = writeln!(out, "{} more.", number(places.len() - MOST));
+        }
     }
     bail!("{}", out.trim_end())
 }
@@ -104,6 +121,7 @@ fn project(facts: &Facts, read: &Insights, name: Option<&str>, style: &Style) ->
         return "There is no code here in a language that Sidestack knows.\n".into();
     }
     let mut parts = code(read);
+    let modules = architecture::parts(read).map(|about_modules| parts.extend(about_modules));
     let history = words::history(read);
     parts.extend(history.as_ref().map(|history| work(history)).unwrap_or_default());
 
@@ -125,13 +143,23 @@ fn project(facts: &Facts, read: &Insights, name: Option<&str>, style: &Style) ->
             }
         }
     }
-    let is_missing = name.is_none_or(|name| parts.iter().all(|part| part.name != name));
-    if let Err(note) = history
-        && is_missing
-    {
-        let _ = writeln!(out, "\n{note}");
+    if name.is_none_or(|name| parts.iter().all(|part| part.name != name)) {
+        for note in missing(name, modules.err(), history.err()) {
+            let _ = writeln!(out, "\n{note}");
+        }
     }
     out.trim_start().into()
+}
+
+/// Why the part that was asked for isn't there, or any of them. `modules` and `history` say why those have none.
+fn missing(name: Option<&str>, modules: Option<String>, history: Option<String>) -> Vec<String> {
+    let same = || "Each module is a file here, so the list `coupling` says the same.".into();
+    match name {
+        None => modules.into_iter().chain(history).collect(),
+        Some("pairs") => vec![modules.or(history).unwrap_or_else(same)],
+        Some("loops" | "rules" | "links" | "reach") => modules.into_iter().collect(),
+        Some(_) => history.into_iter().collect(),
+    }
 }
 
 fn list<'a>(out: &mut String, conclusion: &str, lines: impl IntoIterator<Item = &'a String>) {
@@ -141,15 +169,22 @@ fn list<'a>(out: &mut String, conclusion: &str, lines: impl IntoIterator<Item = 
     }
 }
 
+/// What something comes to, and how it was before.
+fn with_trend(read: &Insights, measure: Measure, conclusion: String) -> String {
+    let trend = read.trend(measure).map(|trend| format!(" {}", words::trend(&trend))).unwrap_or_default();
+    conclusion + &trend
+}
+
 /// What the code tells as it is now.
 fn code(read: &Insights) -> Vec<Part> {
     let largest = read.largest.iter().map(|(path, count)| format!("{path}, {}", lines(*count)));
     let functions = |places: &[Place]| places.iter().map(place).collect();
     let errors =
         read.ignored.iter().flatten().map(|(path, spot)| format!("{path}:{} {}", spot.line, spot.text));
-    let part = |name, conclusion: String, measure, lines| {
-        let trend = read.trend(measure).map(|trend| format!(" {}", words::trend(&trend))).unwrap_or_default();
-        Part { name, conclusion: conclusion + &trend, lines }
+    let part = |name, conclusion: String, measure, lines| Part {
+        name,
+        conclusion: with_trend(read, measure, conclusion),
+        lines,
     };
     vec![
         part("size", words::size(read), Measure::Lines, largest.collect()),
@@ -216,7 +251,11 @@ fn copied(copy: &Copied) -> String {
 
 /// How often two files changed at once, of all their changes.
 fn together(pair: &Coupled) -> String {
-    format!("together {}, {:.0} % of their changes", times(pair.together), pair.share * 100.0)
+    share_of_changes(pair.together, pair.share)
+}
+
+fn share_of_changes(together: usize, share: f32) -> String {
+    format!("together {}, {:.0} % of their changes", times(together), share * 100.0)
 }
 
 fn file(single: &Single, style: &Style) -> String {
@@ -240,7 +279,7 @@ fn file(single: &Single, style: &Style) -> String {
 }
 
 /// What the code of one file tells as it is now. Only what there is.
-fn now(Single { file, changes, copies, .. }: &Single) -> Vec<Part> {
+fn now(Single { file, changes, copies, modules, module, .. }: &Single) -> Vec<Part> {
     let mut parts = Vec::new();
     let is_large = |f: &Function| {
         class(f.lines, LENGTHS) + class(f.complexity, COMPLEXITIES) + class(f.cognitive, COGNITIVE) > 0
@@ -269,6 +308,7 @@ fn now(Single { file, changes, copies, .. }: &Single) -> Vec<Part> {
         let conclusion = "Places that go on after an error without a word.".into();
         parts.push(Part { name: "errors", conclusion, lines: errors });
     }
+    parts.extend(module.map(|at| architecture::of_file(modules, &modules.all[at], at)));
     parts
 }
 

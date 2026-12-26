@@ -1,15 +1,17 @@
 //! The Insights tab: what the code and its history tell about where work is hard. The lists have a bar behind
 //! each line, because lengths side by side are what one compares best. See decision 49.
 
+mod architecture;
+
 use std::collections::HashSet;
 
 use jiff::civil::Date;
 use rune::{Color, Cursor, El, LineCap, Path, Shape, canvas_with, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
-use sidestack_core::describe::count;
 use sidestack_core::describe::insights::{
     self as words, date, day, files, lines, number, percent, spell, split, times,
 };
+use sidestack_core::describe::{count, list};
 use sidestack_core::git::Commit;
 use sidestack_core::insights::{
     COGNITIVE, COMPLEXITIES, CopyPlace, Coupled, Function, History, Insights, LENGTHS, Language, MOST, Place,
@@ -55,6 +57,7 @@ pub fn page(s: &App, k: &Kit) -> El {
         }
         Some(Ok(read)) => {
             let body = col().w_full().gap(36.0).children(code(page, read, k));
+            let body = body.children(architecture::parts(page, read, k));
             match words::history(read) {
                 Ok(history) => body.children(work(page, history, k)),
                 Err(note) => body.child(small(&note, k).key("no-history")),
@@ -613,15 +616,6 @@ fn share(value: usize, most: usize) -> f32 {
     value as f32 / most.max(1) as f32
 }
 
-/// Names with commas and an "and".
-fn list(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [one] => (*one).into(),
-        [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    }
-}
-
 /// Like [`spell`], below a chart.
 fn short(from: Date, step: Step) -> String {
     let format = if step == Step::Month { "%b %Y" } else { "%-d %b" };
@@ -631,14 +625,4 @@ fn short(from: Date, step: Step) -> String {
 fn capital(words: &str) -> String {
     let mut letters = words.chars();
     letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn lists_are_easy_to_read() {
-        assert_eq!([&["A"][..], &["A", "B"], &["A", "B", "C"]].map(list), ["A", "A and B", "A, B and C"]);
-    }
 }

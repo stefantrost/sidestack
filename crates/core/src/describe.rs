@@ -1,5 +1,6 @@
 //! Facts in words, shared by the command and the window.
 
+pub mod architecture;
 pub mod insights;
 
 use std::borrow::Borrow;
@@ -486,6 +487,16 @@ pub fn came_out(review: &Review) -> Option<String> {
 
 pub fn count(count: usize, what: &str) -> String {
     format!("{count} {what}{}", if count == 1 { "" } else { "s" })
+}
+
+/// Names with commas and an "and".
+pub fn list<S: AsRef<str>>(names: &[S]) -> String {
+    let names: Vec<&str> = names.iter().map(AsRef::as_ref).collect();
+    match &names[..] {
+        [] => String::new(),
+        [one] => (*one).into(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
 /// `period` in parts that each are within one day.

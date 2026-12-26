@@ -31,8 +31,11 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Since 2026-12-26, code is measured by `crates/metrics`, a library that knows nothing about Sidestack (decision 54). The
   insights also have cognitive complexity, duplicated code and ignored errors, and hotspots go by what changed in the function
   itself. The user missed the duplicates that mattered, so functions that are almost the same are in that list, too. Each part
-  about the code shows whether it gets better or worse (decision 55), which the user asked for but hasn't judged yet. Next, step
-  by step: which code uses which, then pictures of what a change touches and how parts belong together.
+  about the code shows whether it gets better or worse (decision 55), which the user asked for but hasn't judged yet.
+- Since 2026-12-26, the insights know which module uses which: loops, rules, links, how far a change reaches, and modules that
+  change together (decision 56). `sidestack gate` also fails for more modules in loops and for broken rules. The user asked for
+  exactly these parts, but hasn't seen them yet. Next, step by step: pictures of what a change touches and how parts belong
+  together.
 - `row` in `app/src/terminal/draw.rs` runs for each row that changes: time it before and after, a slower lookup shows at once.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates and reopens it.
@@ -472,6 +475,8 @@ After this, the user knows which code of a project is worth cleaning up before g
 - [x] Cognitive complexity, duplicated code and ignored errors, and hotspots by the changes of the function itself
 - [x] Functions that are almost the same, in the list of duplicated code
 - [x] A line in each part about the code that shows whether it gets better or worse
+- [x] Modules: dependency loops, rules from `AGENTS.md`, links in and out, propagation cost, and which change together
+- [x] `sidestack gate` fails for broken rules, and when more modules are in loops than at the last commit
 - [ ] The user finds the page useful, and says which parts to keep
 
 Done when: the user cleaned something up because of this page.
@@ -479,7 +484,9 @@ Done when: the user cleaned something up because of this page.
 Pointers: `crates/metrics` measures files and follows functions through patches, `changes` and `patches` in `git.rs` read what each
 commit did, `crates/core/src/insights.rs` puts it together. `trend.rs` beside it measures earlier versions.
 `app/src/insights.rs` draws the page. It is read when the tab opens, and again after each scan while it is shown.
-`crates/cli/src/insights.rs` prints it. The sentences of both are in `crates/core/src/describe/insights.rs`.
+`crates/cli/src/insights.rs` prints it. The sentences of both are in `crates/core/src/describe/insights.rs`. What is about modules
+has a file `architecture.rs` in each of these places. In `crates/metrics`, `uses.rs` reads what a file takes from elsewhere,
+`resolve.rs` finds which file that is, `modules.rs` puts files together, and `links.rs` checks rules.
 
 Found out (2026-12-25), on the user's projects:
 
@@ -495,6 +502,9 @@ Found out (2026-12-25), on the user's projects:
   are the same, also the copies and ignored errors outside of tests. Cognitive complexity is one less where a function calls
   itself, and an inner function with a name counts for itself. In a repository with zero bytes in its code, `code-metrics` loses
   the history before them.
+- Which module uses which was checked on 2026-12-26: against `go list` in a project with Go (39 of 39 links), against Python's own
+  parser in another one (263 of 263), and against a script that only looks at the text here (143 of 143). Nothing was missing or
+  too much. It takes no measurable time.
 - The user's own commits hardly say "fix": 2 of 119 in one project, none here. For those projects, "Past bug fixes" is empty until
   agents have marked some (decision 51).
 - `tree-sitter-typescript` is published without its license, so `scripts/licenses` has it. `scripts/notices.sh` stops when a new

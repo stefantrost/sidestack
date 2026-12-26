@@ -1,12 +1,15 @@
 //! The languages that are known, and what to look for in their syntax trees.
 
 use crate::ignored::{self, Check};
+use crate::uses::{self, Reader};
 
 pub(crate) struct Language {
     pub(crate) name: &'static str,
     endings: &'static [&'static str],
     /// `None` when only its lines are counted, with comments.
     pub(crate) syntax: Option<Syntax>,
+    /// The language of the scripts in between, if it is one for pages. They say what a page uses.
+    pub(crate) scripts: Option<Syntax>,
 }
 
 /// What to look for in the syntax tree, by kind of node.
@@ -27,6 +30,8 @@ pub(crate) struct Syntax {
     pub(crate) forks: &'static [&'static str],
     /// Which code drops an error without a word.
     pub(crate) checks: &'static [Check],
+    /// Finds what a file takes from others. `None` when that can't be told from one file alone.
+    pub(crate) uses: Option<Reader>,
 }
 
 const RUST: Syntax = Syntax {
@@ -48,6 +53,7 @@ const RUST: Syntax = Syntax {
     has_docstrings: false,
     forks: &["while_expression", "for_expression", "loop_expression", "match_expression"],
     checks: ignored::RUST,
+    uses: Some(uses::rust),
 };
 
 const GO: Syntax = Syntax {
@@ -68,6 +74,7 @@ const GO: Syntax = Syntax {
     has_docstrings: false,
     forks: &["for_statement", "expression_switch_statement", "type_switch_statement", "select_statement"],
     checks: ignored::GO,
+    uses: Some(uses::go),
 };
 
 const PYTHON: Syntax = Syntax {
@@ -98,6 +105,7 @@ const PYTHON: Syntax = Syntax {
         "conditional_expression",
     ],
     checks: ignored::PYTHON,
+    uses: Some(uses::python),
 };
 
 const SWIFT: Syntax = Syntax {
@@ -129,6 +137,8 @@ const SWIFT: Syntax = Syntax {
         "ternary_expression",
     ],
     checks: &[],
+    // Files of the same target see each other without a word.
+    uses: None,
 };
 
 /// JavaScript too: this grammar knows all of it.
@@ -168,6 +178,7 @@ const TSX: Syntax = Syntax {
         "ternary_expression",
     ],
     checks: ignored::SCRIPT,
+    uses: Some(uses::script),
 };
 
 const TYPESCRIPT: Syntax = Syntax { grammar: || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), ..TSX };
@@ -191,14 +202,19 @@ const SHELL: Syntax = Syntax {
     has_docstrings: false,
     forks: &["for_statement", "c_style_for_statement", "while_statement", "case_statement"],
     checks: &[],
+    uses: None,
 };
 
 const fn read_in_full(name: &'static str, endings: &'static [&'static str], syntax: Syntax) -> Language {
-    Language { name, endings, syntax: Some(syntax) }
+    Language { name, endings, syntax: Some(syntax), scripts: None }
 }
 
 const fn only_counted(name: &'static str, endings: &'static [&'static str]) -> Language {
-    Language { name, endings, syntax: None }
+    Language { name, endings, syntax: None, scripts: None }
+}
+
+const fn with_scripts(name: &'static str, endings: &'static [&'static str]) -> Language {
+    Language { name, endings, syntax: None, scripts: Some(TYPESCRIPT) }
 }
 
 static LANGUAGES: [Language; 31] = [
@@ -211,8 +227,8 @@ static LANGUAGES: [Language; 31] = [
     read_in_full("JavaScript", &["js", "jsx", "mjs", "cjs"], TSX),
     read_in_full("Shell", &["sh", "bash"], SHELL),
     only_counted("Zsh", &["zsh"]),
-    only_counted("Svelte", &["svelte"]),
-    only_counted("Vue", &["vue"]),
+    with_scripts("Svelte", &["svelte"]),
+    with_scripts("Vue", &["vue"]),
     only_counted("HTML", &["html", "htm"]),
     only_counted("CSS", &["css", "scss", "sass", "less"]),
     only_counted("SQL", &["sql"]),

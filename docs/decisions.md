@@ -409,3 +409,29 @@ about time already.
   it would mean reading more than 40 MB.
 - It is compared with the first version, not with the last week: the line shows the way there. This can change if the user wants to
   see what the latest work did.
+
+## 56. The insights know which module uses which (user chose what to show, agent how, 2026-12-26)
+The user asked for five things: loops, forbidden uses, direct links, how far a change can reach, and what really changes together.
+The first two are for the gate, the others to watch. Agent's choices:
+
+- A module is what the language treats as one: in Rust a name right below its crate with all that is inside of it, in Go a folder, in
+  Python, TypeScript, JavaScript, Svelte and Vue a file. By files, each parent and child in Rust would be a loop. The file a crate
+  begins with is left out, because it only puts the others together. Swift doesn't say in a file what it uses from others.
+- All numbers are within a package, such as a crate. How far a change can reach is the propagation cost as MacCormack defined it, with
+  the module itself. Packages with fewer than 5 modules only count for loops.
+- The gate compares loops with the last commit and fails when more modules are in one. Failing for any loop would have stopped all
+  commits here: 16 of the 19 modules in `app` need each other, and 10 of 24 in `crates/core`. It looks at how many there are, not
+  which, so that a file can get a new name.
+- For each loop, there are a few links without which it would be gone. Finding the fewest takes too long for large loops. For the two
+  here, it was computed once: 28 are needed, and 31 are shown.
+- Rules are sentences in `AGENTS.md` or `CLAUDE.md`: "`core` must not use `ui`". Agents read them there anyway, so there is one
+  place for both, and no settings file to keep up (decision 1). A rule about code that isn't there says so, or a typo would look like
+  a rule that holds. The gate fails for each place that breaks one, whatever was committed.
+- What is too deep is found without a rule: past an index file that passes on what its folder has for others (TypeScript,
+  JavaScript), or a name with an underscore in front from another folder (Python). The compilers of Rust and Go refuse it.
+- Modules that change together are a list of their own, by the number of commits. When each module is a file, it would be the same
+  as the change coupling of files, and is left out.
+- Svelte and Vue have only the imports in their scripts read. Without those, code that only such pages use looked unused.
+
+Not chosen: a drawing of all modules. With 16 of them in a loop, it is a ball of lines. It can still come for one module and what
+is around it. Also not `code-metrics` as a whole, which follows each call: imports are enough for modules.

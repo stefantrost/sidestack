@@ -1,0 +1,115 @@
+//! What the modules tell, and what the gate wants of them.
+
+use sidestack_core::architecture::{Architecture, Breach, Link, Module, Modules};
+use sidestack_core::describe::architecture as words;
+use sidestack_core::describe::insights::percent;
+use sidestack_core::insights::{Gate, Insights, MOST};
+use sidestack_core::trend::Measure;
+
+use super::{Part, share_of_changes, with_trend};
+
+/// Without modules, a note why there is nothing to tell.
+pub fn parts(read: &Insights) -> Result<Vec<Part>, String> {
+    words::about(read)?;
+    let Architecture { modules, .. } = &read.architecture;
+    let size = |module: &Module| read.architecture.package(module).modules;
+    let linked = read.architecture.most_linked().into_iter().take(MOST).map(|module| {
+        let (uses, used_by) = (module.uses.len(), module.used_by.len());
+        format!("{}, uses {uses} and is used by {used_by} of {} others", module.path, size(module) - 1)
+    });
+    let reach = read.architecture.furthest().into_iter().take(MOST).map(|module| {
+        let share = percent(module.reach, size(module)).unwrap_or_default();
+        let (reach, others, directly) = (module.reach - 1, size(module) - 1, module.used_by.len());
+        format!("{}, {share}: {reach} of {others} others, {directly} of them directly", module.path)
+    });
+    let mut parts = vec![
+        Part {
+            name: "loops",
+            conclusion: with_trend(read, Measure::Looped, words::loops(read)),
+            lines: loops(modules, &modules.loops),
+        },
+        Part {
+            name: "rules",
+            conclusion: words::rules(&read.architecture),
+            lines: rules(&read.architecture),
+        },
+        Part {
+            name: "links",
+            conclusion: with_trend(read, Measure::Linked, words::links(read)),
+            lines: linked.collect(),
+        },
+        Part {
+            name: "reach",
+            conclusion: with_trend(read, Measure::Reach, words::reach(read)),
+            lines: reach.collect(),
+        },
+    ];
+    let history = sidestack_core::describe::insights::history(read).ok();
+    if let Some(pairs) = history.and_then(|history| history.pairs.as_ref()) {
+        let lines = pairs.iter().map(|pair| {
+            let [one, other] = pair.modules.map(|at| &*modules.all[at].path);
+            let apart = if pair.is_linked { "" } else { ", neither uses the other" };
+            format!("{one} + {other}, {}{apart}", share_of_changes(pair.together, pair.share))
+        });
+        let (conclusion, lines) = (words::pairs(modules, pairs), lines.collect());
+        parts.push(Part { name: "pairs", conclusion, lines });
+    }
+    Ok(parts)
+}
+
+/// Each loop, and behind them the links that close them.
+fn loops(modules: &Modules, loops: &[Vec<usize>]) -> Vec<String> {
+    let members = loops.iter().map(|group| {
+        let names: Vec<&str> = group.iter().map(|at| &*modules.all[*at].name).collect();
+        format!("{}: {}", words::members(modules, group), names.join(", "))
+    });
+    let closing = loops.iter().flat_map(|group| modules.closing(group)).map(|link| closing(modules, link));
+    members.chain(closing).collect()
+}
+
+fn closing(modules: &Modules, link: &Link) -> String {
+    format!("{}:{} {} closes a loop", link.file, link.line, words::link(modules, link))
+}
+
+/// Places first, then what is wrong with the rules themselves, and those that hold.
+fn rules(architecture: &Architecture) -> Vec<String> {
+    let broken = architecture.breaches.iter().map(|breach| breached(architecture, breach));
+    let written = architecture.rules.iter().map(|rule| {
+        let idle = if rule.has_code { "" } else { ", but there is no such code" };
+        format!("{}:{} {}{idle}", rule.doc, rule.line, words::rule(rule))
+    });
+    broken.chain(written).collect()
+}
+
+fn breached(architecture: &Architecture, breach: &Breach) -> String {
+    format!("{}:{} {}, {}", breach.file, breach.line, breach.what, words::against(architecture, breach))
+}
+
+/// What the gate finds wrong with the architecture, each with its places.
+pub fn failed(Gate { architecture, loops: grown, breaches, .. }: &Gate) -> Vec<(String, Vec<String>)> {
+    let mut failed = Vec::new();
+    if !grown.is_empty() {
+        let conclusion = "More modules need each other than at the last commit:".into();
+        failed.push((conclusion, loops(&architecture.modules, grown)));
+    }
+    if !breaches.is_empty() {
+        let conclusion = "Some places use what is off limits:".into();
+        failed.push((conclusion, breaches.iter().map(|breach| breached(architecture, breach)).collect()));
+    }
+    failed
+}
+
+/// The module of a file: what it uses, and what a change to it can reach.
+pub fn of_file(modules: &Modules, module: &Module, at: usize) -> Part {
+    let mut conclusion =
+        format!("{} {}. {}", module.name, words::linked(modules, module), words::reached(modules, module));
+    if let Some(group) = modules.loops.iter().find(|group| group.contains(&at)) {
+        conclusion += &format!(" It is in a loop of {}.", words::members(modules, group));
+    }
+    let named = |title: &str, others: &[usize]| {
+        let names: Vec<&str> = others.iter().map(|at| &*modules.all[*at].name).collect();
+        (!names.is_empty()).then(|| format!("{title} {}", names.join(", ")))
+    };
+    let lines = [named("uses", &module.uses), named("used by", &module.used_by)];
+    Part { name: "module", conclusion, lines: lines.into_iter().flatten().collect() }
+}

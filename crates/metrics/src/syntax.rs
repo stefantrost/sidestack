@@ -31,6 +31,10 @@ impl<'t> Node<'t> {
         self.raw.start_byte()
     }
 
+    pub(crate) fn end(self) -> usize {
+        self.raw.end_byte()
+    }
+
     pub(crate) fn rows(self) -> Rows {
         (self.raw.start_position().row, self.raw.end_position().row)
     }

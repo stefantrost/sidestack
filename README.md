@@ -69,6 +69,11 @@ The Insights tab (⌘I) shows where work on the code is hard. Each list starts w
 - **Cognitive complexity**: how hard functions are to follow, where branches inside of others count more
 - **Duplicated code**: the same lines in several places, and functions that are almost the same. A click opens two side by side
 - **Ignored errors**: places where something can go wrong and the code goes on without telling anyone
+- **Dependency loops**: modules that need each other, and the links that would have to go
+- **Rule violations**: uses that your `AGENTS.md` forbids, or that reach past a boundary
+- **Links in and out**: how many modules each one uses, and how many use it
+- **Propagation cost**: how much of its package a change to a module can reach
+- **Modules that change together**: in how many commits, and whether the code says that they belong together
 - **Hotspots**: functions that are hard to follow and were changed again and again
 - **Relative churn**: files whose lines are replaced again and again, for their size
 - **Past bug fixes**: files that were part of more than one fix, with a dot for each
@@ -77,6 +82,9 @@ The Insights tab (⌘I) shows where work on the code is hard. Each list starts w
 
 A small line in the parts above the hotspots shows the way from earlier versions to now: green when it got better, yellow when it
 got worse. Versions with less than a fifth of today's code are left out.
+
+Which module uses which is known in Rust, Go, Python, TypeScript, JavaScript, Svelte and Vue. A module is a name right below its
+crate in Rust, a folder in Go, and otherwise a file.
 
 What comes from commits is about the year before the latest one, and needs five commits that change code. Functions are read in
 Rust, Go, Python, Swift, TypeScript, JavaScript and shell scripts. Of other languages, lines are counted and duplicates found.
@@ -87,12 +95,18 @@ come from, is in [`crates/metrics`](crates/metrics/README.md).
 that Sidestack starts are told about it. Tell others in their global instructions.
 
     sidestack insights                # the worst of each list
-    sidestack insights hotspots       # one list: size, length, complexity, cognitive, duplicates, errors, hotspots,
-                                      # churn, fixes, coupling or focus
+    sidestack insights hotspots       # one list: size, length, complexity, cognitive, duplicates, errors, loops, rules,
+                                      # links, reach, pairs, hotspots, churn, fixes, coupling or focus
     sidestack insights src/main.rs    # one file: its long functions, changes, fixes, and files that change with it
 
-`sidestack gate` keeps functions small: it fails when one has more than 60 lines or a complexity above 10, and names it. Run it
-with your other checks before a commit, and list it in the project's instructions for agents.
+`sidestack gate` keeps functions small and modules apart. Run it with your other checks before a commit, and list it in the
+project's instructions for agents. It fails, and names the places, when
+
+- a function has more than 60 lines or a complexity above 10
+- more modules are in dependency loops, or more places reach past a boundary, than at the last commit
+- a rule is broken. That is a sentence in `AGENTS.md` or `CLAUDE.md` such as this one, with files, folders or packages:
+
+      `crates/core` must not use `rune` or `crates/cli`.
 
 ## Tickets
 

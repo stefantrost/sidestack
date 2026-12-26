@@ -3,6 +3,7 @@
 //! adds a missing README, when the user asks for that in the window, and it creates the folder of a new one.
 
 pub mod agents;
+pub mod architecture;
 pub mod arrangement;
 pub mod config;
 mod databases;
@@ -180,7 +181,7 @@ impl Sidestack {
         insights::read_file(facts, path)
     }
 
-    /// Which functions of a project are too long or too complex.
+    /// Which functions of a project are too long or too complex, and whether its architecture got worse.
     pub fn gate(&self, facts: &Facts) -> Result<Gate> {
         insights::gate(facts)
     }

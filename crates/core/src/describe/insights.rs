@@ -81,6 +81,7 @@ pub fn trend(trend: &Trend) -> String {
     let when = date(day(from));
     let was = match trend.measure {
         Measure::Lines | Measure::Ignored => level(trend.measure, first),
+        Measure::Linked => format!("{first:.1}"),
         // Nothing has said yet what it is a share of.
         _ if trend.now == 0.0 => level(trend.measure, first),
         _ => share(first).unwrap_or_else(|| "0 %".into()),
@@ -122,6 +123,9 @@ fn level(measure: Measure, value: f32) -> String {
         Measure::Long | Measure::Complex | Measure::Hard => format!("{} of the code in functions", share()),
         Measure::Copied => format!("{} of all lines", share()),
         Measure::Ignored => format!("{value:.1} in 1,000 lines"),
+        Measure::Looped => format!("{} of all modules", share()),
+        Measure::Linked => format!("{value:.1} others for each module"),
+        Measure::Reach => format!("{} of a package", share()),
     }
 }
 
@@ -292,6 +296,8 @@ mod tests {
         assert_eq!(words(Measure::Lines, 1200.0, 9.0), "It was 1,200 lines on 22 Dec 2026.");
         let errors = "Worse: it was 0.5 in 1,000 lines on 22 Dec 2026, and is 2.0 now.";
         assert_eq!(words(Measure::Ignored, 0.5, 2.0), errors);
+        assert_eq!(words(Measure::Linked, 2.04, 3.0), "Worse: it was 2.0 on 22 Dec 2026.");
+        assert_eq!(words(Measure::Looped, 0.2, 0.0), "Better: it was 20 % of all modules on 22 Dec 2026.");
         let past = vec![(time, 0.3), (time, 0.1), (time, 0.2)];
         let range = range(&Trend { measure: Measure::Copied, past, now: 0.2 });
         let expected = "Most: 30 % of all lines on 22 Dec 2026\nLeast: 10 % of all lines on 22 Dec 2026\nNow: 20 % of all lines";

@@ -35,8 +35,9 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 
 ## Where things are
 
-- `crates/core`: everything Sidestack knows and does. No UI, no Rune. Wording shared by both front ends is in `describe.rs`.
+- `crates/core`: everything Sidestack knows and does. Wording shared by both front ends is in `describe.rs`.
 - `crates/cli`: the `sidestack` command. `crates/metrics`: measures code. A library that never knows about Sidestack.
+- `gate` checks this: `crates/core` must not use `rune` or `rune_kit`, and `crates/metrics` must not use `crates/core`.
 - `app`: the window, built with Rune. `view`, `top_bar`, `sidebar` and `tabs` draw what `state.rs` and `state/` hold. Slow work
   reports to `state/news.rs`. `terminal/` is the terminal tab. `scripts/bundle.sh` makes a Mac app, `docs/releasing.md` publishes it.
 - `crates/core/tests/traces.rs`: tests on real files, repositories and stand-in LLMs. Copy from it for new ones.
@@ -53,7 +54,6 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 
 ## Ask first
 
-- "Write a README" in the app sends the user's data to Claude and uses up their limit. For testing, use a stand-in LLM
-  as the tests do.
+- "Write a README" in the app sends the user's data to Claude and uses up their limit. Test with a stand-in, as the tests do.
 - Changing login items or notifications.
 - Pushing, also a tag, which publishes a release. Adding a remote, or updating Rune.

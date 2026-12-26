@@ -2,14 +2,18 @@
 //! is in `docs/decisions.md`, number 55.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use anyhow::Result;
-use code_metrics::File;
+use code_metrics::{File, Manifest};
 use jiff::Timestamp;
 
+use crate::architecture::Shape;
 use crate::facts::Facts;
-use crate::git::{self, Blob, Version};
-use crate::insights::{CHANGES, COGNITIVE, COMPLEXITIES, Insights, LARGE, LENGTHS, class, is_code, since};
+use crate::git::{self, Blob};
+use crate::insights::{
+    CHANGES, COGNITIVE, COMPLEXITIES, Insights, LARGE, LENGTHS, class, is_code, is_manifest, since,
+};
 use crate::parallel;
 
 /// How many earlier versions are measured, spread evenly over the commits that changed code.
@@ -30,6 +34,7 @@ pub struct Numbers {
     pub copied: usize,
     /// How many errors are ignored. `None` when that isn't known for any of the languages.
     pub ignored: Option<usize>,
+    pub shape: Shape,
 }
 
 impl Numbers {
@@ -62,6 +67,9 @@ impl Numbers {
             Measure::Hard => above(&self.cognitive),
             Measure::Copied => share(self.copied, self.lines),
             Measure::Ignored => share(self.ignored? * 1000, self.lines),
+            Measure::Looped => share(self.shape.looped, self.shape.modules),
+            Measure::Linked => share(self.shape.links, self.shape.counted),
+            Measure::Reach => share(self.shape.reached, self.shape.reachable),
         }
     }
 }
@@ -79,6 +87,12 @@ pub enum Measure {
     Copied,
     /// How many errors are ignored in 1,000 lines.
     Ignored,
+    /// How much of all modules is in a loop.
+    Looped,
+    /// How many others a module uses on average.
+    Linked,
+    /// How much of its package a change to a module can reach on average.
+    Reach,
 }
 
 impl Measure {
@@ -86,9 +100,10 @@ impl Measure {
     fn step(self) -> f32 {
         match self {
             Measure::Lines => 1.0,
-            Measure::Long | Measure::Complex | Measure::Hard => 0.03,
+            Measure::Long | Measure::Complex | Measure::Hard | Measure::Looped | Measure::Reach => 0.03,
             Measure::Copied => 0.01,
             Measure::Ignored => 0.5,
+            Measure::Linked => 0.3,
         }
     }
 }
@@ -167,42 +182,90 @@ pub(crate) fn read(facts: &Facts, known: Option<&Earlier>) -> Result<Earlier> {
     versions.remove(0);
     versions.reverse();
     let versions = spread(&versions, VERSIONS);
-    let trees = parallel::map(&versions, |version| {
-        let mut files = git::tree(dir, &version.hash)?;
-        files.retain(|file| is_code(&file.path) && !code_metrics::is_test(&file.path) && file.size <= LARGE);
-        Ok(files)
+    let trees = parallel::map(&versions, |version| tree(dir, &version.hash))?;
+    let blobs = Blobs::of(&trees);
+    if blobs.all.iter().map(|blob| blob.size).sum::<u64>() > MOST {
+        return Ok(Earlier { head, versions: Vec::new() });
+    }
+    let code = blobs.read(dir)?;
+    let versions: Vec<_> = versions.iter().zip(&trees).collect();
+    let versions = parallel::map(&versions, |(version, tree)| {
+        let (files, manifests) = code.of(tree);
+        let shape = Shape::new(&code_metrics::links(&files, &manifests).modules());
+        let copied = code_metrics::copies(&files).0;
+        Ok((version.time, Numbers { shape, ..Numbers::new(files, copied) }))
     })?;
-    Ok(Earlier { head, versions: measure(dir, &versions, &trees)? })
+    Ok(Earlier { head, versions })
 }
 
-fn measure(
-    dir: &std::path::Path,
-    versions: &[&Version],
-    trees: &[Vec<Blob>],
-) -> Result<Vec<(Timestamp, Numbers)>> {
-    // Most files are the same in several versions.
-    let mut known: HashMap<&Blob, usize> = HashMap::new();
-    let mut blobs: Vec<&Blob> = Vec::new();
-    for blob in trees.iter().flatten() {
-        known.entry(blob).or_insert_with(|| {
-            blobs.push(blob);
-            blobs.len() - 1
-        });
+/// What `look` finds in the code as of the last commit. `None` when there is no commit yet.
+pub(crate) fn at_last_commit<T>(
+    facts: &Facts,
+    look: impl FnOnce(&[&File], &[&Manifest]) -> T,
+) -> Result<Option<T>> {
+    if facts.git.as_ref().is_none_or(|git| git.commits.is_empty()) {
+        return Ok(None);
     }
-    if blobs.iter().map(|blob| blob.size).sum::<u64>() > MOST {
-        return Ok(Vec::new());
+    let dir = &facts.project.path;
+    let trees = [tree(dir, "HEAD")?];
+    let code = Blobs::of(&trees).read(dir)?;
+    let (files, manifests) = code.of(&trees[0]);
+    Ok(Some(look(&files, &manifests)))
+}
+
+/// The files of a commit that say something about the code, without tests.
+fn tree(dir: &Path, commit: &str) -> Result<Vec<Blob>> {
+    let mut files = git::tree(dir, commit)?;
+    files.retain(|Blob { path, size, .. }| {
+        (is_code(path) || is_manifest(path)) && !code_metrics::is_test(path) && *size <= LARGE
+    });
+    Ok(files)
+}
+
+/// The files of several versions. Most are the same in some of them, and there only once.
+struct Blobs<'a> {
+    all: Vec<&'a Blob>,
+    known: HashMap<&'a Blob, usize>,
+}
+
+/// What is in them, in the same order.
+struct Code<'a> {
+    known: HashMap<&'a Blob, usize>,
+    files: Vec<Option<File>>,
+    manifests: Vec<Option<Manifest>>,
+}
+
+impl<'a> Blobs<'a> {
+    fn of(trees: &'a [Vec<Blob>]) -> Blobs<'a> {
+        let (mut all, mut known) = (Vec::new(), HashMap::new());
+        for blob in trees.iter().flatten() {
+            known.entry(blob).or_insert_with(|| {
+                all.push(blob);
+                all.len() - 1
+            });
+        }
+        Blobs { all, known }
     }
-    let texts = git::contents(dir, &blobs.iter().map(|blob| &*blob.hash).collect::<Vec<_>>())?;
-    let blobs: Vec<_> = blobs.into_iter().zip(texts).collect();
-    let files = parallel::map(&blobs, |(blob, text)| {
-        Ok(text.as_ref().map(|text| code_metrics::read(&blob.path, text)).transpose()?.flatten())
-    })?;
-    let versions: Vec<_> = versions.iter().zip(trees).collect();
-    parallel::map(&versions, |(version, tree)| {
-        let files: Vec<&File> = tree.iter().filter_map(|blob| files[known[blob]].as_ref()).collect();
-        let copied = code_metrics::copies(&files).0;
-        Ok((version.time, Numbers::new(files, copied)))
-    })
+
+    fn read(self, dir: &Path) -> Result<Code<'a>> {
+        let texts = git::contents(dir, &self.all.iter().map(|blob| &*blob.hash).collect::<Vec<_>>())?;
+        let blobs: Vec<_> = self.all.into_iter().zip(texts).collect();
+        let files = parallel::map(&blobs, |(blob, text)| {
+            Ok(text.as_ref().map(|text| code_metrics::read(&blob.path, text)).transpose()?.flatten())
+        })?;
+        let manifest = |(blob, text): (&Blob, Option<String>)| {
+            Some(Manifest { path: blob.path.clone(), text: text.filter(|_| is_manifest(&blob.path))? })
+        };
+        Ok(Code { known: self.known, files, manifests: blobs.into_iter().map(manifest).collect() })
+    }
+}
+
+impl Code<'_> {
+    fn of(&self, tree: &[Blob]) -> (Vec<&File>, Vec<&Manifest>) {
+        let places = || tree.iter().map(|blob| self.known[blob]);
+        let files = places().filter_map(|at| self.files[at].as_ref()).collect();
+        (files, places().filter_map(|at| self.manifests[at].as_ref()).collect())
+    }
 }
 
 /// At most this many of them, with about as many left out between any two, the first and the last among them.
@@ -247,6 +310,11 @@ mod tests {
         assert_eq!(numbers.get(Measure::Copied), Some(0.25));
         assert_eq!(numbers.get(Measure::Ignored), Some(1.5));
         assert_eq!(numbers.get(Measure::Hard), None, "without functions");
+        assert_eq!(numbers.get(Measure::Looped), None, "without modules");
+        let shape = Shape { modules: 8, looped: 2, counted: 5, links: 14, reached: 10, reachable: 25 };
+        let numbers = Numbers { shape, ..numbers };
+        let shares = [Measure::Looped, Measure::Linked, Measure::Reach].map(|measure| numbers.get(measure));
+        assert_eq!(shares, [Some(0.25), Some(2.8), Some(0.4)]);
         assert_eq!(Numbers::default().get(Measure::Ignored), None);
     }
 

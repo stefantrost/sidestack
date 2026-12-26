@@ -41,13 +41,8 @@ fn home() -> TempDir {
 
 /// Changes two files of `app` together in each of `commits` commits.
 fn work(home: &Path, commits: usize) {
-    let app = home.join("code/app");
-    fs::create_dir_all(&app).unwrap();
-    let git = |args: &[&str]| {
-        let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
-        let out = Command::new("git").args(identity).args(args).current_dir(&app).output().unwrap();
-        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    };
+    fs::create_dir_all(home.join("code/app")).unwrap();
+    let git = |args: &[&str]| git(home, args);
     git(&["init", "-qb", "main"]);
     for i in 0..commits {
         let small: String = (0..7).map(|n| format!("fn small{n}() {{ {i} }}\n")).collect();
@@ -58,6 +53,144 @@ fn work(home: &Path, commits: usize) {
         git(&["add", "."]);
         git(&["commit", "-qm", &format!("fix: count to {i}")]);
     }
+}
+
+/// Runs git in `app`.
+fn git(home: &Path, args: &[&str]) {
+    let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+    let out =
+        Command::new("git").args(identity).args(args).current_dir(home.join("code/app")).output().unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// Makes `app` a crate with the modules `a` to `e`. `a` takes two things from `b`, and what `b` uses is up to the test.
+fn modules(home: &Path, b: &str) {
+    write(home, "code/app/Cargo.toml", "[package]\nname = \"app\"\n");
+    write(home, "code/app/src/lib.rs", "mod a;\nmod b;\nmod c;\nmod d;\nmod e;\n");
+    write(home, "code/app/src/a.rs", "mod inner;\nuse crate::b::{B, b};\n");
+    write(home, "code/app/src/a/inner.rs", "use super::c::C;\nuse ui_kit::Button;\n");
+    write(home, "code/app/src/b.rs", b);
+    write(home, "code/app/src/c.rs", "pub struct C;\n");
+    write(home, "code/app/src/d.rs", "use crate::a;\nfn d() { a::a() }\n");
+    write(home, "code/app/src/e.rs", "fn e() {}\n");
+}
+
+#[test]
+fn modules_have_lists_of_their_own() {
+    let home = home();
+    let home = home.path();
+    modules(home, "// The first line.\nfn b() { crate::a::a() }\n");
+    write(
+        home,
+        "code/app/AGENTS.md",
+        "# App\n\n`src/a` must not use `ui-kit`, and `src/x` must not use `y`.\n",
+    );
+    let list = |what: &str| insights(home, "code/app/src", &[what]).unwrap();
+    let conclusion =
+        "40 % of the modules are in a loop, where each needs all others. It has 2 of the 5 modules.";
+    let loops = "- 2 of the 5 modules: a, b\n- src/b.rs:2 b → a closes a loop\n";
+    assert_eq!(list("loops"), format!("LOOPS\n{conclusion}\n{loops}"));
+    let rules = "RULES\n1 of 2 rules is broken, in 1 place. 1 of 2 rules is about code that isn't there.\n\
+                 - src/a/inner.rs:2 ui_kit::Button, src/a must not use ui-kit\n\
+                 - AGENTS.md:3 src/a must not use ui-kit\n\
+                 - AGENTS.md:3 src/x must not use y, but there is no such code\n";
+    assert_eq!(list("rules"), rules);
+    let links = list("links");
+    let conclusion =
+        "a uses 1 of the other 4 modules and is used by 2. On average, a module uses 0.6 others.";
+    assert!(
+        links.starts_with(&format!("LINKS\n{conclusion}\n- src/a.rs, uses 1 and is used by 2 of 4")),
+        "{links}"
+    );
+    let reach = list("reach");
+    // `a` and `b` reach each other and `d`, all others only themselves.
+    let conclusion = "On average, a change to one module can reach 36 % of the modules.";
+    let first = "- src/a.rs, 60 %: 2 of 4 others, 2 of them directly\n";
+    assert!(reach.starts_with(&format!("REACH\n{conclusion}\n{first}")), "{reach}");
+    assert!(list("pairs").starts_with("What the history tells shows here after 5 commits"));
+
+    // A file inside of a module says what there is to know about the module.
+    let file = list("a/inner.rs");
+    let module = "MODULE\na uses 1 of the other 4 modules and is used by 2. A change to it can reach 2 of the other 4 modules, \
+                  2 of them directly. It is in a loop of 2 of the 5 modules.\n- uses b\n- used by b, d\n";
+    assert!(file.contains(module), "{file}");
+
+    let python = insights(home, "code/other", &[]).unwrap();
+    assert!(python.contains("\nWhich module uses which shows here when there are at least two"), "{python}");
+    assert!(insights(home, "code/other", &["loops"]).unwrap().starts_with("Which module uses which"));
+}
+
+#[test]
+fn modules_that_change_together_are_listed_when_they_are_more_than_files() {
+    let home = home();
+    let home = home.path();
+    modules(home, "fn b() {}\n");
+    git(home, &["init", "-qb", "main"]);
+    for i in 0..5 {
+        write(home, "code/app/src/a/inner.rs", &format!("fn inner() {{ {i} }}\n"));
+        write(home, "code/app/src/c.rs", &format!("fn c() {{ {i} }}\n"));
+        write(home, "code/app/src/b.rs", &format!("fn b() {{ {i} }}\n"));
+        git(home, &["add", "."]);
+        git(home, &["commit", "-qm", "Work"]);
+    }
+    let pairs = insights(home, "code/app", &["pairs"]).unwrap();
+    let conclusion =
+        "a and b changed together in 5 commits, the most of any pair. In 2 pairs, neither uses the other.";
+    assert!(
+        pairs.starts_with(&format!("PAIRS\n{conclusion}\n- src/a.rs + src/b.rs, together 5 times, 100 %")),
+        "{pairs}"
+    );
+    assert!(pairs.contains(
+        "- src/b.rs + src/c.rs, together 5 times, 100 % of their changes, neither uses the other\n"
+    ));
+
+    fs::remove_file(home.join("code/app/src/a/inner.rs")).unwrap();
+    let pairs = insights(home, "code/app", &["pairs"]).unwrap();
+    assert_eq!(pairs, "Each module is a file here, so the list `coupling` says the same.\n");
+}
+
+#[test]
+fn the_gate_wants_no_more_loops_than_at_the_last_commit_and_no_broken_rule() {
+    let home = home();
+    let home = home.path();
+    let gate = || run(home, "code/app/src", &["gate"]);
+    let passed =
+        Ok("Passed: none of the 3 functions has more than 60 lines or a complexity above 10. No rule is \
+                     broken, and no more modules need each other than at the last commit.\n"
+            .to_owned());
+    let commit = || {
+        git(home, &["add", "."]);
+        git(home, &["commit", "-qm", "Work"]);
+    };
+    let looped = "fn b() { crate::a::a() }\n";
+    let fails = "sidestack: More modules need each other than at the last commit:\n- 2 of the 5 modules: a, b\n\
+                 - src/b.rs:1 b → a closes a loop\n";
+    modules(home, looped);
+    git(home, &["init", "-qb", "main"]);
+    assert_eq!(gate(), Err(fails.into()), "all is new before the first commit");
+    modules(home, "fn b() {}\n");
+    assert_eq!(gate(), passed);
+    commit();
+    assert_eq!(gate(), passed, "nothing has changed");
+    modules(home, looped);
+    assert_eq!(gate(), Err(fails.into()));
+    git(home, &["add", "."]);
+    assert_eq!(gate(), Err(fails.into()), "also when it is about to be committed");
+
+    // Work can go on with a loop that is there already, but not make it larger.
+    commit();
+    write(home, "code/app/src/e.rs", "fn e() { new() }\n");
+    assert_eq!(gate(), passed);
+    write(home, "code/app/src/c.rs", "use crate::a::A;\npub struct C;\n");
+    write(home, "code/app/src/a/inner.rs", "use crate::c::C;\n");
+    let larger = gate().unwrap_err();
+    assert!(larger.contains("- 3 of the 5 modules: a, b, c\n"), "{larger}");
+    git(home, &["checkout", "-q", "."]);
+
+    write(home, "code/app/CLAUDE.md", "`src` must not use `ui_kit`.\n");
+    commit();
+    let broken = "sidestack: Some places use what is off limits:\n- src/a/inner.rs:2 ui_kit::Button, src must not use ui_kit\n";
+    assert_eq!(gate(), Err(broken.into()), "a rule counts whatever was committed");
 }
 
 #[test]
@@ -163,7 +296,8 @@ fn the_gate_names_the_functions_over_a_limit() {
     let fits = long("full", 60) + &complex("dense", 10);
     write(home, "code/app/src/a.rs", &fits);
     write(home, "code/app/tests/t.rs", &long("test", 90));
-    assert_eq!(gate(), Ok(format!("Passed: none of the 2 functions has {limits}.\n")));
+    let rest = "No rule is broken, and no more modules need each other than at the last commit.";
+    assert_eq!(gate(), Ok(format!("Passed: none of the 2 functions has {limits}. {rest}\n")));
 
     write(home, "code/app/src/a.rs", &(fits.clone() + &long("long", 61)));
     let one = format!(

@@ -24,11 +24,15 @@ Usage:
   insights tells where the code of the project in this folder is hard to work on: the
   worst of each list, one list in full, or what there is to know about one file. The path
   can also be the folder of another project. It only counts, and changes nothing.
-  <list> is size, length, complexity, cognitive, duplicates, errors, hotspots, churn,
-  fixes, coupling or focus.
+  <list> is one of these:
+    of the code      size, length, complexity, cognitive, duplicates or errors
+    of its modules   loops, rules, links, reach or pairs
+    of the commits   hotspots, churn, fixes, coupling or focus
 
   gate fails when a function of the project in this folder has more than 60 lines or a
-  complexity above 10, and names those. It is made for checks before a commit.
+  complexity above 10, when a rule such as \"`core` must not use `ui`\" in its AGENTS.md is
+  broken, or when more modules need each other than at the last commit. It names all of
+  those, and is made for checks before a commit.
 ";
 
 fn main() -> ExitCode {

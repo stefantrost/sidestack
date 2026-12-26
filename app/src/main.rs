@@ -1128,6 +1128,33 @@ mod tests {
         let opened = window.opens("a copy", |window| window.scroll_and_click("copies-0"));
         let both = r"nvim -O -c 1 -c 'wincmd l' -c 1 -- 'core/c.rs' 'it'\''s/b.rs'";
         assert_eq!(opened, (folder(), Some(both.into())));
+
+        // Without a second module, there is only a note about them.
+        window.click("tab-insights");
+        assert!(
+            window.rt.find("no-architecture").is_some()
+                && window.rt.find("insight-Links in and out").is_none()
+        );
+        fs::write(alpha.join("AGENTS.md"), "# Alpha\n\n`one.ts` must not use `ui`.\n").unwrap();
+        fs::write(alpha.join("one.ts"), "import 'ui';\nimport './two';\n").unwrap();
+        fs::write(alpha.join("two.ts"), "f();\nimport './one';\n").unwrap();
+        window.rt.state.scan();
+        window.wait("the loop", |w| {
+            w.shows(
+                "100 % of the modules are in a loop, where each needs all others. It has 2 of the 2 modules.",
+            ) && w.shows("The rule is broken, in 1 place.")
+        });
+        assert!(window.rt.find("rules-1").is_some(), "the rule itself is below the place");
+        assert!(window.shows("No package has at least 5 modules, so this says nothing yet."));
+        assert!(window.rt.find("insight-Modules that change together").is_none(), "each is a file");
+        let opened = window.opens("what closes the loop", |window| window.scroll_and_click("closing-0"));
+        assert_eq!(opened, (folder(), Some("nvim +2 -- 'one.ts'".into())));
+        window.click("tab-insights");
+        let opened = window.opens("a broken rule", |window| window.scroll_and_click("rules-0"));
+        assert_eq!(opened, (folder(), Some("nvim +1 -- 'one.ts'".into())));
+        window.click("tab-insights");
+        let opened = window.opens("the rule", |window| window.scroll_and_click("rules-1"));
+        assert_eq!(opened, (folder(), Some("nvim +3 -- 'AGENTS.md'".into())));
         window.click("ideas");
         assert_eq!(window.offers("insights"), None);
     }
