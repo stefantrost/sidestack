@@ -1096,7 +1096,7 @@ mod tests {
         window.click("tab-insights");
         window.until("the code", is_read);
         assert!(window.shows("81 lines of code, in 2 files.") && window.shows("So far, there is 1."));
-        assert!(window.rt.find("hotspots-0").is_none());
+        assert!(window.rt.find("hotspots-0").is_none() && window.rt.find("trend-Lines").is_none());
 
         // The page follows, and stays as it is meanwhile.
         window.click("more-longest");
@@ -1104,6 +1104,7 @@ mod tests {
         window.rt.state.scan();
         window.wait("the hotspot", |w| w.rt.find("insight-Hotspots").is_some());
         assert!(window.shows("Making long in a.rs simpler would help most."));
+        assert!(window.rt.find("trend-Lines").is_some() && window.rt.find("trend-Copied").is_some());
         assert!(window.shows("5 commits fix a bug. 2 files were part of more than one."));
         assert!(window.shows("1 pair of files often changes together, in different folders."));
         assert!(window.rt.find("longest-7").is_some(), "the whole list was asked for");

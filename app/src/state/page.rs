@@ -107,9 +107,13 @@ impl App {
         };
         self.requests += 1;
         let request = self.requests;
-        self.insights.get_or_insert_default().request = request;
+        let page = self.insights.get_or_insert_default();
+        page.request = request;
+        // Earlier versions stay as they are, and reading them takes the longest.
+        let known = page.read.as_ref().and_then(|read| Some(read.as_ref().ok()?.earlier.clone()));
         self.background("read the code", move || {
-            Some(News::Answered(Answer::Code { request, read: sidestack.insights(&facts).map(Box::new) }))
+            let read = sidestack.insights(&facts, known.as_ref()).map(Box::new);
+            Some(News::Answered(Answer::Code { request, read }))
         });
     }
 

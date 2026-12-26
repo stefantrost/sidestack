@@ -5,7 +5,6 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
 use std::sync::LazyLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io, thread};
 
 use anyhow::{Context, Result, anyhow};
@@ -17,6 +16,8 @@ use regex::Regex;
 use crate::docs::is_noise;
 use crate::facts::Facts;
 use crate::git::{self, Commit, Fate, Touched};
+use crate::parallel;
+use crate::trend::{self, Earlier, Numbers};
 
 pub use code_metrics::{File, Function, Spot};
 
@@ -42,29 +43,23 @@ const SECONDS: i64 = 365 * 86_400;
 /// How many functions and files are worth a list.
 pub const MOST: usize = 20;
 /// Larger files are data, or written by a program.
-const LARGE: u64 = 1 << 20;
+pub(crate) const LARGE: u64 = 1 << 20;
 
 #[derive(Debug, Clone, Default)]
 pub struct Insights {
     /// How many files have code or tests.
     pub files: usize,
-    /// Lines of code, without empty ones, comments and tests.
-    pub lines: usize,
     pub tests: usize,
+    pub now: Numbers,
+    pub earlier: Earlier,
     /// The one with the most code first.
     pub languages: Vec<Language>,
     /// The [`MOST`] largest files with their lines of code, the largest first.
     pub largest: Vec<(String, usize)>,
-    /// How much code is in functions of each class of [`LENGTHS`], in lines.
-    pub lengths: [usize; 4],
-    pub complexities: [usize; 4],
-    pub cognitive: [usize; 4],
     /// The [`MOST`] longest and most complex functions, and those hardest to follow, the worst first.
     pub longest: Vec<Place>,
     pub most_complex: Vec<Place>,
     pub hardest: Vec<Place>,
-    /// Lines of code that are exactly the same somewhere else.
-    pub copied: usize,
     /// Those that take the most lines first.
     pub copies: Vec<Copied>,
     /// Where an error is ignored, with the file. `None` when that isn't known for any of the languages.
@@ -213,10 +208,15 @@ pub struct Span {
     pub spread: f32,
 }
 
-/// Reads all code of the project, so it takes a moment.
-pub fn read(facts: &Facts, zone: &TimeZone) -> Result<Insights> {
-    let Sources { files, changes, by_function } = sources(facts)?;
+/// Reads all code of the project, so it takes a moment. For `known` see [`trend::read`].
+pub fn read(facts: &Facts, known: Option<&Earlier>, zone: &TimeZone) -> Result<Insights> {
+    let (sources, earlier) = thread::scope(|scope| {
+        let earlier = scope.spawn(|| trend::read(facts, known));
+        (sources(facts), earlier.join().map_err(|_| anyhow!("reading earlier versions crashed")))
+    });
+    let Sources { files, changes, by_function } = sources?;
     let mut insights = measure(&files);
+    insights.earlier = earlier??;
     insights.history = history(&files, changes, &by_function, zone);
     Ok(insights)
 }
@@ -278,14 +278,14 @@ fn sources(facts: &Facts) -> Result<Sources> {
 }
 
 /// From when on the history counts. `None` without commits.
-fn since(facts: &Facts) -> Result<Option<Timestamp>> {
+pub(crate) fn since(facts: &Facts) -> Result<Option<Timestamp>> {
     let latest = facts.git.as_ref().and_then(|git| git.commits.first());
     let since = latest.map(|latest| Timestamp::from_second(latest.time.as_second() - SECONDS));
     Ok(since.transpose()?)
 }
 
 /// Whether a file with this path has code that is the project's own.
-fn is_code(path: &str) -> bool {
+pub(crate) fn is_code(path: &str) -> bool {
     code_metrics::is_code(path) && !path.split('/').any(is_noise)
 }
 
@@ -295,25 +295,7 @@ fn files(facts: &Facts) -> Result<Vec<File>> {
     // One with control characters can't be opened from here: see `docs::file`.
     let names = paths.iter().filter_map(|path| path.to_str());
     let names: Vec<&str> = names.filter(|name| is_code(name) && !name.contains(char::is_control)).collect();
-    let next = AtomicUsize::new(0);
-    // Each thread takes the next one, because some files take much longer than others.
-    let work = || -> Result<Vec<(usize, File)>> {
-        let mut files = Vec::new();
-        loop {
-            let at = next.fetch_add(1, Ordering::Relaxed);
-            let Some(name) = names.get(at) else { return Ok(files) };
-            files.extend(read_code(facts, name)?.map(|file| (at, file)));
-        }
-    };
-    let mut files = thread::scope(|scope| {
-        let count = thread::available_parallelism().map_or(1, usize::from).min(names.len());
-        let readers: Vec<_> = (0..count).map(|_| scope.spawn(work)).collect();
-        let files = readers.into_iter().map(|r| r.join().map_err(|_| anyhow!("reading the code crashed"))?);
-        files.collect::<Result<Vec<_>>>()
-    })?
-    .concat();
-    files.sort_by_key(|(at, _)| *at);
-    Ok(files.into_iter().map(|(_, file)| file).collect())
+    Ok(parallel::map(&names, |name| read_code(facts, name))?.into_iter().flatten().collect())
 }
 
 /// `None` when there is nothing to measure.
@@ -332,18 +314,14 @@ fn text(file: &std::path::Path) -> io::Result<Option<String>> {
 }
 
 fn measure(files: &[File]) -> Insights {
-    let mut insights = Insights { files: files.len(), ..Insights::default() };
+    let (copied, copies) = copies(files);
+    let now = Numbers::new(files, copied);
+    let mut insights = Insights { files: files.len(), now, copies, ..Insights::default() };
     let mut languages: BTreeMap<&str, Language> = BTreeMap::new();
     for file in files {
-        insights.lines += file.lines;
         insights.tests += file.tests;
         let File { language: name, is_parsed, .. } = *file;
         languages.entry(name).or_insert(Language { name, lines: 0, is_parsed }).lines += file.lines;
-        for function in &file.functions {
-            insights.lengths[class(function.lines, LENGTHS)] += function.lines;
-            insights.complexities[class(function.complexity, COMPLEXITIES)] += function.lines;
-            insights.cognitive[class(function.cognitive, COGNITIVE)] += function.lines;
-        }
     }
     insights.languages = languages.into_values().filter(|language| language.lines > 0).collect();
     insights.languages.sort_by_key(|language| Reverse(language.lines));
@@ -359,7 +337,6 @@ fn measure(files: &[File]) -> Insights {
     insights.longest = places(|function| function.lines);
     insights.most_complex = places(|function| function.complexity);
     insights.hardest = places(|function| function.cognitive);
-    (insights.copied, insights.copies) = copies(files);
     let ignored = files.iter().filter_map(|file| Some((file, file.ignored.as_ref()?)));
     for (file, spots) in ignored {
         let spots = spots.iter().map(|spot| (file.path.clone(), spot.clone()));
@@ -736,13 +713,13 @@ mod tests {
         let test = File { lines: 0, tests: 40, ..file("tests/a.rs", &[]) };
         let shell = File { language: "Shell", lines: 7, ..file("b.sh", &[]) };
         let insights = measure(&[shell, file("a.rs", &[15, 16, 61, 300]), test]);
-        assert_eq!((insights.files, insights.lines, insights.tests), (3, 107, 40));
+        assert_eq!((insights.files, insights.now.lines, insights.tests), (3, 107, 40));
         let languages: Vec<_> = insights.languages.iter().map(|l| (l.name, l.lines)).collect();
         assert_eq!(languages, [("Rust", 100), ("Shell", 7)]);
         assert_eq!(insights.largest, [("a.rs".into(), 100), ("b.sh".into(), 7)]);
-        assert_eq!(insights.lengths, [15, 16, 0, 361]);
-        assert_eq!(insights.complexities, [15 + 16, 61, 0, 300]);
-        assert_eq!(insights.cognitive, [15 + 16 + 61, 300, 0, 0]);
+        assert_eq!(insights.now.lengths, [15, 16, 0, 361]);
+        assert_eq!(insights.now.complexities, [15 + 16, 61, 0, 300]);
+        assert_eq!(insights.now.cognitive, [15 + 16 + 61, 300, 0, 0]);
         assert_eq!((&*insights.longest[0].function.name, insights.hardest.len()), ("f300", 2));
         assert!(insights.history.is_none() && insights.ignored.is_none());
     }
@@ -759,7 +736,7 @@ mod tests {
         let places = [("a.rs", 1), ("b.rs", 3)];
         let places = places.map(|(path, line)| CopyPlace { path: path.into(), line, function: None });
         let copy = Copied { lines: 6, of: 6, places: places.into() };
-        assert_eq!((insights.copied, &insights.copies), (12, &vec![copy.clone()]));
+        assert_eq!((insights.now.copied, &insights.copies), (12, &vec![copy.clone()]));
         assert_eq!(insights.ignored, Some(vec![("b.rs".into(), error)]));
         assert_eq!(one(&files, "b.rs", vec![]).unwrap().copies, [copy]);
         assert_eq!(one(&files, "c.sh", vec![]).unwrap().copies, []);

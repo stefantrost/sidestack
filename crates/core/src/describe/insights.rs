@@ -8,17 +8,18 @@ use super::count;
 use crate::insights::{
     BULK, CHANGES, COGNITIVE, COMPLEXITIES, Copied, Coupled, History, Insights, LONG, Rewritten, Step,
 };
+use crate::trend::{Change, Measure, Trend};
 
 pub fn size(read: &Insights) -> String {
     let tests = match read.tests {
         0 => String::new(),
         tests => format!(" and {} of tests", lines(tests)),
     };
-    format!("{} of code{tests}, in {}.", lines(read.lines), files(read.files))
+    format!("{} of code{tests}, in {}.", lines(read.now.lines), files(read.files))
 }
 
 pub fn length(read: &Insights) -> String {
-    match share_above(&read.lengths) {
+    match share_above(&read.now.lengths) {
         Some(share) => format!("{share} is in long ones, with more than {LONG} lines."),
         None => format!("No function has more than {LONG} lines."),
     }
@@ -26,7 +27,7 @@ pub fn length(read: &Insights) -> String {
 
 pub fn complexity(read: &Insights) -> String {
     let limit = COMPLEXITIES[1];
-    match share_above(&read.complexities) {
+    match share_above(&read.now.complexities) {
         Some(share) => format!("{share} is in complex ones, with a complexity above {limit}."),
         None => format!("No function has a complexity above {limit}."),
     }
@@ -34,7 +35,7 @@ pub fn complexity(read: &Insights) -> String {
 
 pub fn cognitive(read: &Insights) -> String {
     let limit = COGNITIVE[1];
-    match share_above(&read.cognitive) {
+    match share_above(&read.now.cognitive) {
         Some(share) => {
             format!("{share} is in ones that are hard to follow, with a cognitive complexity above {limit}.")
         }
@@ -54,7 +55,7 @@ pub fn copies(read: &Insights) -> String {
             format!("{all} pieces of code are there more than once, {differ} of them with differences.")
         }
     };
-    match percent(read.copied, read.lines) {
+    match percent(read.now.copied, read.now.lines) {
         Some(share) => format!("{pieces} Exact copies are {share} of all lines."),
         None => pieces,
     }
@@ -71,6 +72,56 @@ pub fn ignored(read: &Insights) -> String {
         Some(0) => "No error is ignored without a word.".into(),
         Some(1) => "1 place goes on after an error without a word.".into(),
         Some(n) => format!("{} places go on after an error without a word.", number(n)),
+    }
+}
+
+/// How it was before, to say behind how it is now.
+pub fn trend(trend: &Trend) -> String {
+    let (from, first) = trend.first();
+    let when = date(day(from));
+    let was = match trend.measure {
+        Measure::Lines | Measure::Ignored => level(trend.measure, first),
+        // Nothing has said yet what it is a share of.
+        _ if trend.now == 0.0 => level(trend.measure, first),
+        _ => share(first).unwrap_or_else(|| "0 %".into()),
+    };
+    match (trend.measure, trend.change()) {
+        _ if trend.is_same() => format!("Hardly changed since {when}."),
+        (Measure::Lines, _) => format!("It was {was} on {when}."),
+        // How it is now isn't said anywhere else.
+        (Measure::Ignored, change) => {
+            format!("{}: it was {was} on {when}, and is {:.1} now.", better(change), trend.now)
+        }
+        (_, change) => format!("{}: it was {was} on {when}.", better(change)),
+    }
+}
+
+fn better(change: Change) -> &'static str {
+    if change == Change::Better { "Better" } else { "Worse" }
+}
+
+/// The highest and the lowest it was.
+pub fn range(trend: &Trend) -> String {
+    let by_value = |a: &&(Timestamp, f32), b: &&(Timestamp, f32)| a.1.total_cmp(&b.1);
+    let said = |at: Option<&(Timestamp, f32)>| {
+        at.map(|(time, value)| format!("{} on {}", level(trend.measure, *value), date(day(*time))))
+    };
+    let (most, least) = (trend.past.iter().max_by(by_value), trend.past.iter().min_by(by_value));
+    let now = level(trend.measure, trend.now);
+    format!(
+        "Most: {}\nLeast: {}\nNow: {now}",
+        said(most).unwrap_or_default(),
+        said(least).unwrap_or_default()
+    )
+}
+
+fn level(measure: Measure, value: f32) -> String {
+    let share = || share(value).unwrap_or_else(|| "0 %".into());
+    match measure {
+        Measure::Lines => lines(value as usize),
+        Measure::Long | Measure::Complex | Measure::Hard => format!("{} of the code in functions", share()),
+        Measure::Copied => format!("{} of all lines", share()),
+        Measure::Ignored => format!("{value:.1} in 1,000 lines"),
     }
 }
 
@@ -173,8 +224,12 @@ pub fn split(path: &str) -> (&str, &str) {
 
 /// `None` for nothing. What is less than one still shows as something.
 pub fn percent(part: usize, all: usize) -> Option<String> {
-    let percent = 100.0 * part as f32 / all.max(1) as f32;
-    (part > 0).then(|| if percent < 1.0 { "<1 %".into() } else { format!("{percent:.0} %") })
+    share(part as f32 / all.max(1) as f32)
+}
+
+fn share(share: f32) -> Option<String> {
+    let percent = 100.0 * share;
+    (share > 0.0).then(|| if percent < 1.0 { "<1 %".into() } else { format!("{percent:.0} %") })
 }
 
 /// With a comma between thousands.
@@ -222,6 +277,26 @@ pub fn spell(from: Date, step: Step) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trend_says_what_it_is_a_share_of_only_when_nothing_else_does() {
+        let time: Timestamp = "2026-12-22T12:00:00Z".parse().unwrap();
+        let words = |measure, first, now| trend(&Trend { measure, past: vec![(time, first)], now });
+        assert_eq!(words(Measure::Hard, 0.08, 0.02), "Better: it was 8 % on 22 Dec 2026.");
+        assert_eq!(
+            words(Measure::Hard, 0.08, 0.0),
+            "Better: it was 8 % of the code in functions on 22 Dec 2026."
+        );
+        assert_eq!(words(Measure::Copied, 0.0, 0.05), "Worse: it was 0 % on 22 Dec 2026.");
+        assert_eq!(words(Measure::Copied, 0.05, 0.051), "Hardly changed since 22 Dec 2026.");
+        assert_eq!(words(Measure::Lines, 1200.0, 9.0), "It was 1,200 lines on 22 Dec 2026.");
+        let errors = "Worse: it was 0.5 in 1,000 lines on 22 Dec 2026, and is 2.0 now.";
+        assert_eq!(words(Measure::Ignored, 0.5, 2.0), errors);
+        let past = vec![(time, 0.3), (time, 0.1), (time, 0.2)];
+        let range = range(&Trend { measure: Measure::Copied, past, now: 0.2 });
+        let expected = "Most: 30 % of all lines on 22 Dec 2026\nLeast: 10 % of all lines on 22 Dec 2026\nNow: 20 % of all lines";
+        assert_eq!(range, expected);
+    }
 
     #[test]
     fn numbers_are_easy_to_read() {

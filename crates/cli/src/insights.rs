@@ -11,6 +11,7 @@ use sidestack_core::insights::{
     COGNITIVE, COMPLEXITIES, Copied, CopyPlace, Coupled, Function, Gate, History, Insights, LENGTHS,
     MAX_COMPLEXITY, MAX_LINES, MOST, Past, Place, Single, class,
 };
+use sidestack_core::trend::Measure;
 use sidestack_core::{Facts, Sidestack, text};
 
 use crate::render::{Style, heading};
@@ -46,12 +47,12 @@ pub fn run(sidestack: &Sidestack, what: Option<&str>, style: &Style) -> Result<S
     let part = what.filter(|what| PARTS.contains(what));
     let Some(path) = what.filter(|_| part.is_none()) else {
         let facts = sidestack.facts_at(&here)?;
-        return Ok(project(&facts, &sidestack.insights(&facts)?, part, style));
+        return Ok(project(&facts, &sidestack.insights(&facts, None)?, part, style));
     };
 
     let (facts, path) = find(sidestack, &here, path)?;
     if path == facts.project.path {
-        return Ok(project(&facts, &sidestack.insights(&facts)?, None, style));
+        return Ok(project(&facts, &sidestack.insights(&facts, None)?, None, style));
     }
     if path.is_dir() {
         bail!("{} is a folder. Name a file in it, or the folder of the project", path.display());
@@ -146,14 +147,17 @@ fn code(read: &Insights) -> Vec<Part> {
     let functions = |places: &[Place]| places.iter().map(place).collect();
     let errors =
         read.ignored.iter().flatten().map(|(path, spot)| format!("{path}:{} {}", spot.line, spot.text));
-    let part = |name, conclusion, lines| Part { name, conclusion, lines };
+    let part = |name, conclusion: String, measure, lines| {
+        let trend = read.trend(measure).map(|trend| format!(" {}", words::trend(&trend))).unwrap_or_default();
+        Part { name, conclusion: conclusion + &trend, lines }
+    };
     vec![
-        part("size", words::size(read), largest.collect()),
-        part("length", words::length(read), functions(&read.longest)),
-        part("complexity", words::complexity(read), functions(&read.most_complex)),
-        part("cognitive", words::cognitive(read), functions(&read.hardest)),
-        part("duplicates", words::copies(read), read.copies.iter().map(copied).collect()),
-        part("errors", words::ignored(read), errors.collect()),
+        part("size", words::size(read), Measure::Lines, largest.collect()),
+        part("length", words::length(read), Measure::Long, functions(&read.longest)),
+        part("complexity", words::complexity(read), Measure::Complex, functions(&read.most_complex)),
+        part("cognitive", words::cognitive(read), Measure::Hard, functions(&read.hardest)),
+        part("duplicates", words::copies(read), Measure::Copied, read.copies.iter().map(copied).collect()),
+        part("errors", words::ignored(read), Measure::Ignored, errors.collect()),
     ]
 }
 

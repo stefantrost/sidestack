@@ -1,5 +1,6 @@
 //! Finds code that is in several places, whatever its indentation.
 
+use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
@@ -38,7 +39,9 @@ pub(crate) fn is_worth(line: &str) -> bool {
 }
 
 /// Returns how many lines are the same somewhere else, and the copies, those that take the most lines first.
-pub fn copies(files: &[File]) -> (usize, Vec<Copied>) {
+pub fn copies<F: Borrow<File>>(files: &[F]) -> (usize, Vec<Copied>) {
+    let files: Vec<&File> = files.iter().map(Borrow::borrow).collect();
+    let files = &files[..];
     let kept: Vec<Vec<&Spot>> =
         files.iter().map(|file| file.code.iter().filter(|line| is_worth(&line.text)).collect()).collect();
     let mut search = Search { kept: &kept, copied: HashSet::new(), done: HashSet::new() };
@@ -47,7 +50,7 @@ pub fn copies(files: &[File]) -> (usize, Vec<Copied>) {
     // A copied file has more to it than each of its functions, and a changed function more than what is still the
     // same in there.
     let rows = |(file, function): &(usize, usize)| {
-        let File { functions, code, .. } = &files[*file];
+        let File { functions, code, .. } = files[*file];
         let Function { line, end, .. } = functions[*function];
         // Without the brackets it ends with, because runs have none either.
         let code = &code[..code.partition_point(|spot| spot.line <= end)];
@@ -82,7 +85,7 @@ struct Same {
 }
 
 impl Same {
-    fn named(&self, files: &[File]) -> Copied {
+    fn named(&self, files: &[&File]) -> Copied {
         let place = |(file, line, last): &Rows| {
             // The innermost one begins last.
             let is_around = |function: &Function| function.line <= *line && *last <= function.end;
@@ -92,7 +95,7 @@ impl Same {
     }
 }
 
-fn changed(Similar { lines, of, functions }: Similar, files: &[File]) -> Copied {
+fn changed(Similar { lines, of, functions }: Similar, files: &[&File]) -> Copied {
     let place = |(file, function): (usize, usize)| {
         let line = files[file].functions[function].line;
         Place { file, line, function: Some(function) }

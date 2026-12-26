@@ -393,3 +393,19 @@ Not chosen: `code-metrics` as a dependency. It can do much more than needed, suc
 projects, and would have to be on GitHub for the release to build. Its page shows how a program works from the request to the
 database, which most of the user's projects don't have. Left out until something needs them: which code uses which, code in
 circles, and what tests don't reach.
+
+## 55. Each number shows whether it gets better or worse (user, 2026-12-26)
+A share such as 31 % says little without what it was before. So the parts about the code have a small line, from the first version
+of the last year to now, and a sentence such as "Worse: it was 26 % on 13 Nov 2026." Parts about the history have none: they are
+about time already.
+
+- At most 15 earlier versions, spread evenly over the commits that changed code. Only those that HEAD itself went through count:
+  what was half done on a branch never was the state of the project.
+- They are measured from git's own data, without checking anything out. Most files are the same in several versions and are read
+  once. That takes 0.1 to 0.2 s more. The open tab keeps the result until there is a new commit, and nothing is stored on disk.
+- The line starts at zero, because otherwise a small change would look large. Below 3 points, it is called neither better nor
+  worse, as one long function more or less makes as much of a difference. The size is never called either.
+- Versions with less than a fifth of today's code are left out, as shares of little code jump up and down. So are projects where
+  it would mean reading more than 40 MB.
+- It is compared with the first version, not with the last week: the line shows the way there. This can change if the user wants to
+  see what the latest work did.

@@ -35,7 +35,7 @@ struct Body {
 }
 
 /// Those with the most lines in common first.
-pub(crate) fn similar(files: &[File]) -> Vec<Similar> {
+pub(crate) fn similar(files: &[&File]) -> Vec<Similar> {
     let (bodies, users) = bodies(files);
     let mut pairs = Vec::new();
     for (one, body) in bodies.iter().enumerate() {
@@ -59,7 +59,7 @@ pub(crate) fn similar(files: &[File]) -> Vec<Similar> {
 }
 
 /// All functions that are long enough, and for each line, by its number, the functions it is in.
-fn bodies(files: &[File]) -> (Vec<Body>, Vec<Vec<usize>>) {
+fn bodies(files: &[&File]) -> (Vec<Body>, Vec<Vec<usize>>) {
     let mut known: HashMap<&str, usize> = HashMap::new();
     let (mut bodies, mut users) = (Vec::new(), Vec::new());
     for (i, file) in files.iter().enumerate() {
@@ -144,7 +144,10 @@ mod tests {
     type Found = (usize, usize, Vec<(usize, usize)>);
 
     fn found(files: &[File]) -> Vec<Found> {
-        similar(files).into_iter().map(|same| (same.lines, same.of, same.functions)).collect()
+        similar(&files.iter().collect::<Vec<_>>())
+            .into_iter()
+            .map(|same| (same.lines, same.of, same.functions))
+            .collect()
     }
 
     #[test]

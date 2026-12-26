@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use jiff::civil::Date;
-use rune::{Color, Cursor, El, col, el, row, text};
+use rune::{Color, Cursor, El, LineCap, Path, Shape, canvas_with, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Spinner};
 use sidestack_core::describe::count;
 use sidestack_core::describe::insights::{
@@ -16,6 +16,8 @@ use sidestack_core::insights::{
     Rewritten, Span, Step, class,
 };
 
+use sidestack_core::trend::{Change, Measure};
+
 use crate::state::App;
 use crate::view::{paragraph, section, small};
 
@@ -25,6 +27,8 @@ const FIRST: usize = 5;
 const PLACES: usize = 8;
 /// Languages with a color of their own.
 const LANGUAGES: usize = 4;
+/// Size of the line for the trend.
+const TREND: [f32; 2] = [96.0, 22.0];
 /// Height of the bars for each day, week or month.
 const BARS: f32 = 96.0;
 
@@ -63,7 +67,7 @@ pub fn page(s: &App, k: &Kit) -> El {
 fn code(page: &Page, read: &Insights, k: &Kit) -> Vec<El> {
     let mut about = "Without empty lines and comments. Tests are left out of everything below.".to_owned();
     // A few lines of one aren't worth the words.
-    let counted = read.languages.iter().filter(|l| !l.is_parsed && l.lines * 100 >= read.lines);
+    let counted = read.languages.iter().filter(|l| !l.is_parsed && l.lines * 100 >= read.now.lines);
     let counted: Vec<&str> = counted.map(|language| language.name).collect();
     if !counted.is_empty() {
         about += &format!(" Of {}, only the lines are counted, with comments.", list(&counted));
@@ -77,7 +81,12 @@ fn code(page: &Page, read: &Insights, k: &Kit) -> Vec<El> {
         "Size",
         &words::size(read),
         &about,
-        [languages(&read.languages, k), self::entries("largest", largest.collect(), page, k)],
+        with_trend(
+            read,
+            Measure::Lines,
+            [languages(&read.languages, k), self::entries("largest", largest.collect(), page, k)],
+            k,
+        ),
         k,
     );
     let copies = copies(page, read, k);
@@ -89,31 +98,74 @@ fn code(page: &Page, read: &Insights, k: &Kit) -> Vec<El> {
     vec![size, length, complexity, cognitive(page, read, k), copies, ignored(page, read, k)]
 }
 
+/// How a number became what it is: a line from the first version to now, and what it comes to.
+fn trend(read: &Insights, measure: Measure, k: &Kit) -> Option<El> {
+    let trend = read.trend(measure)?;
+    let color = match trend.change() {
+        Change::Better => k.c.success.icon,
+        Change::Worse => k.c.warning.icon,
+        Change::Neither => k.c.icon_muted,
+    };
+    let values: Vec<f32> = trend.past.iter().map(|(_, value)| *value).chain([trend.now]).collect();
+    let words = words::trend(&trend);
+    let zero = k.c.border_muted;
+    let line = canvas_with(move |size, _| line(&values, size, color, zero));
+    let line = line.size(TREND[0], TREND[1]).shrink_by(0.0).role("img").label(words.clone());
+    let row = row().w_full().items_center().gap(10.0).child(line).child(small(&words, k).min_w(0.0));
+    Some(row.key(format!("trend-{measure:?}")).help(words::range(&trend)))
+}
+
+fn with_trend<const N: usize>(read: &Insights, measure: Measure, content: [El; N], k: &Kit) -> Vec<El> {
+    trend(read, measure, k).into_iter().chain(content).collect()
+}
+
+/// Through all values with the same distance between them, from zero up, and a dot for the last one.
+fn line(values: &[f32], [width, height]: [f32; 2], color: Color, zero: Color) -> Shape {
+    const DOT: f32 = 2.5;
+    let most = values.iter().copied().fold(f32::MIN_POSITIVE, f32::max);
+    let step = (width - 2.0 * DOT) / (values.len() - 1).max(1) as f32;
+    let at = |(i, value): (usize, &f32)| {
+        [DOT + i as f32 * step, height - DOT - value / most * (height - 2.0 * DOT)]
+    };
+    let points: Vec<[f32; 2]> = values.iter().enumerate().map(at).collect();
+    let now = points.last().copied().unwrap_or_default();
+    let dot = Path::arc(now, DOT, 0.0, std::f32::consts::TAU);
+    let bottom = height - 0.5;
+    let shape = Shape::new().line([0.0, bottom], [width, bottom], 1.0, LineCap::Butt, zero);
+    shape.stroke(points, 1.5, color).fill_path(&dot, color)
+}
+
 /// How long and how complex the functions are.
 fn sizes(page: &Page, read: &Insights, k: &Kit) -> [El; 2] {
     let length = words::length(read);
     let entries = functions(&read.longest, |f| f.lines, LENGTHS, k);
     let about = "The bar shows how much code is in functions of each length.";
-    let bar = classes(&read.lengths, LENGTHS, "lines", k);
-    let length =
-        part("Function length", &length, about, [bar, self::entries("longest", entries, page, k)], k);
+    let bar = classes(&read.now.lengths, LENGTHS, "lines", k);
+    let list = self::entries("longest", entries, page, k);
+    let length = part("Function length", &length, about, with_trend(read, Measure::Long, [bar, list], k), k);
 
     let complexity = words::complexity(read);
     let entries = functions(&read.most_complex, |f| f.complexity, COMPLEXITIES, k);
     let about = "Cyclomatic complexity: one more than the decisions in a function, such as if, case, loops and \
                  “and”. It takes about as many tests to try each of them.";
-    let bar = classes(&read.complexities, COMPLEXITIES, "", k);
+    let bar = classes(&read.now.complexities, COMPLEXITIES, "", k);
     let list = self::entries("complex", entries, page, k);
-    [length, part("Complexity", &complexity, about, [bar, list], k)]
+    [length, part("Complexity", &complexity, about, with_trend(read, Measure::Complex, [bar, list], k), k)]
 }
 
 fn cognitive(page: &Page, read: &Insights, k: &Kit) -> El {
     let entries = functions(&read.hardest, |f| f.cognitive, COGNITIVE, k);
     let about = "How hard a function is to follow. Unlike above, what is inside of other branches and loops counts \
                  more, and a whole switch counts once.";
-    let bar = classes(&read.cognitive, COGNITIVE, "", k);
+    let bar = classes(&read.now.cognitive, COGNITIVE, "", k);
     let list = self::entries("hardest", entries, page, k);
-    part("Cognitive complexity", &words::cognitive(read), about, [bar, list], k)
+    part(
+        "Cognitive complexity",
+        &words::cognitive(read),
+        about,
+        with_trend(read, Measure::Hard, [bar, list], k),
+        k,
+    )
 }
 
 fn copies(page: &Page, read: &Insights, k: &Kit) -> El {
@@ -150,7 +202,7 @@ fn copies(page: &Page, read: &Insights, k: &Kit) -> El {
                  change to one may be missing in the other. A click opens two of them side by side.";
     let about = if read.copies.is_empty() { "" } else { about };
     let list = self::entries("copies", entries.collect(), page, k);
-    part("Duplicated code", &words::copies(read), about, [list], k)
+    part("Duplicated code", &words::copies(read), about, with_trend(read, Measure::Copied, [list], k), k)
 }
 
 fn ignored(page: &Page, read: &Insights, k: &Kit) -> El {
@@ -164,7 +216,7 @@ fn ignored(page: &Page, read: &Insights, k: &Kit) -> El {
     let about = "Something can go wrong there, and nobody would hear of it. A comment that says why takes a place \
                  off the list. This knows Rust, Go, Python, TypeScript and JavaScript.";
     let list = self::entries("ignored", entries.collect(), page, k);
-    part("Ignored errors", &words::ignored(read), about, [list], k)
+    part("Ignored errors", &words::ignored(read), about, with_trend(read, Measure::Ignored, [list], k), k)
 }
 
 /// What the commits tell.

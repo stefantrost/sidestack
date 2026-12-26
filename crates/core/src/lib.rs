@@ -12,6 +12,7 @@ pub mod facts;
 pub mod git;
 pub mod insights;
 pub mod llm;
+mod parallel;
 pub mod project;
 mod readme;
 pub mod reminder;
@@ -22,6 +23,7 @@ pub mod terminals;
 pub mod text;
 pub mod tmux;
 pub mod todo;
+pub mod trend;
 mod turns;
 
 use std::fs;
@@ -41,6 +43,7 @@ pub use project::{Places, Project};
 use review::Review;
 use sessions::Session;
 use todo::{Change, Ticket};
+use trend::Earlier;
 
 #[derive(Clone)]
 pub struct Sidestack {
@@ -167,8 +170,9 @@ impl Sidestack {
     }
 
     /// What a project's code and its history tell about where work is hard.
-    pub fn insights(&self, facts: &Facts) -> Result<Insights> {
-        insights::read(facts, &TimeZone::system())
+    /// `known` are earlier versions it found before, which saves measuring them again.
+    pub fn insights(&self, facts: &Facts, known: Option<&Earlier>) -> Result<Insights> {
+        insights::read(facts, known, &TimeZone::system())
     }
 
     /// The same about one file, by its path in the project. `None` when there is no code in it.

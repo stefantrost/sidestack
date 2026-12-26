@@ -1,9 +1,10 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::thread;
 
 use anyhow::{Context, Result, bail, ensure};
 use jiff::Timestamp;
@@ -12,6 +13,8 @@ use serde::Serialize;
 use crate::{terminals, text};
 
 pub const MISSING: &str = "git isn't installed. Get it with `xcode-select --install`.";
+
+const UNEXPECTED: &str = "unexpected output of git";
 
 /// How many of the latest commits are read.
 pub const COMMITS: usize = 50;
@@ -259,6 +262,82 @@ pub fn patches(dir: &Path, time: Timestamp) -> Result<(String, String)> {
     let patch = |what: &[&str], from: &[&str]| run(dir, &[what, code_metrics::PATCH, from, &files].concat());
     let uncommitted = patch(code_metrics::UNCOMMITTED, &["HEAD", "--"])?;
     Ok((uncommitted, patch(code_metrics::COMMITTED, &[&since, "HEAD", "--"])?))
+}
+
+/// A state of the project that HEAD went through.
+#[derive(Debug, Clone)]
+pub struct Version {
+    /// Of its commit.
+    pub hash: String,
+    pub time: Timestamp,
+    /// What the commit changed. For a merge, that is all it brought.
+    pub paths: Vec<String>,
+}
+
+/// Those made at `time` or later, newest first. What was only on a branch isn't one.
+pub fn versions(dir: &Path, time: Timestamp) -> Result<Vec<Version>> {
+    let since = format!("--since=@{}", time.as_second() - 1);
+    let what = ["log", "--first-parent", "-m", "--name-only", "-z", "--format=%x1e%H%x1f%at"];
+    let log = run(dir, &[&what[..], &["--no-ext-diff", &since, "HEAD"]].concat())?;
+    let version = |part: &str| {
+        let mut parts = part.split('\0').map(|part| part.trim_start_matches('\n'));
+        let (hash, time) = parts.next().and_then(|head| head.split_once('\u{1f}')).context(UNEXPECTED)?;
+        let paths = parts.filter(|path| !path.is_empty()).map(str::to_owned).collect();
+        Ok(Version { hash: hash.into(), time: parse_time(time)?, paths })
+    };
+    log.split('\u{1e}').skip(1).map(version).collect()
+}
+
+/// A file in a commit.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Blob {
+    /// Git's name for its content.
+    pub hash: String,
+    /// In bytes.
+    pub size: u64,
+    pub path: String,
+}
+
+/// All files of a commit. Links aren't any.
+pub fn tree(dir: &Path, commit: &str) -> Result<Vec<Blob>> {
+    let list = run(dir, &["ls-tree", "-r", "-l", "-z", commit])?;
+    let blob = |line: &str| {
+        let (about, path) = line.split_once('\t')?;
+        let mut about = about.split_ascii_whitespace();
+        let is_file = about.next()?.starts_with("100");
+        let (hash, size) = (about.nth(1)?, about.next()?);
+        is_file.then_some(Blob { hash: hash.into(), size: size.parse().ok()?, path: path.into() })
+    };
+    Ok(list.split('\0').filter_map(blob).collect())
+}
+
+/// The contents with these names, in the same order. `None` for what isn't text.
+pub fn contents(dir: &Path, hashes: &[&str]) -> Result<Vec<Option<String>>> {
+    let mut git = command(dir, &["cat-file", "--batch"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("can't run git")?;
+    let list: String = hashes.iter().map(|hash| format!("{hash}\n")).collect();
+    let mut ask = git.stdin.take();
+    let out = thread::scope(|scope| {
+        // Git answers while it still reads. In one thread, both would wait for each other.
+        // Fails only when git ended early, and then there is too little in the answer.
+        scope.spawn(move || ask.as_mut().map(|ask| ask.write_all(list.as_bytes())));
+        git.wait_with_output()
+    })?;
+    let mut rest = &out.stdout[..];
+    let mut next = |_| {
+        // Its name, "blob" and its size.
+        let end = rest.iter().position(|byte| *byte == b'\n').context(UNEXPECTED)?;
+        let head = str::from_utf8(&rest[..end])?;
+        let size: usize = head.rsplit(' ').next().and_then(|size| size.parse().ok()).context(UNEXPECTED)?;
+        let content = rest.get(end + 1..end + 1 + size).context(UNEXPECTED)?;
+        rest = rest.get(end + size + 2..).context(UNEXPECTED)?;
+        Ok(String::from_utf8(content.to_vec()).ok())
+    };
+    hashes.iter().map(&mut next).collect()
 }
 
 /// Notes the branch of those that aren't merged.

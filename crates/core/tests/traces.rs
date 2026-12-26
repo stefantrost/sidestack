@@ -14,9 +14,11 @@ use sidestack_core::arrangement::{Arrangement, Section};
 use sidestack_core::config::{Day, Provider, Reminder};
 use sidestack_core::describe::{Topic, signs, timeline};
 use sidestack_core::git::{Commit, Git};
+use sidestack_core::insights::Insights;
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::review::{Left, Review};
 use sidestack_core::sessions::{Session, Tool};
+use sidestack_core::trend::{Change, Measure};
 use sidestack_core::{
     Config, Facts, Project, Sidestack, Status, describe, docs, facts, git, insights, project,
 };
@@ -403,6 +405,65 @@ fn reading_a_repository_leaves_its_index_alone() {
 }
 
 #[test]
+fn a_trend_goes_through_the_versions_of_the_main_branch() {
+    let world = World::new();
+    let dir = world.dir.path().join("Projects/personal/app");
+    let write = |name: &str, lines: usize| {
+        let text = format!("fn f() {{\n{}}}\n", "    a();\n".repeat(lines - 2));
+        world.write(&format!("Projects/personal/app/{name}"), &text)
+    };
+    let commit = || {
+        run_git(&dir, &["add", "."]);
+        run_git(&dir, &["commit", "-qm", "Work"]);
+    };
+    let read = |known| world.sidestack.insights(&world.facts("personal/app"), known).unwrap();
+    let past = |insights: &Insights, measure| {
+        insights.trend(measure).map(|trend| trend.past.iter().map(|(_, value)| *value).collect::<Vec<_>>())
+    };
+
+    write("ä.rs", 40);
+    // None of these count, now or then.
+    write("tests/t.rs", 90);
+    write("vendor/v.rs", 90);
+    std::os::unix::fs::symlink(dir.join("ä.rs"), dir.join("link.rs")).unwrap();
+    fs::write(dir.join("e.rs"), b"fn e() {} // \xff\n").unwrap();
+    run_git(&dir, &["init", "-qb", "main"]);
+    commit();
+    world.write("Projects/personal/app/README.md", "# App");
+    commit();
+    write("b.rs", 10);
+    commit();
+    // What was only on a branch was no version.
+    run_git(&dir, &["checkout", "-qb", "work"]);
+    write("c.rs", 100);
+    commit();
+    write("c.rs", 20);
+    commit();
+    run_git(&dir, &["checkout", "-q", "main"]);
+    run_git(&dir, &["merge", "-q", "--no-ff", "-m", "Merge", "work"]);
+    write("ä.rs", 10);
+    commit();
+    let few = read(None);
+    assert_eq!(past(&few, Measure::Lines), None, "after 4 commits with code");
+
+    write("d.rs", 5);
+    commit();
+    // Not committed, so only the code as it is now has it.
+    write("d.rs", 6);
+    let insights = read(Some(&few.earlier));
+    assert_eq!(past(&insights, Measure::Lines), Some(vec![40.0, 50.0, 70.0, 40.0]));
+    assert_eq!(past(&insights, Measure::Long), Some(vec![1.0, 0.8, 40.0 / 70.0, 0.0]));
+    let trend = insights.trend(Measure::Long).unwrap();
+    assert_eq!((trend.now, trend.change()), (0.0, Change::Better));
+    assert_eq!(insights.trend(Measure::Lines).unwrap().now, 46.0);
+    assert_eq!(read(Some(&insights.earlier)).earlier, insights.earlier);
+
+    // Next to that much, all but one version are too small to say anything.
+    write("large.rs", 280);
+    assert_eq!(past(&read(None), Measure::Lines), None);
+}
+
+#[test]
 fn insights_come_from_the_projects_own_code_and_its_commits() {
     let world = World::new();
     let dir = world.dir.path().join("Projects/personal/app");
@@ -417,10 +478,10 @@ fn insights_come_from_the_projects_own_code_and_its_commits() {
     fs::write(dir.join("e.rs"), b"fn e() {} // \xff\n").unwrap();
     let outside = world.write("secret.rs", "fn secret() {}\n");
     std::os::unix::fs::symlink(outside, dir.join("link.rs")).unwrap();
-    let read = || world.sidestack.insights(&world.facts("personal/app")).unwrap();
+    let read = || world.sidestack.insights(&world.facts("personal/app"), None).unwrap();
 
     let without_git = read();
-    assert_eq!((without_git.files, without_git.lines, without_git.tests), (2, 44, 1));
+    assert_eq!((without_git.files, without_git.now.lines, without_git.tests), (2, 44, 1));
     assert!(without_git.history.is_none());
     run_git(&dir, &["init", "-qb", "main"]);
     assert!(read().history.is_none(), "there is no commit yet");
@@ -441,9 +502,9 @@ fn insights_come_from_the_projects_own_code_and_its_commits() {
     run_git(&dir, &["mv", "ä b.rs", "src/b.rs"]);
     commit("Move it");
     let insights = read();
-    assert_eq!((insights.files, insights.lines, insights.tests), (2, 44, 1));
-    assert_eq!(insights.lengths, [0, 0, 44, 0]);
-    assert_eq!((insights.cognitive, insights.ignored), ([0, 44, 0, 0], Some(vec![])));
+    assert_eq!((insights.files, insights.now.lines, insights.tests), (2, 44, 1));
+    assert_eq!(insights.now.lengths, [0, 0, 44, 0]);
+    assert_eq!((insights.now.cognitive, insights.ignored), ([0, 44, 0, 0], Some(vec![])));
     let history = insights.history.unwrap();
     assert_eq!((history.commits, history.fixes, history.spans.len()), (5, 3, 1));
     let [(place, changes)] = &history.hotspots[..] else { panic!("{:?}", history.hotspots) };

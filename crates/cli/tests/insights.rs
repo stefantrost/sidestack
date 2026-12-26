@@ -67,7 +67,10 @@ fn a_project_shows_the_worst_of_each_list_and_one_in_full() {
     work(home, 6);
     // From any folder of the project.
     let short = insights(home, "code/app/core", &[]).unwrap();
-    assert!(short.starts_with("code/app\n\nSIZE\n52 lines of code, in 2 files.\n"), "{short}");
+    assert!(
+        short.starts_with("code/app\n\nSIZE\n52 lines of code, in 2 files. Hardly changed since "),
+        "{short}"
+    );
     let hotspot = "- src/a.rs:8 long, 44 lines, complexity 4, cognitive 6, changed 5 times\n";
     assert!(short.contains(hotspot), "{short}");
     assert!(short.contains("- core/b.rs + src/a.rs, together 6 times, 100 % of their changes, in different"));
