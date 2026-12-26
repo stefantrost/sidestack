@@ -485,6 +485,8 @@ Found out (2026-12-25), on the user's projects:
   commits. So nothing is stored. Since files are read by several threads and git runs meanwhile, `sidestack insights` takes 0.3 s
   here, most of it for the project's facts.
 - `cursor.depth()` of tree-sitter counts anew at each call. With code nested 20,000 deep, that took 14 s.
+- With `CARGO_TARGET_DIR` set, `scripts/bundle.sh` packed an old window without a word. It sets its own now. The command and the
+  window are two programs: that one is new says nothing about the other.
 - `git diff` rewrites the index although `GIT_OPTIONAL_LOCKS=0` is set. Only `diff.autoRefreshIndex=false` keeps it from that.
 - `crates/metrics` was compared with `code-metrics`, where it comes from, on eight projects with 3,290 functions: the changes of each
   are the same, also the copies and ignored errors outside of tests. Cognitive complexity is one less where a function calls

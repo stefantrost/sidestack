@@ -5,6 +5,8 @@
 # the command where Homebrew would.
 set -eu
 cd "$(dirname "$0")/.."
+# Whatever is set outside: what is packed below has to be what was just built.
+export CARGO_TARGET_DIR="$PWD/target"
 
 installed=/Applications/Sidestack.app
 running() { pgrep -qf "^$installed/Contents/MacOS/sidestack-app"; }
