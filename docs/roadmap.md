@@ -13,7 +13,7 @@ start, without ever having written a note for it, and when it reminds them of pr
 
 Not a goal: managing tasks, changing projects, or tracking employer projects.
 
-## Where it stands (2026-12-25)
+## Where it stands (2026-12-26)
 
 - Works: finding projects, git facts, plans, sessions, the `sidestack` command, and a window with the project list and a
   page for each project.
@@ -28,6 +28,10 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - On 2026-12-25 and 26, the code was cleaned up by its own insights, from the worst hotspot to the last function over the user's
   limits: 60 lines and a complexity of 10. `sidestack gate`, one of the checks, fails above them (decision 53). `App::new` in
   `app/src/state.rs` has exactly 60. A field that belongs to others goes into their struct, such as `Arranging` or `Planning`.
+- Since 2026-12-26, code is measured by `crates/metrics`, a library that knows nothing about Sidestack (decision 54). The insights
+  also have cognitive complexity, duplicated code and ignored errors, and hotspots go by what changed in the function itself. The
+  user hasn't seen them yet. Next, step by step: which code uses which, then pictures of what a change touches and how parts belong
+  together.
 - `row` in `app/src/terminal/draw.rs` runs for each row that changes: time it before and after, a slower lookup shows at once.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates and reopens it.
@@ -464,19 +468,27 @@ After this, the user knows which code of a project is worth cleaning up before g
 - [x] A click opens the function or file in nvim, for a pair both side by side
 - [x] `sidestack insights` for agents: the worst of each list, one list, or one file
 - [x] `sidestack gate` fails when a function is too long or too complex
+- [x] Cognitive complexity, duplicated code and ignored errors, and hotspots by the changes of the function itself
 - [ ] The user finds the page useful, and says which parts to keep
 
 Done when: the user cleaned something up because of this page.
 
-Pointers: `crates/core/src/code.rs` reads files, `changes` in `git.rs` reads what each commit did, `insights.rs` puts both together.
+Pointers: `crates/metrics` measures files and follows functions through patches, `changes` and `patches` in `git.rs` read what each
+commit did, `crates/core/src/insights.rs` puts it together.
 `app/src/insights.rs` draws the page. It is read when the tab opens, and again after each scan while it is shown.
 `crates/cli/src/insights.rs` prints it. The sentences of both are in `crates/core/src/describe/insights.rs`.
 
 Found out (2026-12-25), on the user's projects:
 
 - Reading takes 0.05 to 0.5 s, the longest with 260 files. `git log --numstat` is most of it with a long history: 0.4 s for 1900
-  commits. So nothing is stored. `sidestack insights` takes 0.4 s here, half of it for the project's facts.
+  commits. So nothing is stored. Since files are read by several threads and git runs meanwhile, `sidestack insights` takes 0.3 s
+  here, most of it for the project's facts.
 - `cursor.depth()` of tree-sitter counts anew at each call. With code nested 20,000 deep, that took 14 s.
+- `git diff` rewrites the index although `GIT_OPTIONAL_LOCKS=0` is set. Only `diff.autoRefreshIndex=false` keeps it from that.
+- `crates/metrics` was compared with `code-metrics`, where it comes from, on eight projects with 3,290 functions: the changes of each
+  are the same, also the copies and ignored errors outside of tests. Cognitive complexity is one less where a function calls
+  itself, and an inner function with a name counts for itself. In a repository with zero bytes in its code, `code-metrics` loses
+  the history before them.
 - The user's own commits hardly say "fix": 2 of 119 in one project, none here. For those projects, "Past bug fixes" is empty until
   agents have marked some (decision 51).
 - `tree-sitter-typescript` is published without its license, so `scripts/licenses` has it. `scripts/notices.sh` stops when a new

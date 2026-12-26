@@ -1,14 +1,18 @@
 //! Reads source code: its lines, its functions, and how many decisions each of them takes.
 
+use std::ops::Range;
+
 use anyhow::{Context, Result};
 use tree_sitter::{Node, Parser, TreeCursor};
 
-use crate::docs::is_noise;
+use crate::cognitive::{Cost, costs};
+use crate::ignored::ignored;
+use crate::language::{Syntax, is_test, language};
+use crate::syntax;
 
 /// A file with code.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct File {
-    /// Relative to the project.
     pub path: String,
     pub language: &'static str,
     /// Whether its functions are known. If not, its comments count as code.
@@ -21,233 +25,34 @@ pub struct File {
     pub tests: usize,
     /// In the order of the file, without tests.
     pub functions: Vec<Function>,
+    /// Where something can go wrong and the code goes on without telling anyone, with the beginning of that code.
+    /// `None` when it isn't known for the language.
+    pub ignored: Option<Vec<Spot>>,
+    /// Its lines of code, with single spaces. [`copies`](crate::copies()) compares them.
+    pub code: Vec<Spot>,
 }
 
+/// A line, and what is written there.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Spot {
+    /// From 1.
+    pub line: usize,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Function {
     /// With the type it belongs to.
     pub name: String,
-    /// Where it begins in the file, from 1.
+    /// Where it begins and ends in the file, from 1.
     pub line: usize,
+    pub end: usize,
     /// Lines of code, without those of functions inside it that have a name of their own.
     pub lines: usize,
     /// Its cyclomatic complexity: one more than the decisions it takes.
     pub complexity: usize,
-}
-
-struct Language {
-    name: &'static str,
-    endings: &'static [&'static str],
-    /// `None` when only its lines are counted, with comments.
-    syntax: Option<Syntax>,
-}
-
-/// What to look for in the syntax tree, by kind of node.
-struct Syntax {
-    grammar: fn() -> tree_sitter::Language,
-    functions: &'static [&'static str],
-    /// What a function can belong to.
-    types: &'static [&'static str],
-    /// What stands between a type and its function in a name.
-    joint: &'static str,
-    /// Each of these is another way through a function.
-    decisions: &'static [&'static str],
-    /// Those of which one case is always taken, so that it is no decision.
-    exhaustive: &'static [&'static str],
-    /// Whether a string that stands alone is a comment.
-    has_docstrings: bool,
-}
-
-const RUST: Syntax = Syntax {
-    grammar: || tree_sitter_rust::LANGUAGE.into(),
-    functions: &["function_item"],
-    types: &["impl_item", "trait_item"],
-    joint: "::",
-    // Not `?`: like an exception, it only passes on what went wrong.
-    decisions: &[
-        "if_expression",
-        "while_expression",
-        "for_expression",
-        "loop_expression",
-        "match_arm",
-        "&&",
-        "||",
-    ],
-    exhaustive: &["match_expression"],
-    has_docstrings: false,
-};
-
-const GO: Syntax = Syntax {
-    grammar: || tree_sitter_go::LANGUAGE.into(),
-    functions: &["function_declaration", "method_declaration"],
-    types: &[],
-    joint: ".",
-    decisions: &[
-        "if_statement",
-        "for_statement",
-        "expression_case",
-        "type_case",
-        "communication_case",
-        "&&",
-        "||",
-    ],
-    exhaustive: &[],
-    has_docstrings: false,
-};
-
-const PYTHON: Syntax = Syntax {
-    grammar: || tree_sitter_python::LANGUAGE.into(),
-    functions: &["function_definition"],
-    types: &["class_definition"],
-    joint: ".",
-    decisions: &[
-        "if_statement",
-        "elif_clause",
-        "for_statement",
-        "while_statement",
-        "except_clause",
-        "case_clause",
-        "conditional_expression",
-        "for_in_clause",
-        "if_clause",
-        "boolean_operator",
-    ],
-    exhaustive: &[],
-    has_docstrings: true,
-};
-
-const SWIFT: Syntax = Syntax {
-    grammar: || tree_sitter_swift::LANGUAGE.into(),
-    functions: &["function_declaration", "init_declaration", "property_declaration"],
-    types: &["class_declaration", "protocol_declaration"],
-    joint: ".",
-    decisions: &[
-        "if_statement",
-        "guard_statement",
-        "for_statement",
-        "while_statement",
-        "repeat_while_statement",
-        "switch_entry",
-        "catch_block",
-        "ternary_expression",
-        "&&",
-        "||",
-    ],
-    exhaustive: &["switch_statement"],
-    has_docstrings: false,
-};
-
-/// JavaScript too: this grammar knows all of it.
-const TSX: Syntax = Syntax {
-    grammar: || tree_sitter_typescript::LANGUAGE_TSX.into(),
-    functions: &[
-        "function_declaration",
-        "generator_function_declaration",
-        "method_definition",
-        "variable_declarator",
-        "public_field_definition",
-        "pair",
-    ],
-    types: &["class_declaration", "abstract_class_declaration"],
-    joint: ".",
-    decisions: &[
-        "if_statement",
-        "for_statement",
-        "for_in_statement",
-        "while_statement",
-        "do_statement",
-        "switch_case",
-        "catch_clause",
-        "ternary_expression",
-        "&&",
-        "||",
-    ],
-    exhaustive: &[],
-    has_docstrings: false,
-};
-
-const TYPESCRIPT: Syntax = Syntax { grammar: || tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), ..TSX };
-
-const SHELL: Syntax = Syntax {
-    grammar: || tree_sitter_bash::LANGUAGE.into(),
-    functions: &["function_definition"],
-    types: &[],
-    joint: ".",
-    decisions: &[
-        "if_statement",
-        "elif_clause",
-        "for_statement",
-        "c_style_for_statement",
-        "while_statement",
-        "case_item",
-        "&&",
-        "||",
-    ],
-    exhaustive: &[],
-    has_docstrings: false,
-};
-
-const fn read_in_full(name: &'static str, endings: &'static [&'static str], syntax: Syntax) -> Language {
-    Language { name, endings, syntax: Some(syntax) }
-}
-
-const fn only_counted(name: &'static str, endings: &'static [&'static str]) -> Language {
-    Language { name, endings, syntax: None }
-}
-
-static LANGUAGES: [Language; 31] = [
-    read_in_full("Rust", &["rs"], RUST),
-    read_in_full("Go", &["go"], GO),
-    read_in_full("Python", &["py"], PYTHON),
-    read_in_full("Swift", &["swift"], SWIFT),
-    read_in_full("TypeScript", &["ts", "mts", "cts"], TYPESCRIPT),
-    read_in_full("TypeScript", &["tsx"], TSX),
-    read_in_full("JavaScript", &["js", "jsx", "mjs", "cjs"], TSX),
-    read_in_full("Shell", &["sh", "bash"], SHELL),
-    only_counted("Zsh", &["zsh"]),
-    only_counted("Svelte", &["svelte"]),
-    only_counted("Vue", &["vue"]),
-    only_counted("HTML", &["html", "htm"]),
-    only_counted("CSS", &["css", "scss", "sass", "less"]),
-    only_counted("SQL", &["sql"]),
-    only_counted("C", &["c", "h"]),
-    only_counted("C++", &["cc", "cpp", "cxx", "hpp", "hh"]),
-    only_counted("C#", &["cs"]),
-    only_counted("Objective-C", &["m", "mm"]),
-    only_counted("Java", &["java"]),
-    only_counted("Kotlin", &["kt", "kts"]),
-    only_counted("Scala", &["scala"]),
-    only_counted("Dart", &["dart"]),
-    only_counted("Ruby", &["rb"]),
-    only_counted("PHP", &["php"]),
-    only_counted("Lua", &["lua"]),
-    only_counted("Zig", &["zig"]),
-    only_counted("Elixir", &["ex", "exs"]),
-    only_counted("Clojure", &["clj", "cljs"]),
-    only_counted("Haskell", &["hs"]),
-    only_counted("OCaml", &["ml", "mli"]),
-    only_counted("R", &["r"]),
-];
-
-fn language(path: &str) -> Option<&'static Language> {
-    let (_, ending) = path.rsplit('/').next()?.rsplit_once('.')?;
-    LANGUAGES.iter().find(|language| language.endings.iter().any(|e| e.eq_ignore_ascii_case(ending)))
-}
-
-/// Whether a file with this path has code that is the project's own.
-pub fn is_code(path: &str) -> bool {
-    language(path).is_some() && !path.split('/').any(is_noise) && !path.contains(".min.")
-}
-
-/// Whether a file with this path only has tests, by the names that are usual for them.
-pub fn is_test(path: &str) -> bool {
-    const FOLDERS: [&str; 7] = ["test", "tests", "__tests__", "spec", "specs", "testdata", "fixtures"];
-    let (folders, file) = path.rsplit_once('/').unwrap_or(("", path));
-    let name = file.rsplit_once('.').map_or(file, |(name, _)| name);
-    folders.split('/').any(|f| FOLDERS.contains(&&*f.to_lowercase()) || f.ends_with("Tests"))
-        || ["test", "tests", "conftest"].contains(&name)
-        || name.starts_with("test_")
-        || ["_test", "_tests", ".test", ".spec", "Test", "Tests"].iter().any(|end| name.ends_with(end))
+    /// Its cognitive complexity: how hard it is to follow. Branches inside of others count more, a `match` once.
+    pub cognitive: usize,
 }
 
 /// Reads the code in a file. `None` when a program wrote it.
@@ -261,9 +66,7 @@ pub fn read(path: &str, text: &str) -> Result<Option<File>> {
         language: language.name,
         is_parsed: language.syntax.is_some(),
         length: text.lines().count(),
-        lines: 0,
-        tests: 0,
-        functions: Vec::new(),
+        ..File::default()
     };
     match &language.syntax {
         Some(syntax) => outline(text, syntax, &mut file).with_context(|| format!("can't read {path}"))?,
@@ -271,7 +74,7 @@ pub fn read(path: &str, text: &str) -> Result<Option<File>> {
     }
     if is_test(path) {
         file.tests += std::mem::take(&mut file.lines);
-        file.functions.clear();
+        (file.functions, file.ignored, file.code) = Default::default();
     }
     Ok(Some(file))
 }
@@ -300,7 +103,11 @@ struct Outline<'a> {
     owners: Vec<Owner>,
     /// The text with spaces in place of comments.
     code: Vec<u8>,
+    /// Lines with a comment.
+    commented: Vec<bool>,
     functions: Vec<Function>,
+    /// Where each of them is in the text.
+    ranges: Vec<Range<usize>>,
     /// For each of them, one more than the decisions seen so far. Less than that for a moment, see
     /// [`Syntax::exhaustive`].
     ways: Vec<isize>,
@@ -314,20 +121,23 @@ fn outline(text: &str, syntax: &Syntax, file: &mut File) -> Result<()> {
     let mut parser = Parser::new();
     parser.set_language(&(syntax.grammar)())?;
     let tree = parser.parse(text, None).context("the parser gave up")?;
+    let length = text.split('\n').count();
     let mut outline = Outline {
         text,
         syntax,
-        owners: vec![Owner::File; text.split('\n').count()],
+        owners: vec![Owner::File; length],
         code: text.as_bytes().to_vec(),
+        commented: vec![false; length],
         functions: Vec::new(),
+        ranges: Vec::new(),
         ways: Vec::new(),
         around: Vec::new(),
         marked: None,
     };
     outline.walk(tree.walk());
-    for (function, ways) in outline.functions.iter_mut().zip(outline.ways) {
-        function.complexity = ways.max(1) as usize;
-    }
+    let root = syntax::Node::new(tree.root_node(), text);
+    outline.add_up(&costs(root, syntax.forks));
+    file.ignored = (!syntax.checks.is_empty()).then(|| outline.ignored(root));
     file.functions = outline.functions;
     count(&outline.code, &outline.owners, file);
     Ok(())
@@ -359,6 +169,7 @@ impl<'a> Outline<'a> {
         if node.kind().ends_with("comment") || self.syntax.has_docstrings && is_docstring(node) {
             let comment = self.code[node.byte_range()].iter_mut();
             comment.filter(|byte| **byte != b'\n').for_each(|byte| *byte = b' ');
+            self.commented[node.start_position().row..=node.end_position().row].fill(true);
             return false;
         }
         if node.kind() == "attribute_item" {
@@ -397,7 +208,9 @@ impl<'a> Outline<'a> {
             let (at, line) = (self.functions.len(), node.start_position().row + 1);
             own(&mut self.owners, node, Owner::Function(at));
             self.around.push((depth, Around::Function(at)));
-            self.functions.push(Function { name, line, lines: 0, complexity: 0 });
+            let end = node.end_position().row + 1;
+            self.functions.push(Function { name, line, end, ..Function::default() });
+            self.ranges.push(node.byte_range());
             self.ways.push(1);
         }
     }
@@ -413,6 +226,35 @@ impl<'a> Outline<'a> {
         let is_exhaustive = self.syntax.exhaustive.contains(&node.kind());
         self.ways[at] += isize::from(decides) - isize::from(is_exhaustive);
     }
+
+    /// Gives each function its complexities.
+    fn add_up(&mut self, costs: &[Cost]) {
+        for (function, ways) in self.functions.iter_mut().zip(&self.ways) {
+            function.complexity = (*ways).max(1) as usize;
+        }
+        for cost in costs {
+            // They are in the order they begin, so the innermost one is the last.
+            if let Some(at) = self.ranges.iter().rposition(|range| range.contains(&cost.at)) {
+                self.functions[at].cognitive += cost.points;
+            }
+        }
+    }
+
+    /// Without tests, and where a comment says why.
+    fn ignored(&self, root: syntax::Node) -> Vec<Spot> {
+        let is_explained = |(first, last): (usize, usize)| {
+            self.commented[first.saturating_sub(1)..=last].iter().any(|has_comment| *has_comment)
+        };
+        let nodes = ignored(root, self.syntax.checks).into_iter();
+        let nodes = nodes.filter(|node| {
+            let rows = node.rows();
+            !matches!(self.owners[rows.0], Owner::Test) && !is_explained(rows)
+        });
+        let spot = |node: syntax::Node| Spot { line: node.rows().0 + 1, text: one_line(node.text()) };
+        let mut spots: Vec<Spot> = nodes.map(spot).collect();
+        spots.dedup_by_key(|spot| spot.line);
+        spots
+    }
 }
 
 /// Notes what the lines of `node` belong to. What is inside comes later and takes its lines from it.
@@ -420,17 +262,30 @@ fn own(owners: &mut [Owner], node: Node, owner: Owner) {
     owners[node.start_position().row..=node.end_position().row].fill(owner);
 }
 
+/// The beginning of some code, on one line.
+fn one_line(code: &str) -> String {
+    const LONGEST: usize = 100;
+    let line = code.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(LONGEST) {
+        Some((end, _)) => format!("{}…", &line[..end]),
+        None => line,
+    }
+}
+
 fn count(code: &[u8], owners: &[Owner], file: &mut File) {
-    let lines = code.split(|byte| *byte == b'\n').zip(owners);
-    for (_, owner) in lines.filter(|(line, _)| !line.trim_ascii().is_empty()) {
-        match owner {
-            Owner::Test => file.tests += 1,
-            Owner::File => file.lines += 1,
-            Owner::Function(at) => {
-                file.lines += 1;
-                file.functions[*at].lines += 1;
-            }
+    let lines = code.split(|byte| *byte == b'\n').zip(owners).enumerate();
+    for (row, (line, owner)) in lines.filter(|(_, (line, _))| !line.trim_ascii().is_empty()) {
+        if let Owner::Test = owner {
+            file.tests += 1;
+            continue;
         }
+        if let Owner::Function(at) = owner {
+            file.functions[*at].lines += 1;
+        }
+        file.lines += 1;
+        let line = String::from_utf8_lossy(line);
+        let text = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        file.code.push(Spot { line: row + 1, text });
     }
     // One that shares its only line with the next.
     file.functions.iter_mut().for_each(|function| function.lines = function.lines.max(1));
@@ -490,14 +345,25 @@ fn is_docstring(node: Node) -> bool {
 mod tests {
     use super::*;
 
-    /// The functions, and the lines of code and tests.
+    /// The functions without their end and cognitive complexity, and the lines of code and tests.
     fn outline(path: &str, text: &str) -> (Vec<Function>, usize, usize) {
         let file = read(path, text).unwrap().unwrap();
-        (file.functions, file.lines, file.tests)
+        let functions = file.functions.into_iter().map(|f| function(&f.name, f.line, f.lines, f.complexity));
+        (functions.collect(), file.lines, file.tests)
     }
 
     fn function(name: &str, line: usize, lines: usize, complexity: usize) -> Function {
-        Function { name: name.into(), line, lines, complexity }
+        Function { name: name.into(), line, lines, complexity, ..Function::default() }
+    }
+
+    /// Cognitive complexity of each function.
+    fn cognitive(path: &str, text: &str) -> Vec<usize> {
+        read(path, text).unwrap().unwrap().functions.iter().map(|function| function.cognitive).collect()
+    }
+
+    /// Lines where an error is ignored.
+    fn ignored(path: &str, text: &str) -> Vec<usize> {
+        read(path, text).unwrap().unwrap().ignored.unwrap().iter().map(|spot| spot.line).collect()
     }
 
     #[test]
@@ -595,28 +461,75 @@ mod tests {
     }
 
     #[test]
-    fn tests_are_told_by_their_path_and_foreign_code_is_left_out() {
-        for path in [
-            "crates/core/tests/traces.rs",
-            "src/tests.rs",
-            "a_test.go",
-            "test_a.py",
-            "src/a.test.ts",
-            "a.spec.js",
-            "AppTests/Model.swift",
-            "ModelTests.swift",
-            "conftest.py",
-        ] {
-            assert!(is_code(path) && is_test(path), "{path}");
-        }
-        for path in ["src/latest.rs", "src/contest.py", "attest/a.go", "src/testing.rs"] {
-            assert!(is_code(path) && !is_test(path), "{path}");
-        }
-        for path in ["README.md", "Makefile", ".hidden/a.rs", "web/node_modules/a.js", "a.min.js", "rs"] {
-            assert!(!is_code(path), "{path}");
-        }
+    fn tests_and_code_that_a_program_wrote_are_left_out() {
         assert_eq!(outline("a_test.go", "package a\n\nfunc TestA() {}\n"), (Vec::new(), 0, 2));
         assert!(read("a.pb.go", "// Code generated by protoc. DO NOT EDIT.\npackage a\n").unwrap().is_none());
+    }
+
+    #[test]
+    fn branches_inside_of_others_are_harder_to_follow() {
+        // The first example of SonarSource's paper, and the second: a switch counts once.
+        let go = "package a\nfunc sum(max int) int {\n\ttotal := 0\nOUT:\n\tfor i := 1; i <= max; i++ {\n\t\tfor j := 2; j < i; j++ {\n\t\t\t\
+                  if i%j == 0 {\n\t\t\t\tcontinue OUT\n\t\t\t}\n\t\t}\n\t\ttotal += i\n\t}\n\treturn total\n}\n\
+                  func words(n int) string {\n\tswitch n {\n\tcase 1:\n\t\treturn \"one\"\n\tcase 2:\n\t\treturn \"a couple\"\n\tdefault:\n\t\t\
+                  return \"lots\"\n\t}\n}\nfunc f(a, b, c, d bool) {\n\tif a && b && c || d {\n\t}\n}\n";
+        assert_eq!(cognitive("a.go", go), [7, 1, 3]);
+        // `else` and `elif` cost one, but an `if` inside of `else` two.
+        let python = "def f(a, b):\n    if a:\n        pass\n    elif b:\n        pass\n    else:\n        if a:\n            pass\n";
+        assert_eq!(cognitive("a.py", python), [5]);
+        let rust = "fn f(a: Option<u8>) -> u8 {\n    let Some(a) = a else { return 0 };\n    match a {\n        1 if a > 0 => 1,\n        _ => 3,\n    }\n}\n\
+                    fn g() {\n    if a { } else if b { } else { if c {} }\n    x.map(|x| if x { 1 } else { 2 });\n    'a: loop { break 'a }\n}\n";
+        assert_eq!(cognitive("a.rs", rust), [2, 1 + 1 + 1 + 2 + 2 + 1 + 2]);
+        let script =
+            "function f() {\n  try { a() } catch (e) { if (a) {} }\n  return a ? (b ? 1 : 2) : 3;\n}\n";
+        assert_eq!(cognitive("a.ts", script), [1 + 2 + 1 + 2]);
+    }
+
+    #[test]
+    fn swift_and_shell_are_followed_like_the_others() {
+        let swift = "func f() {\n  if a && b || c { x() } else if let q = q { y() } else { if d { z() } }\n  guard let b = c else { return }\n  \
+                     do { try g() } catch { if a { } }\n  switch a { case 1: x()\n default: y() }\n  let t = a ? 1 : 2\n  l.map { x in if x { y() } }\n}\n";
+        // The first line has `if`, two runs, `else if`, `else` and the `if` in there.
+        assert_eq!(cognitive("a.swift", swift), [(1 + 2 + 1 + 1 + 2) + 1 + (1 + 2) + 1 + 1 + 2]);
+        let shell = "go() {\n  if a && b; then x; elif y; then z; else w; fi\n  for i in 1 2; do\n    while a; do x; done\n  done\n  \
+                     case $a in 1) x;; *) y;; esac\n  [ a ] && b\n}\n";
+        assert_eq!(cognitive("a.sh", shell), [(1 + 1 + 1 + 1) + (1 + 2) + 1 + 1]);
+    }
+
+    #[test]
+    fn a_function_takes_the_points_inside_of_it_but_not_those_of_a_named_one_in_there() {
+        let text = "fn a() {\n    fn b() { if x {} }\n    if y {}\n}\n#[cfg(test)]\nmod tests { fn t() { if z {} } }\n";
+        let functions = read("a.rs", text).unwrap().unwrap().functions;
+        let functions: Vec<_> = functions.iter().map(|f| (&*f.name, f.line, f.end, f.cognitive)).collect();
+        assert_eq!(functions, [("a", 1, 4, 1), ("b", 2, 2, 2)]);
+    }
+
+    #[test]
+    fn errors_that_nobody_hears_of_are_found() {
+        let go = "package a\nfunc f() {\n\t_ = g()\n\tb, _ := os.ReadFile(p)\n\tn, _ := count()\n\t_ = file.Close()\n\tif err != nil {\n\t\treturn nil\n\t}\n\t\
+                  if err := g(); err != nil {\n\t\treturn err\n\t}\n\t// Not important.\n\t_ = g()\n}\n";
+        assert_eq!(ignored("a.go", go), [3, 4, 7]);
+        let python = "try:\n    f()\nexcept Exception:\n    pass\ntry:\n    f()\nexcept KeyError:\n    pass\ntry:\n    f()\nexcept:\n    raise\n";
+        assert_eq!(ignored("a.py", python), [3]);
+        let rust = "fn f() {\n    let _ = g();\n    let _ = tx.send(1);\n    g().ok();\n    if let Ok(x) = g() { h(x); }\n    \
+                    match g() { Ok(_) => h(), Err(_) => {} }\n    let Ok(x) = g() else { return Err(e) };\n}\n\
+                    #[test]\nfn t() { let _ = g(); }\n";
+        assert_eq!(ignored("a.rs", rust), [2, 4, 5, 6]);
+        let script = "try { f() } catch {}\ng().catch(() => {});\ntry { f() } catch (e) { log(e) }\n";
+        assert_eq!(ignored("a.ts", script), [1, 2]);
+        assert_eq!(read("a.sh", "a || true\n").unwrap().unwrap().ignored, None);
+        let go = "package a\nfunc f() {\n\tif err != nil {\n\t\treturn nil\n\t}\n}\n";
+        let text = |go: &str| read("a.go", go).unwrap().unwrap().ignored.unwrap().remove(0).text;
+        assert_eq!(text(go), "if err != nil { return nil }");
+        let long = text(&go.replace("return nil", &format!("return \"{}\"", "ü".repeat(200))));
+        assert!(long.chars().count() == 101 && long.ends_with("ü…"), "{long}");
+    }
+
+    #[test]
+    fn lines_of_code_are_kept_without_comments_and_indentation() {
+        let file = read("a.rs", "// About\nfn a() {\n    b(1,   2); // why\n}\n").unwrap().unwrap();
+        let code: Vec<_> = file.code.iter().map(|spot| (spot.line, &*spot.text)).collect();
+        assert_eq!(code, [(2, "fn a() {"), (3, "b(1, 2);"), (4, "}")]);
     }
 
     #[test]
@@ -626,5 +539,7 @@ mod tests {
         assert_eq!(outline("a.rs", "fn a() {}\nfn b( {{{ ä\n").0[0], function("a", 1, 1, 1));
         let deep = format!("fn a() {{ {}1{} }}", "(".repeat(20_000), ")".repeat(20_000));
         assert_eq!(outline("a.rs", &deep).0, [function("a", 1, 1, 1)]);
+        let deep = format!("fn a() {{ if {} {{}} }}", vec!["a"; 20_000].join(" && "));
+        assert_eq!(cognitive("a.rs", &deep), [2]);
     }
 }

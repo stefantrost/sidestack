@@ -5,7 +5,9 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 
 use super::count;
-use crate::insights::{BULK, CHANGES, COMPLEXITIES, Coupled, History, Insights, LONG, Rewritten, Step};
+use crate::insights::{
+    BULK, CHANGES, COGNITIVE, COMPLEXITIES, Coupled, History, Insights, LONG, Rewritten, Step,
+};
 
 pub fn size(read: &Insights) -> String {
     let tests = match read.tests {
@@ -27,6 +29,34 @@ pub fn complexity(read: &Insights) -> String {
     match share_above(&read.complexities) {
         Some(share) => format!("{share} is in complex ones, with a complexity above {limit}."),
         None => format!("No function has a complexity above {limit}."),
+    }
+}
+
+pub fn cognitive(read: &Insights) -> String {
+    let limit = COGNITIVE[1];
+    match share_above(&read.cognitive) {
+        Some(share) => {
+            format!("{share} is in ones that are hard to follow, with a cognitive complexity above {limit}.")
+        }
+        None => format!("No function has a cognitive complexity above {limit}."),
+    }
+}
+
+pub fn copies(read: &Insights) -> String {
+    let share = percent(read.copied, read.lines).unwrap_or_default();
+    match read.copies.len() {
+        0 => "No code is there more than once.".into(),
+        1 => format!("1 piece of code is there more than once, {share} of all lines."),
+        n => format!("{} pieces of code are there more than once, {share} of all lines.", number(n)),
+    }
+}
+
+pub fn ignored(read: &Insights) -> String {
+    match read.ignored.as_ref().map(Vec::len) {
+        None => "This can't be told for the languages here.".into(),
+        Some(0) => "No error is ignored without a word.".into(),
+        Some(1) => "1 place goes on after an error without a word.".into(),
+        Some(n) => format!("{} places go on after an error without a word.", number(n)),
     }
 }
 
@@ -67,7 +97,7 @@ pub fn period(history: &History) -> String {
 
 pub fn hotspots(history: &History) -> String {
     match &history.hotspots[..] {
-        [] => format!("No long function is in a file that changed {CHANGES} times or more."),
+        [] => "No function that takes work to follow was changed more than once.".into(),
         [(worst, _), ..] => {
             format!("Making {} in {} simpler would help most.", worst.function.name, split(&worst.path).1)
         }

@@ -5,24 +5,27 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::io::ErrorKind;
 use std::sync::LazyLock;
-use std::{fs, io};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{fs, io, thread};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
 use jiff::civil::{Date, Weekday};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ToSpan};
 use regex::Regex;
 
-use crate::code;
+use crate::docs::is_noise;
 use crate::facts::Facts;
 use crate::git::{self, Commit, Fate, Touched};
 
-pub use crate::code::{File, Function};
+pub use code_metrics::{File, Function, Spot};
 
 /// The most lines of a function in each class but the last, as the Software Improvement Group has them.
 pub const LENGTHS: [usize; 3] = [15, 30, 60];
 /// The same for its cyclomatic complexity.
 pub const COMPLEXITIES: [usize; 3] = [5, 10, 25];
+/// The same for its cognitive complexity. SonarQube allows 15, and 25 in languages like C.
+pub const COGNITIVE: [usize; 3] = [5, 15, 25];
 /// A function with more lines than that is long.
 pub const LONG: usize = LENGTHS[1];
 /// The most lines and the highest complexity that pass the [`gate`].
@@ -55,9 +58,17 @@ pub struct Insights {
     /// How much code is in functions of each class of [`LENGTHS`], in lines.
     pub lengths: [usize; 4],
     pub complexities: [usize; 4],
-    /// The [`MOST`] longest and most complex functions, the worst first.
+    pub cognitive: [usize; 4],
+    /// The [`MOST`] longest and most complex functions, and those hardest to follow, the worst first.
     pub longest: Vec<Place>,
     pub most_complex: Vec<Place>,
+    pub hardest: Vec<Place>,
+    /// Lines of code that are somewhere else as well.
+    pub copied: usize,
+    /// Those that take the most lines first.
+    pub copies: Vec<Copied>,
+    /// Where an error is ignored, with the file. `None` when that isn't known for any of the languages.
+    pub ignored: Option<Vec<(String, Spot)>>,
     /// `None` without commits.
     pub history: Option<History>,
 }
@@ -77,6 +88,15 @@ pub struct Place {
     pub function: Function,
 }
 
+/// Lines of code that are the same in several places.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Copied {
+    /// In one of them.
+    pub lines: usize,
+    /// The file and the first line of each.
+    pub places: Vec<(String, usize)>,
+}
+
 /// What the commits of the last year say about the files that are there now, without tests.
 #[derive(Debug, Clone)]
 pub struct History {
@@ -84,7 +104,8 @@ pub struct History {
     pub to: Timestamp,
     /// Those that change code and aren't [`BULK`].
     pub commits: usize,
-    /// The [`MOST`] worst long functions in files that change often, with the number of those changes.
+    /// The [`MOST`] worst functions that are hard to follow and were changed again and again, with how often that
+    /// was since they were written.
     pub hotspots: Vec<(Place, usize)>,
     /// Files that change often, those rewritten most for their size first.
     pub rewritten: Vec<Rewritten>,
@@ -137,6 +158,10 @@ impl Coupled {
 #[derive(Debug, Clone)]
 pub struct Single {
     pub file: File,
+    /// How often each of its functions was changed since it was written.
+    pub changes: Vec<usize>,
+    /// Those with a place in this file.
+    pub copies: Vec<Copied>,
     /// `None` for tests, and when no commit of the last year changed it.
     pub past: Option<Past>,
 }
@@ -173,16 +198,17 @@ pub struct Span {
 
 /// Reads all code of the project, so it takes a moment.
 pub fn read(facts: &Facts, zone: &TimeZone) -> Result<Insights> {
-    let files = files(facts)?;
+    let Sources { files, changes, by_function } = sources(facts)?;
     let mut insights = measure(&files);
-    insights.history = history(&files, changes(facts)?, zone);
+    insights.history = history(&files, changes, &by_function, zone);
     Ok(insights)
 }
 
 /// Reads all code too, because other files may change together with this one. `None` when there is no code
 /// at `path`, which is relative to the project.
 pub fn read_file(facts: &Facts, path: &str) -> Result<Option<Single>> {
-    Ok(single(&files(facts)?, path, changes(facts)?))
+    let Sources { files, changes, by_function } = sources(facts)?;
+    Ok(single(&files, path, changes, &by_function))
 }
 
 /// Whether the functions of a project are small enough.
@@ -206,29 +232,81 @@ pub fn gate(facts: &Facts) -> Result<Gate> {
     Ok(Gate { functions: all.count(), over })
 }
 
-/// What each commit of the last year changed, newest first.
-fn changes(facts: &Facts) -> Result<Vec<(Commit, Vec<Touched>)>> {
-    let Some(latest) = facts.git.as_ref().and_then(|git| git.commits.first()) else { return Ok(Vec::new()) };
-    git::changes(&facts.project.path, Timestamp::from_second(latest.time.as_second() - SECONDS)?)
+/// What the insights come from.
+struct Sources {
+    files: Vec<File>,
+    /// What each commit of the last year changed, newest first.
+    changes: Vec<(Commit, Vec<Touched>)>,
+    /// How often each function was changed in that time, by file and in its order.
+    by_function: Vec<Vec<usize>>,
 }
 
+/// Reads the code and the history at the same time.
+fn sources(facts: &Facts) -> Result<Sources> {
+    let Some(since) = since(facts)? else {
+        let files = files(facts)?;
+        let by_function = code_metrics::changes(&files, "", "", BULK);
+        return Ok(Sources { files, changes: Vec::new(), by_function });
+    };
+    let dir = &facts.project.path;
+    thread::scope(|scope| {
+        let changes = scope.spawn(|| git::changes(dir, since));
+        let patches = scope.spawn(|| git::patches(dir, since));
+        let files = files(facts)?;
+        let crashed = |_| anyhow!("reading the history crashed");
+        let (uncommitted, committed) = patches.join().map_err(crashed)??;
+        let by_function = code_metrics::changes(&files, &uncommitted, &committed, BULK);
+        Ok(Sources { files, changes: changes.join().map_err(crashed)??, by_function })
+    })
+}
+
+/// From when on the history counts. `None` without commits.
+fn since(facts: &Facts) -> Result<Option<Timestamp>> {
+    let latest = facts.git.as_ref().and_then(|git| git.commits.first());
+    let since = latest.map(|latest| Timestamp::from_second(latest.time.as_second() - SECONDS));
+    Ok(since.transpose()?)
+}
+
+/// Whether a file with this path has code that is the project's own.
+fn is_code(path: &str) -> bool {
+    code_metrics::is_code(path) && !path.split('/').any(is_noise)
+}
+
+/// The files with code, in the order git lists them.
 fn files(facts: &Facts) -> Result<Vec<File>> {
-    let mut files = Vec::new();
-    for path in facts.files()? {
-        // One with control characters can't be opened from here: see `docs::file`.
-        let Some(name) = path.to_str().filter(|name| code::is_code(name) && !name.contains(char::is_control))
-        else {
-            continue;
-        };
-        let text = match text(&facts.project.path.join(&path)) {
-            Ok(text) => text,
-            // It was deleted just now, or it isn't text.
-            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => continue,
-            Err(e) => return Err(e).with_context(|| format!("can't read {name}")),
-        };
-        files.extend(text.map(|text| code::read(name, &text)).transpose()?.flatten());
+    let paths = facts.files()?;
+    // One with control characters can't be opened from here: see `docs::file`.
+    let names = paths.iter().filter_map(|path| path.to_str());
+    let names: Vec<&str> = names.filter(|name| is_code(name) && !name.contains(char::is_control)).collect();
+    let next = AtomicUsize::new(0);
+    // Each thread takes the next one, because some files take much longer than others.
+    let work = || -> Result<Vec<(usize, File)>> {
+        let mut files = Vec::new();
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some(name) = names.get(at) else { return Ok(files) };
+            files.extend(read_code(facts, name)?.map(|file| (at, file)));
+        }
+    };
+    let mut files = thread::scope(|scope| {
+        let count = thread::available_parallelism().map_or(1, usize::from).min(names.len());
+        let readers: Vec<_> = (0..count).map(|_| scope.spawn(work)).collect();
+        let files = readers.into_iter().map(|r| r.join().map_err(|_| anyhow!("reading the code crashed"))?);
+        files.collect::<Result<Vec<_>>>()
+    })?
+    .concat();
+    files.sort_by_key(|(at, _)| *at);
+    Ok(files.into_iter().map(|(_, file)| file).collect())
+}
+
+/// `None` when there is nothing to measure.
+fn read_code(facts: &Facts, name: &str) -> Result<Option<File>> {
+    match text(&facts.project.path.join(name)) {
+        Ok(text) => Ok(text.map(|text| code_metrics::read(name, &text)).transpose()?.flatten()),
+        // It was deleted just now, or it isn't text.
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidData) => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("can't read {name}")),
     }
-    Ok(files)
 }
 
 /// `None` for a file that is too large.
@@ -247,6 +325,7 @@ fn measure(files: &[File]) -> Insights {
         for function in &file.functions {
             insights.lengths[class(function.lines, LENGTHS)] += function.lines;
             insights.complexities[class(function.complexity, COMPLEXITIES)] += function.lines;
+            insights.cognitive[class(function.cognitive, COGNITIVE)] += function.lines;
         }
     }
     insights.languages = languages.into_values().filter(|language| language.lines > 0).collect();
@@ -255,11 +334,30 @@ fn measure(files: &[File]) -> Insights {
     insights.largest = most(sizes).into_iter().map(|(file, lines)| (file.path.clone(), lines)).collect();
     let places = |size: fn(&Function) -> usize| {
         let all = files.iter().flat_map(|file| file.functions.iter().map(move |f| ((file, f), size(f))));
-        most(all).into_iter().map(|((file, function), _)| place(file, function)).collect()
+        most(all.filter(|(_, size)| *size > 0))
+            .into_iter()
+            .map(|((file, function), _)| place(file, function))
+            .collect()
     };
     insights.longest = places(|function| function.lines);
     insights.most_complex = places(|function| function.complexity);
+    insights.hardest = places(|function| function.cognitive);
+    (insights.copied, insights.copies) = copies(files);
+    let ignored = files.iter().filter_map(|file| Some((file, file.ignored.as_ref()?)));
+    for (file, spots) in ignored {
+        let spots = spots.iter().map(|spot| (file.path.clone(), spot.clone()));
+        insights.ignored.get_or_insert_default().extend(spots);
+    }
     insights
+}
+
+fn copies(files: &[File]) -> (usize, Vec<Copied>) {
+    let (copied, copies) = code_metrics::copies(files);
+    let named = |copy: code_metrics::Copied| {
+        let places = copy.places.into_iter().map(|(file, line)| (files[file].path.clone(), line));
+        Copied { lines: copy.lines, places: places.collect() }
+    };
+    (copied, copies.into_iter().map(named).collect())
 }
 
 fn place(file: &File, function: &Function) -> Place {
@@ -285,8 +383,13 @@ struct Work {
     files: Vec<(usize, u32, u32)>,
 }
 
-/// `None` when no commit changed code.
-fn history(files: &[File], changes: Vec<(Commit, Vec<Touched>)>, zone: &TimeZone) -> Option<History> {
+/// `None` when no commit changed code. `by_function` is what [`function_changes`] returns.
+fn history(
+    files: &[File],
+    changes: Vec<(Commit, Vec<Touched>)>,
+    by_function: &[Vec<usize>],
+    zone: &TimeZone,
+) -> Option<History> {
     let (names, work) = follow(changes);
     let newest = work.iter().map(|work| work.commit.authored).max()?;
     let oldest = work.iter().map(|work| work.commit.authored).min()?;
@@ -298,7 +401,7 @@ fn history(files: &[File], changes: Vec<(Commit, Vec<Touched>)>, zone: &TimeZone
         from: oldest,
         to: newest,
         commits: work.len(),
-        hotspots: tally.hotspots(),
+        hotspots: hotspots(files, by_function),
         rewritten: tally.rewritten(),
         fixes: work.iter().filter(|work| is_fix(&work.commit.subject)).count(),
         coupled: tally.coupled(),
@@ -308,8 +411,25 @@ fn history(files: &[File], changes: Vec<(Commit, Vec<Touched>)>, zone: &TimeZone
     })
 }
 
-fn single(files: &[File], path: &str, changes: Vec<(Commit, Vec<Touched>)>) -> Option<Single> {
-    let file = files.iter().find(|file| file.path == path)?;
+/// See [`History::hotspots`].
+fn hotspots(files: &[File], by_function: &[Vec<usize>]) -> Vec<(Place, usize)> {
+    let all = files.iter().zip(by_function);
+    let all = all.flat_map(|(file, changes)| file.functions.iter().zip(changes).map(move |of| (file, of)));
+    let hot = all.filter(|(_, (function, changes))| function.cognitive > COGNITIVE[0] && **changes > 1);
+    let worst = most(
+        hot.map(|(file, (function, changes))| ((file, function, *changes), function.cognitive * changes)),
+    );
+    worst.into_iter().map(|((file, function, changes), _)| (place(file, function), changes)).collect()
+}
+
+fn single(
+    files: &[File],
+    path: &str,
+    changes: Vec<(Commit, Vec<Touched>)>,
+    by_function: &[Vec<usize>],
+) -> Option<Single> {
+    let at = files.iter().position(|file| file.path == path)?;
+    let file = &files[at];
     let (names, work) = follow(changes);
     let mut tally = Tally::new(files, &names, &work);
     let number = tally.there.iter().position(|there| there.is_some_and(|there| there.path == path));
@@ -319,7 +439,9 @@ fn single(files: &[File], path: &str, changes: Vec<(Commit, Vec<Touched>)>) -> O
         let fixes = std::mem::take(&mut tally.fixes[number]);
         Past { churn: tally.churn(number, file), fixes, coupled }
     });
-    Some(Single { file: file.clone(), past })
+    let mut copies = copies(files).1;
+    copies.retain(|copy| copy.places.iter().any(|(place, _)| place == path));
+    Some(Single { file: file.clone(), changes: by_function[at].clone(), copies, past })
 }
 
 /// What the commits did to each file, by its number.
@@ -367,17 +489,6 @@ impl<'a> Tally<'a> {
     fn often(&self) -> impl Iterator<Item = (usize, &'a File)> {
         let there = self.there.iter().enumerate().filter_map(|(i, file)| Some((i, (*file)?)));
         there.filter(|(i, _)| self.changes[*i] >= CHANGES)
-    }
-
-    /// See [`History::hotspots`].
-    fn hotspots(&self) -> Vec<(Place, usize)> {
-        let all = self.often().flat_map(|(i, file)| {
-            let changes = self.changes[i];
-            let long = file.functions.iter().filter(|function| function.lines > LONG);
-            long.map(move |function| ((file, function, changes), function.lines * changes))
-        });
-        let worst = most(all).into_iter();
-        worst.map(|((file, function, changes), _)| (place(file, function), changes)).collect()
     }
 
     fn churn(&self, number: usize, file: &File) -> Rewritten {
@@ -433,7 +544,7 @@ fn follow(changes: Vec<(Commit, Vec<Touched>)>) -> (Vec<String>, Vec<Work>) {
     let mut made: HashMap<String, String> = HashMap::new();
     let mut work = Vec::new();
     for (commit, mut touched) in changes {
-        touched.retain(|file| code::is_code(&file.path));
+        touched.retain(|file| is_code(&file.path));
         let is_bulk = touched.len() > BULK;
         let mut files = Vec::new();
         let mut moved = Vec::new();
@@ -450,7 +561,7 @@ fn follow(changes: Vec<(Commit, Vec<Touched>)>) -> (Vec<String>, Vec<Work>) {
                 names.push(path.clone());
                 names.len() - 1
             });
-            if !code::is_test(&path) {
+            if !code_metrics::is_test(&path) {
                 files.push((number, added, removed));
             }
             moved.extend(from.map(|from| (path, from, number)));
@@ -573,22 +684,30 @@ mod tests {
     }
 
     fn file(path: &str, functions: &[usize]) -> File {
-        let function =
-            |&lines: &usize| Function { name: format!("f{lines}"), line: 1, lines, complexity: lines / 10 };
+        let function = |&lines: &usize| {
+            let (name, complexity) = (format!("f{lines}"), lines / 10);
+            Function { name, line: 1, end: 1, lines, complexity, cognitive: complexity / 2 }
+        };
         File {
             path: path.into(),
             language: "Rust",
             is_parsed: true,
             length: 125,
             lines: 100,
-            tests: 0,
             functions: functions.iter().map(function).collect(),
+            ..File::default()
         }
     }
 
     fn read(files: &[File], mut newest_first: Vec<(Commit, Vec<Touched>)>) -> Option<History> {
         newest_first.sort_by_key(|(commit, _)| Reverse(commit.authored));
-        history(files, newest_first, &TimeZone::UTC)
+        history(files, newest_first, &[], &TimeZone::UTC)
+    }
+
+    /// A file by its path. No function was changed.
+    fn one(files: &[File], path: &str, newest_first: Vec<(Commit, Vec<Touched>)>) -> Option<Single> {
+        let by_function: Vec<_> = files.iter().map(|file| vec![0; file.functions.len()]).collect();
+        single(files, path, newest_first, &by_function)
     }
 
     #[test]
@@ -602,30 +721,38 @@ mod tests {
         assert_eq!(insights.largest, [("a.rs".into(), 100), ("b.sh".into(), 7)]);
         assert_eq!(insights.lengths, [15, 16, 0, 361]);
         assert_eq!(insights.complexities, [15 + 16, 61, 0, 300]);
-        assert_eq!(insights.longest[0].function.name, "f300");
-        assert!(insights.history.is_none());
+        assert_eq!(insights.cognitive, [15 + 16 + 61, 300, 0, 0]);
+        assert_eq!((&*insights.longest[0].function.name, insights.hardest.len()), ("f300", 2));
+        assert!(insights.history.is_none() && insights.ignored.is_none());
     }
 
     #[test]
-    fn a_hotspot_is_a_long_function_in_a_file_that_changes_often() {
-        let files = [file("often.rs", &[30, 31, 40]), file("long.rs", &[90]), file("rare.rs", &[500])];
-        let work = (0..10).map(|day| {
-            let all = [("often.rs", 1, 0), ("long.rs", 1, 0), ("rare.rs", 1, 0)];
-            commit(
-                day,
-                "Work",
-                if day < 4 {
-                    &all
-                } else if day < 6 {
-                    &all[..2]
-                } else {
-                    &all[..1]
-                },
-            )
-        });
-        let history = read(&files, work.collect()).unwrap();
-        let hot: Vec<_> = history.hotspots.iter().map(|(p, n)| (&*p.path, &*p.function.name, *n)).collect();
-        assert_eq!(hot, [("long.rs", "f90", 6), ("often.rs", "f40", 10), ("often.rs", "f31", 10)]);
+    fn copies_and_ignored_errors_name_their_files() {
+        let code =
+            |from: usize| (0..6).map(move |i| Spot { line: from + i, text: format!("a{i}") }).collect();
+        let error = Spot { line: 7, text: "let _ = a();".into() };
+        let a = File { code: code(1), ignored: Some(vec![]), ..file("a.rs", &[]) };
+        let b = File { code: code(3), ignored: Some(vec![error.clone()]), ..file("b.rs", &[]) };
+        let files = [a, b, file("c.sh", &[])];
+        let insights = measure(&files);
+        let copy = Copied { lines: 6, places: vec![("a.rs".into(), 1), ("b.rs".into(), 3)] };
+        assert_eq!((insights.copied, &insights.copies), (12, &vec![copy.clone()]));
+        assert_eq!(insights.ignored, Some(vec![("b.rs".into(), error)]));
+        assert_eq!(one(&files, "b.rs", vec![]).unwrap().copies, [copy]);
+        assert_eq!(one(&files, "c.sh", vec![]).unwrap().copies, []);
+    }
+
+    #[test]
+    fn a_hotspot_is_hard_to_follow_and_was_changed_again_and_again() {
+        // Their cognitive complexity is 5, 6 and 50.
+        let files = [file("a.rs", &[100, 120]), file("b.rs", &[1000])];
+        let hot = |changes: [&[usize]; 2]| {
+            let hot = hotspots(&files, &changes.map(<[usize]>::to_vec));
+            hot.into_iter().map(|(place, changes)| (place.function.name, changes)).collect::<Vec<_>>()
+        };
+        assert_eq!(hot([&[90, 20], &[2]]), [("f120".into(), 20), ("f1000".into(), 2)]);
+        assert_eq!(hot([&[90, 2], &[1]]), [("f120".into(), 2)]);
+        assert_eq!(hotspots(&files, &[]), []);
     }
 
     #[test]
@@ -661,7 +788,7 @@ mod tests {
         let fixed: Vec<_> = history.fixed.iter().map(|(p, f)| (&**p, &*f[0].hash, f.len())).collect();
         assert_eq!(fixed, [("src/b.rs", "2", 2)]);
 
-        let one = |path: &str| single(&files, path, work.iter().rev().cloned().collect());
+        let one = |path: &str| one(&files, path, work.iter().rev().cloned().collect());
         let past = one("src/b.rs").unwrap().past.unwrap();
         assert_eq!((past.churn, past.fixes.len()), (expected, 2));
         let past = one("a.rs").unwrap().past.unwrap();
@@ -677,12 +804,12 @@ mod tests {
         work.push(commit(6, "Delete", &[("b.rs", 0, 99)]));
         work.push(commit(7, "Move", &[("a.rs > b.rs", 1, 1)]));
         let history = read(&files, work.clone()).unwrap();
-        assert_eq!((history.hotspots, history.rewritten, history.coupled), (vec![], vec![], vec![]));
+        assert_eq!((history.rewritten, history.coupled), (vec![], vec![]));
         let fixed: Vec<_> = history.fixed.iter().map(|(path, fixes)| (&**path, fixes.len())).collect();
         assert_eq!(fixed, [("c.rs", 6)]);
 
         work.reverse();
-        let past = single(&files, "b.rs", work).unwrap().past.unwrap();
+        let past = one(&files, "b.rs", work).unwrap().past.unwrap();
         assert_eq!((past.churn.changes, past.fixes.len(), past.coupled), (1, 0, vec![]));
     }
 
@@ -698,12 +825,12 @@ mod tests {
                 _ => commit(day, "Work", &[("b.rs", 1, 0), ("c.rs", 1, 0)]),
             })
             .collect();
-        let past = |path: &str| single(&files, path, work.clone()).unwrap().past;
+        let past = |path: &str| one(&files, path, work.clone()).unwrap().past;
         let pairs = |path: &str| past(path).unwrap().coupled.into_iter().map(|p| p.paths).collect::<Vec<_>>();
         assert_eq!(pairs("a.rs"), [["a.rs", "b.rs"]]);
         assert_eq!(pairs("b.rs").len(), 2);
         assert!(past("tests/a.rs").is_none());
-        assert!(single(&files, "a.rs", Vec::new()).unwrap().past.is_none(), "without git");
+        assert!(one(&files, "a.rs", Vec::new()).unwrap().past.is_none(), "without git");
     }
 
     #[test]

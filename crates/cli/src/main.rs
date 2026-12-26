@@ -24,7 +24,8 @@ Usage:
   insights tells where the code of the project in this folder is hard to work on: the
   worst of each list, one list in full, or what there is to know about one file. The path
   can also be the folder of another project. It only counts, and changes nothing.
-  <list> is size, length, complexity, hotspots, churn, fixes, coupling or focus.
+  <list> is size, length, complexity, cognitive, duplicates, errors, hotspots, churn,
+  fixes, coupling or focus.
 
   gate fails when a function of the project in this folder has more than 60 lines or a
   complexity above 10, and names those. It is made for checks before a commit.

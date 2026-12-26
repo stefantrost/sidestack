@@ -124,6 +124,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "code-metrics"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "regex",
+ "tree-sitter",
+ "tree-sitter-bash",
+ "tree-sitter-go",
+ "tree-sitter-python",
+ "tree-sitter-rust",
+ "tree-sitter-swift",
+ "tree-sitter-typescript",
+]
+
+[[package]]
 name = "cookie"
 version = "0.18.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1896,19 +1911,13 @@ name = "sidestack-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "code-metrics",
  "jiff",
  "regex",
  "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
- "tree-sitter",
- "tree-sitter-bash",
- "tree-sitter-go",
- "tree-sitter-python",
- "tree-sitter-rust",
- "tree-sitter-swift",
- "tree-sitter-typescript",
  "ureq",
 ]
 

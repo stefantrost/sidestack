@@ -251,6 +251,16 @@ fn touched<'a>(mut parts: impl Iterator<Item = &'a str>) -> Result<Vec<Touched>>
     Ok(files)
 }
 
+/// What isn't committed, and the commits on HEAD made at `time` or later, as [`code_metrics::changes`] reads them.
+pub fn patches(dir: &Path, time: Timestamp) -> Result<(String, String)> {
+    let since = format!("--since=@{}", time.as_second() - 1);
+    let files: Vec<String> = code_metrics::patterns().collect();
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let patch = |what: &[&str], from: &[&str]| run(dir, &[what, code_metrics::PATCH, from, &files].concat());
+    let uncommitted = patch(code_metrics::UNCOMMITTED, &["HEAD", "--"])?;
+    Ok((uncommitted, patch(code_metrics::COMMITTED, &[&since, "HEAD", "--"])?))
+}
+
 /// Notes the branch of those that aren't merged.
 fn note_branches(dir: &Path, merged: &[String], commits: &mut [Commit]) -> Result<()> {
     let ask = ["log", "--no-merges", "--format=%h %S", "--branches", "--not"];
@@ -478,10 +488,10 @@ fn run_up_to(dir: &Path, args: &[&str], most: usize) -> Result<Option<String>> {
 
 fn command(dir: &Path, args: &[&str]) -> Command {
     let mut git = Command::new("git");
-    // Keep `status` from refreshing the index, and the repository's config from starting a
+    // Keep `status` and `diff` from refreshing the index, and the repository's config from starting a
     // file-watching program.
     git.env("GIT_OPTIONAL_LOCKS", "0")
-        .args(["-c", "core.fsmonitor=false"])
+        .args(["-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"])
         // What the user may have set for their own eyes.
         .args(["-c", "core.quotepath=false", "-c", "log.showSignature=false", "-c", "log.showRoot=true"])
         .args(args)

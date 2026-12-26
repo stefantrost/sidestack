@@ -123,6 +123,13 @@ impl App {
         self.open(Some(format!("nvim -O -- {one} {other}")));
     }
 
+    /// Edits two places side by side, each by its file and line. They can be in the same file.
+    pub fn edit_places(&mut self, places: &[(String, usize); 2]) {
+        let [(one, line), (other, other_line)] = places.each_ref().map(|(path, line)| (quote(path), line));
+        let lines = format!("-c {line} -c 'wincmd l' -c {other_line}");
+        self.open(Some(format!("nvim -O {lines} -- {one} {other}")));
+    }
+
     pub fn open_terminal(&mut self) {
         self.open(None);
     }

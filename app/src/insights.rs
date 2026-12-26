@@ -12,8 +12,8 @@ use sidestack_core::describe::insights::{
 };
 use sidestack_core::git::Commit;
 use sidestack_core::insights::{
-    COMPLEXITIES, Coupled, Function, History, Insights, LENGTHS, Language, MOST, Place, Rewritten, Span,
-    Step, class,
+    COGNITIVE, COMPLEXITIES, Copied, Coupled, Function, History, Insights, LENGTHS, Language, MOST, Place,
+    Rewritten, Span, Step, class,
 };
 
 use crate::state::App;
@@ -94,7 +94,56 @@ fn code(page: &Page, read: &Insights, k: &Kit) -> Vec<El> {
                  “and”. It takes about as many tests to try each of them.";
     let bar = classes(&read.complexities, COMPLEXITIES, "", k);
     parts.push(part("Complexity", &complexity, about, [bar, self::entries("complex", entries, page, k)], k));
+    parts.extend([cognitive(page, read, k), copies(page, read, k), ignored(page, read, k)]);
     parts
+}
+
+fn cognitive(page: &Page, read: &Insights, k: &Kit) -> El {
+    let entries = functions(&read.hardest, |f| f.cognitive, COGNITIVE, k);
+    let about = "How hard a function is to follow. Unlike above, what is inside of other branches and loops counts \
+                 more, and a whole switch counts once.";
+    let bar = classes(&read.cognitive, COGNITIVE, "", k);
+    let list = self::entries("hardest", entries, page, k);
+    part("Cognitive complexity", &words::cognitive(read), about, [bar, list], k)
+}
+
+fn copies(page: &Page, read: &Insights, k: &Kit) -> El {
+    let most = read.copies.iter().map(|copy| copy.lines).max().unwrap_or(0);
+    let entries = read.copies.iter().take(MOST).filter_map(|copy| {
+        let Copied { lines, places } = copy;
+        let [one, other, ..] = &places[..] else { return None };
+        let ((folder, name), (_, other_name)) = (split(&one.0), split(&other.0));
+        let more = if places.len() > 2 { format!(" + {} more", places.len() - 2) } else { String::new() };
+        let both = if one.0 == other.0 { "twice".into() } else { format!("+ {other_name}") };
+        let all: Vec<String> = places.iter().map(|(path, line)| format!("{path}, line {line}")).collect();
+        Some(Entry {
+            name: format!("{name} {both}{more}"),
+            place: folder.into(),
+            value: words::lines(*lines),
+            about: all.join("\n"),
+            open: Open::Places([one.clone(), other.clone()]),
+            ..Entry::file(&one.0, share(*lines, most), k)
+        })
+    });
+    let about = "At least 6 lines that are the same in several places. Imports and brackets don't count. A click \
+                 opens two of them side by side.";
+    let about = if read.copies.is_empty() { "" } else { about };
+    let list = self::entries("copies", entries.collect(), page, k);
+    part("Duplicated code", &words::copies(read), about, [list], k)
+}
+
+fn ignored(page: &Page, read: &Insights, k: &Kit) -> El {
+    let entries = read.ignored.iter().flatten().take(MOST).map(|(path, spot)| Entry {
+        name: format!("{}:{}", split(path).1, spot.line),
+        code: Some(spot.text.clone()),
+        about: format!("{path}, line {}\n{}", spot.line, spot.text),
+        open: Open::Function(path.clone(), spot.line),
+        ..Entry::file(path, 0.0, k)
+    });
+    let about = "Something can go wrong there, and nobody would hear of it. A comment that says why takes a place \
+                 off the list. This knows Rust, Go, Python, TypeScript and JavaScript.";
+    let list = self::entries("ignored", entries.collect(), page, k);
+    part("Ignored errors", &words::ignored(read), about, [list], k)
 }
 
 /// What the commits tell.
@@ -111,23 +160,17 @@ fn work(page: &Page, history: &History, k: &Kit) -> Vec<El> {
 
 fn hotspots(page: &Page, history: &History, k: &Kit) -> El {
     let hotspots = &history.hotspots;
-    let cost = |(place, changes): &(Place, usize)| place.function.lines * changes;
+    let cost = |(place, changes): &(Place, usize)| place.function.cognitive * changes;
     let most = hotspots.first().map_or(0, cost);
     let entries = hotspots.iter().map(|hotspot| {
         let (place, changes) = hotspot;
         let entry = Entry::function(place, share(cost(hotspot), most), k.c.danger.icon);
-        let value = format!("{} × {changes}", number(place.function.lines));
-        let about = format!(
-            "{}\n{}, complexity {}\nIts file changed {}.",
-            entry.about,
-            lines(place.function.lines),
-            place.function.complexity,
-            times(*changes)
-        );
+        let value = format!("{} × {changes}", number(place.function.cognitive));
+        let about = format!("{}\nChanged {} since it was written.", entry.about, times(*changes));
         Entry { value, about, ..entry }
     });
-    let about = "Long functions in files that change often: they are read again and again. The numbers are the \
-                 lines of the function and the changes of its file.";
+    let about = "Functions that are hard to follow and that one has to follow again and again. The numbers are the \
+                 cognitive complexity and how often the function was changed since it was written.";
     let about = if hotspots.is_empty() { "" } else { about };
     let list = self::entries("hotspots", entries.collect(), page, k);
     part("Hotspots", &words::hotspots(history), about, [list], k)
@@ -184,6 +227,7 @@ fn coupled(page: &Page, coupled: &[Coupled], k: &Kit) -> El {
         Entry {
             name: format!("{one_name} + {other_name}"),
             place,
+            code: None,
             value: percent.clone(),
             share: pair.share,
             color: if pair.is_apart() { k.c.warning.icon } else { k.c.icon_muted },
@@ -294,6 +338,8 @@ enum Open {
     /// At this line.
     Function(String, usize),
     Both([String; 2]),
+    /// Each at its line.
+    Places([(String, usize); 2]),
 }
 
 /// A line of a list.
@@ -301,6 +347,8 @@ struct Entry {
     name: String,
     /// Where that is, in a few words.
     place: String,
+    /// Instead of where: what is written there.
+    code: Option<String>,
     value: String,
     /// Length of the bar, up to 1.
     share: f32,
@@ -317,6 +365,7 @@ impl Entry {
         Entry {
             name: name.into(),
             place: folder.into(),
+            code: None,
             value: String::new(),
             share,
             color: k.c.icon_muted,
@@ -331,10 +380,18 @@ impl Entry {
         Entry {
             name: function.name.clone(),
             place: path.clone(),
+            code: None,
             value: String::new(),
             share,
             color,
-            about: format!("{}\n{path}, line {}", function.name, function.line),
+            about: format!(
+                "{}\n{path}, line {}\n{}, complexity {}, cognitive {}",
+                function.name,
+                function.line,
+                lines(function.lines),
+                function.complexity,
+                function.cognitive
+            ),
             chart: None,
             open: Open::Function(path.clone(), function.line),
         }
@@ -346,8 +403,12 @@ impl Entry {
         // In a small window, only the place gives way until there is none left.
         let name = text(self.name.clone()).font(k.ty.body).color(k.c.text_base).truncate();
         let name = name.max_w_full().shrink_by(0.0);
-        // The end of a path says more than its beginning.
-        let place = text(self.place).font(k.ty.small).color(k.c.text_faint).truncate_head();
+        let place = match self.code {
+            Some(code) => text(code).truncate(),
+            // The end of a path says more than its beginning.
+            None => text(self.place).truncate_head(),
+        };
+        let place = place.font(k.ty.small).color(k.c.text_faint);
         let place = place.min_w(0.0).shrink();
         let words = row().grow(1.0).min_w(0.0).items_center().gap(10.0).child(name).child(place);
         let value = text(self.value).font(k.ty.small).color(k.c.text_muted).single_line().shrink_by(0.0);
@@ -373,6 +434,7 @@ impl Entry {
                 Open::File(path) => s.edit_file(path),
                 Open::Function(path, line) => s.edit_line(path, *line),
                 Open::Both(paths) => s.edit_both(paths),
+                Open::Places(places) => s.edit_places(places),
             })
             .child(bar)
             .child(words)
@@ -407,14 +469,8 @@ fn functions(places: &[Place], size: fn(&Function) -> usize, limits: [usize; 3],
     let most = places.first().map_or(0, |place| size(&place.function));
     let entries = places.iter().map(|place| {
         let size = size(&place.function);
-        let entry = Entry::function(place, share(size, most), class_colors(k)[class(size, limits)]);
-        let about = format!(
-            "{}\n{}, complexity {}",
-            entry.about,
-            lines(place.function.lines),
-            place.function.complexity
-        );
-        Entry { value: number(size), about, ..entry }
+        let color = class_colors(k)[class(size, limits)];
+        Entry { value: number(size), ..Entry::function(place, share(size, most), color) }
     });
     entries.collect()
 }
@@ -428,7 +484,7 @@ fn class_colors(k: &Kit) -> [Color; 4] {
 fn classes(classes: &[usize; 4], limits: [usize; 3], what: &str, k: &Kit) -> El {
     let [first, second, third] = limits;
     let names = [
-        format!("1–{first}"),
+        format!("up to {first}"),
         format!("{}–{second}", first + 1),
         format!("{}–{third}", second + 1),
         format!("over {third}"),

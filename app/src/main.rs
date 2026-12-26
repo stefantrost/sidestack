@@ -1074,7 +1074,8 @@ mod tests {
         fs::create_dir_all(alpha.join("it's")).unwrap();
         git(&["init", "-qb", "main"]);
         let change = |mark: &str| {
-            let long = format!("// Doc\nfn long() {{\n{}}}\n", format!("    a({mark});\n").repeat(70));
+            let long = format!("    a({mark});\n").repeat(70);
+            let long = format!("// Doc\nfn long() {{\n    if a {{ if b {{ if c {{\n{long}    }} }} }}\n}}\n");
             let short = |i: usize| format!("fn short{i}() {{ {mark} }}\n");
             fs::write(alpha.join("core/a.rs"), long).unwrap();
             fs::write(alpha.join("it's/b.rs"), (0..7).map(short).collect::<String>()).unwrap();
@@ -1088,7 +1089,7 @@ mod tests {
         window.until("the repository", |s| s.project().is_some_and(|facts| facts.git.is_some()));
         window.click("tab-insights");
         window.until("the code", is_read);
-        assert!(window.shows("79 lines of code, in 2 files.") && window.shows("So far, there is 1."));
+        assert!(window.shows("81 lines of code, in 2 files.") && window.shows("So far, there is 1."));
         assert!(window.rt.find("hotspots-0").is_none());
 
         // The page follows, and stays as it is meanwhile.
@@ -1111,6 +1112,13 @@ mod tests {
         window.click("tab-insights");
         let opened = window.opens("a file", |window| window.scroll_and_click("fixed-0"));
         assert!(opened.1.is_some_and(|command| command.starts_with("nvim -- ")));
+        window.click("tab-insights");
+        fs::copy(alpha.join("it's/b.rs"), alpha.join("core/c.rs")).unwrap();
+        window.rt.state.scan();
+        window.wait("the copy", |w| w.shows("1 piece of code is there more than once, 16 % of all lines."));
+        let opened = window.opens("a copy", |window| window.scroll_and_click("copies-0"));
+        let both = r"nvim -O -c 1 -c 'wincmd l' -c 1 -- 'core/c.rs' 'it'\''s/b.rs'";
+        assert_eq!(opened, (folder(), Some(both.into())));
         window.click("ideas");
         assert_eq!(window.offers("insights"), None);
     }

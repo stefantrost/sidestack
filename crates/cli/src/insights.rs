@@ -8,8 +8,8 @@ use anyhow::{Context, Result, bail};
 use sidestack_core::describe::count;
 use sidestack_core::describe::insights::{self as words, files, lines, number, spell, times};
 use sidestack_core::insights::{
-    COMPLEXITIES, Coupled, Function, Gate, History, Insights, LENGTHS, MAX_COMPLEXITY, MAX_LINES, MOST, Past,
-    Place, Single, class,
+    COGNITIVE, COMPLEXITIES, Copied, Coupled, Function, Gate, History, Insights, LENGTHS, MAX_COMPLEXITY,
+    MAX_LINES, MOST, Past, Place, Single, class,
 };
 use sidestack_core::{Facts, Sidestack, text};
 
@@ -18,7 +18,19 @@ use crate::render::{Style, heading};
 /// Lines of each list before one asks for it.
 const FIRST: usize = 5;
 /// The parts, by the word that asks for one.
-const PARTS: [&str; 8] = ["size", "length", "complexity", "hotspots", "churn", "fixes", "coupling", "focus"];
+const PARTS: [&str; 11] = [
+    "size",
+    "length",
+    "complexity",
+    "cognitive",
+    "duplicates",
+    "errors",
+    "hotspots",
+    "churn",
+    "fixes",
+    "coupling",
+    "focus",
+];
 
 struct Part {
     name: &'static str,
@@ -132,21 +144,23 @@ fn list<'a>(out: &mut String, conclusion: &str, lines: impl IntoIterator<Item = 
 fn code(read: &Insights) -> Vec<Part> {
     let largest = read.largest.iter().map(|(path, count)| format!("{path}, {}", lines(*count)));
     let functions = |places: &[Place]| places.iter().map(place).collect();
+    let errors =
+        read.ignored.iter().flatten().map(|(path, spot)| format!("{path}:{} {}", spot.line, spot.text));
+    let part = |name, conclusion, lines| Part { name, conclusion, lines };
     vec![
-        Part { name: "size", conclusion: words::size(read), lines: largest.collect() },
-        Part { name: "length", conclusion: words::length(read), lines: functions(&read.longest) },
-        Part {
-            name: "complexity",
-            conclusion: words::complexity(read),
-            lines: functions(&read.most_complex),
-        },
+        part("size", words::size(read), largest.collect()),
+        part("length", words::length(read), functions(&read.longest)),
+        part("complexity", words::complexity(read), functions(&read.most_complex)),
+        part("cognitive", words::cognitive(read), functions(&read.hardest)),
+        part("duplicates", words::copies(read), read.copies.iter().map(copied).collect()),
+        part("errors", words::ignored(read), errors.collect()),
     ]
 }
 
 /// What the commits tell.
 fn work(history: &History) -> Vec<Part> {
     let hotspots = history.hotspots.iter();
-    let hotspots = hotspots.map(|(at, changes)| format!("{}, file changed {}", place(at), times(*changes)));
+    let hotspots = hotspots.map(|(at, changes)| format!("{}, changed {}", place(at), times(*changes)));
     let churn = history.rewritten.iter().map(|file| {
         let (replaced, changes) = (lines(file.replaced), count(file.changes, "change"));
         format!("{}, {replaced} replaced in {changes}, has {} now", file.path, number(file.length))
@@ -179,7 +193,13 @@ fn place(place: &Place) -> String {
 }
 
 fn function(function: &Function) -> String {
-    format!("{}, {}, complexity {}", function.name, lines(function.lines), function.complexity)
+    let Function { name, complexity, cognitive, .. } = function;
+    format!("{name}, {}, complexity {complexity}, cognitive {cognitive}", lines(function.lines))
+}
+
+fn copied(copy: &Copied) -> String {
+    let places: Vec<String> = copy.places.iter().map(|(path, line)| format!("{path}:{line}")).collect();
+    format!("{}: {}", lines(copy.lines), places.join(" + "))
 }
 
 /// How often two files changed at once, of all their changes.
@@ -187,7 +207,8 @@ fn together(pair: &Coupled) -> String {
     format!("together {}, {:.0} % of their changes", times(pair.together), pair.share * 100.0)
 }
 
-fn file(Single { file, past }: &Single, style: &Style) -> String {
+fn file(single: &Single, style: &Style) -> String {
+    let Single { file, past, .. } = single;
     let mut out = String::new();
     let _ = writeln!(out, "{}", style.bold(&text::clean(&file.path)));
     let tests = if file.tests > 0 { format!(", {} of tests", lines(file.tests)) } else { String::new() };
@@ -198,35 +219,60 @@ fn file(Single { file, past }: &Single, style: &Style) -> String {
         let _ =
             writeln!(out, "changed {changes}, {replaced} replaced; {length} long with comments and tests");
     }
+    let past = past.as_ref().map(|past| before(&file.path, past)).unwrap_or_default();
+    for part in now(single).iter().chain(&past) {
+        heading(&mut out, part.name, style);
+        list(&mut out, &part.conclusion, &part.lines);
+    }
+    out
+}
 
-    let (small, mut large): (Vec<&Function>, Vec<&Function>) = file
-        .functions
-        .iter()
-        .partition(|f| class(f.lines, LENGTHS) == 0 && class(f.complexity, COMPLEXITIES) == 0);
-    large.sort_by_key(|function| std::cmp::Reverse(function.lines));
+/// What the code of one file tells as it is now. Only what there is.
+fn now(Single { file, changes, copies, .. }: &Single) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let is_large = |f: &Function| {
+        class(f.lines, LENGTHS) + class(f.complexity, COMPLEXITIES) + class(f.cognitive, COGNITIVE) > 0
+    };
+    let mut large: Vec<_> = file.functions.iter().zip(changes).filter(|(f, _)| is_large(f)).collect();
+    large.sort_by_key(|(function, _)| std::cmp::Reverse(function.lines));
     if !file.functions.is_empty() {
-        heading(&mut out, "functions", style);
         let conclusion = format!(
-            "{} with more than {} lines or a complexity above {}, and {} smaller.",
+            "{} with more than {} lines or a complexity of either kind above {}, and {} smaller.",
             large.len(),
             LENGTHS[0],
             COMPLEXITIES[0],
-            small.len()
+            file.functions.len() - large.len()
         );
-        let large: Vec<String> = large.iter().map(|f| format!("line {}: {}", f.line, function(f))).collect();
-        list(&mut out, &conclusion, &large);
+        let changed = |n: usize| if n > 0 { format!(", changed {}", times(n)) } else { String::new() };
+        let large = large.iter().map(|(f, n)| format!("line {}: {}{}", f.line, function(f), changed(**n)));
+        parts.push(Part { name: "functions", conclusion, lines: large.collect() });
     }
-    let Some(Past { fixes, coupled, .. }) = past else { return out };
+    if !copies.is_empty() {
+        let conclusion = "Code that is there more than once.".into();
+        parts.push(Part { name: "duplicates", conclusion, lines: copies.iter().map(copied).collect() });
+    }
+    let errors: Vec<String> =
+        file.ignored.iter().flatten().map(|spot| format!("line {}: {}", spot.line, spot.text)).collect();
+    if !errors.is_empty() {
+        let conclusion = "Places that go on after an error without a word.".into();
+        parts.push(Part { name: "errors", conclusion, lines: errors });
+    }
+    parts
+}
+
+/// What the commits tell about one file. Only what there is.
+fn before(path: &str, Past { fixes, coupled, .. }: &Past) -> Vec<Part> {
+    let mut parts = Vec::new();
     if !fixes.is_empty() {
-        heading(&mut out, "fixes", style);
-        let fixes: Vec<String> = fixes.iter().map(|fix| format!("{} {}", fix.hash, fix.subject)).collect();
-        list(&mut out, "Commits that fixed a bug here, newest first.", &fixes);
+        let conclusion = "Commits that fixed a bug here, newest first.".into();
+        let fixes = fixes.iter().map(|fix| format!("{} {}", fix.hash, fix.subject));
+        parts.push(Part { name: "fixes", conclusion, lines: fixes.collect() });
     }
     if !coupled.is_empty() {
-        heading(&mut out, "coupling", style);
-        let other = |pair: &Coupled| pair.paths.iter().find(|path| **path != file.path).cloned();
+        let conclusion = "Files that often change in the same commits.".into();
+        let other = |pair: &Coupled| pair.paths.iter().find(|other| **other != path).cloned();
         let others = coupled.iter().filter_map(|pair| Some(format!("{}, {}", other(pair)?, together(pair))));
-        list(&mut out, "Files that often change in the same commits.", &others.collect::<Vec<_>>());
+        parts.push(Part { name: "coupling", conclusion, lines: others.collect() });
     }
-    out
+    parts
 }

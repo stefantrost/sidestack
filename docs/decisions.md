@@ -303,7 +303,8 @@ change entropy, and had no idea yet how to show them. All are on one page. Each 
   and McGill), a list also has room for the names, and a click on a line leads to the code. A map helps with thousands of files.
 - Function length and complexity: one bar of four classes, because a few very long functions disappear in an average. The limits
   are those of the Software Improvement Group: 15, 30 and 60 lines, and a complexity of 5, 10 and 25.
-- Hotspots: lines of the function times the changes of its file, for functions above 30 lines, as the user defined them.
+- Hotspots: lines of the function times the changes of its file, for functions above 30 lines, as the user defined them. Since
+  decision 54, they are measured in another way.
 - Relative churn: lines replaced, compared to the file's size now. Of each commit, that is the smaller of added and removed. The
   study it comes from (Nagappan and Ball, 2005) counts all changed lines. Tried on real projects, that put every file of a young
   one at about 1.4 times its size, only because it had been written since.
@@ -321,8 +322,8 @@ its earlier names, but not that of a deleted file whose name it got, unless that
 ## 50. Functions are read with tree-sitter (agent, 2026-12-25)
 Its parsers know where a function ends and what is a decision, also in code that doesn't compile. The languages are those of the
 user's projects. They make the app 11 MB larger, of 56 before, most of it for Swift and TypeScript. The command doesn't use them
-and stays as it is. To count another language takes one line in `LANGUAGES` in `code.rs`, to read its functions also a parser and
-its kinds of nodes.
+and stays as it is. To count another language takes one line in `LANGUAGES` in `crates/metrics/src/language.rs`, to read its
+functions also a parser and its kinds of nodes.
 
 Not chosen: Lizard, which knows more languages but has to be installed, and an own reader that counts braces, which gets strings,
 templates and macros wrong.
@@ -364,3 +365,27 @@ measures as this version does.
 
 Not chosen: a test, which the user didn't want, and which only this project would have. Clippy has limits for both, but counts in
 other ways, and only Rust.
+
+## 54. Code is measured by a library of our own, which knows more now (user, 2026-12-26)
+The user had written a program that measures code, `code-metrics`, and asked whether to publish it as a library for Sidestack. It
+isn't published. What Sidestack needs of it comes over step by step, into `crates/metrics`, which never knows about Sidestack: text
+goes in, numbers and places come out. It opens no files and runs no programs, so it can become a repository of its own later, as
+its README describes. Cargo keeps it so, because the core depends on it and not the other way around.
+
+First came what helps to decide where to work:
+
+- Cognitive complexity, next to cyclomatic complexity. That one tells how many tests a function needs, this one how hard it is to
+  read. A flat `match` with ten arms has 10 and 1. The limits are SonarQube's: 15, and 25 for what is red.
+- Hotspots are now a function's own changes since it was written, times its cognitive complexity. Before, one line changed
+  anywhere in a file made each long function in it a hotspot. The worst one here was `App::new`, 60 plain lines, one for each field.
+  A function counts with a cognitive complexity above 5 and at least 2 changes.
+- Duplicated code and ignored errors. A comment that says why takes an ignored error off the list.
+- The gate stays as it is, with cyclomatic complexity.
+
+Sidestack's own reader stayed and got the new numbers, instead of the other way around: it knows Swift and shell scripts. So both
+count in the same way, and nothing was measured twice.
+
+Not chosen: `code-metrics` as a dependency. It can do much more than needed, such as its own page and comparisons with other
+projects, and would have to be on GitHub for the release to build. Its page shows how a program works from the request to the
+database, which most of the user's projects don't have. Left out until something needs them: which code uses which, code in
+circles, and what tests don't reach.

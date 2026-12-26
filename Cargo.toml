@@ -1,6 +1,6 @@
 [workspace]
-members = ["app", "crates/cli", "crates/core"]
-default-members = ["crates/cli", "crates/core"]
+members = ["app", "crates/cli", "crates/core", "crates/metrics"]
+default-members = ["crates/cli", "crates/core", "crates/metrics"]
 resolver = "3"
 
 [workspace.package]
@@ -14,6 +14,7 @@ strip = "symbols"
 
 [workspace.dependencies]
 anyhow = "1"
+code-metrics = { path = "crates/metrics" }
 jiff = { version = "1", features = ["serde"] }
 # The published version is older than the stable engine. Newer revisions need a newer Rust.
 libghostty-vt = { git = "https://github.com/Uzaaft/libghostty-rs", rev = "675952476a34", features = ["vendored"] }

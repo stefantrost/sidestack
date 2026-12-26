@@ -66,7 +66,10 @@ the previous file, `j` and `k` to the next and the previous change. While the te
 The Insights tab (⌘I) shows where work on the code is hard. Each list starts with the worst, and a click opens the file in nvim:
 
 - **Size**, **Function length** and **Complexity**: lines of code, and how much of it is in long or complex functions
-- **Hotspots**: long functions in files that change often
+- **Cognitive complexity**: how hard functions are to follow, where branches inside of others count more
+- **Duplicated code**: lines that are the same in several places. A click opens two of them side by side
+- **Ignored errors**: places where something can go wrong and the code goes on without telling anyone
+- **Hotspots**: functions that are hard to follow and were changed again and again
 - **Relative churn**: files whose lines are replaced again and again, for their size
 - **Past bug fixes**: files that were part of more than one fix, with a dot for each
 - **Change coupling**: files that change together, above all those in different folders
@@ -74,13 +77,15 @@ The Insights tab (⌘I) shows where work on the code is hard. Each list starts w
 
 What comes from commits is about the year before the latest one, and needs five commits that change code. Functions are read in
 Rust, Go, Python, Swift, TypeScript, JavaScript and shell scripts. Of other languages, only the lines are counted. Tests are
-counted and then left out. Nothing leaves your computer for this.
+counted and then left out. Nothing leaves your computer for this. How each number is counted, and where the limits come from, is
+in [`crates/metrics`](crates/metrics/README.md).
 
 `sidestack insights` prints the same in a terminal, above all for coding agents: the worst of each list, in few words. Agents
 that Sidestack starts are told about it. Tell others in their global instructions.
 
     sidestack insights                # the worst of each list
-    sidestack insights hotspots       # one list: size, length, complexity, hotspots, churn, fixes, coupling or focus
+    sidestack insights hotspots       # one list: size, length, complexity, cognitive, duplicates, errors, hotspots,
+                                      # churn, fixes, coupling or focus
     sidestack insights src/main.rs    # one file: its long functions, changes, fixes, and files that change with it
 
 `sidestack gate` keeps functions small: it fails when one has more than 60 lines or a complexity above 10, and names it. Run it

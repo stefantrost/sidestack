@@ -388,15 +388,17 @@ fn work_is_at_risk_when_it_is_recent_and_only_here() {
 #[test]
 fn reading_a_repository_leaves_its_index_alone() {
     let world = World::new();
-    let file = world.write("Projects/personal/app/a.txt", "a");
+    let file = world.write("Projects/personal/app/a.rs", "fn a() {}");
     let dir = file.parent().unwrap();
     run_git(dir, &["init", "-q"]);
     run_git(dir, &["add", "."]);
-    // A newer time with the same content makes a plain `git status` rewrite the index.
+    run_git(dir, &["commit", "-qm", "First"]);
+    // A newer time with the same content makes a plain `git status` or `git diff` rewrite the index.
     let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
     fs::File::options().write(true).open(&file).unwrap().set_modified(later).unwrap();
     let before = fs::read(dir.join(".git/index")).unwrap();
     git::read(dir, &git::look(dir).unwrap().unwrap()).unwrap();
+    assert_eq!(git::patches(dir, Timestamp::UNIX_EPOCH).unwrap().0, "");
     assert_eq!(fs::read(dir.join(".git/index")).unwrap(), before);
 }
 
@@ -404,7 +406,10 @@ fn reading_a_repository_leaves_its_index_alone() {
 fn insights_come_from_the_projects_own_code_and_its_commits() {
     let world = World::new();
     let dir = world.dir.path().join("Projects/personal/app");
-    let long = |mark: &str| format!("fn long() {{\n{}}}\n", format!("    a({mark});\n").repeat(40));
+    let long = |mark: &str| {
+        let lines = format!("    a({mark});\n").repeat(40);
+        format!("fn long() {{\n    if a {{ if b {{ if c {{\n{lines}    }} }} }}\n}}\n")
+    };
     world.write("Projects/personal/app/ä b.rs", &long("0"));
     world.write("Projects/personal/app/vendor/c.rs", "fn c() {}\n");
     world.write("Projects/personal/app/tests/d.rs", "fn d() {}\n");
@@ -415,7 +420,7 @@ fn insights_come_from_the_projects_own_code_and_its_commits() {
     let read = || world.sidestack.insights(&world.facts("personal/app")).unwrap();
 
     let without_git = read();
-    assert_eq!((without_git.files, without_git.lines, without_git.tests), (2, 42, 1));
+    assert_eq!((without_git.files, without_git.lines, without_git.tests), (2, 44, 1));
     assert!(without_git.history.is_none());
     run_git(&dir, &["init", "-qb", "main"]);
     assert!(read().history.is_none(), "there is no commit yet");
@@ -436,14 +441,19 @@ fn insights_come_from_the_projects_own_code_and_its_commits() {
     run_git(&dir, &["mv", "ä b.rs", "src/b.rs"]);
     commit("Move it");
     let insights = read();
-    assert_eq!((insights.files, insights.lines, insights.tests), (2, 42, 1));
-    assert_eq!(insights.lengths, [0, 0, 42, 0]);
+    assert_eq!((insights.files, insights.lines, insights.tests), (2, 44, 1));
+    assert_eq!(insights.lengths, [0, 0, 44, 0]);
+    assert_eq!((insights.cognitive, insights.ignored), ([0, 44, 0, 0], Some(vec![])));
     let history = insights.history.unwrap();
     assert_eq!((history.commits, history.fixes, history.spans.len()), (5, 3, 1));
     let [(place, changes)] = &history.hotspots[..] else { panic!("{:?}", history.hotspots) };
-    assert_eq!((&*place.path, &*place.function.name, *changes), ("src/b.rs", "long", 5));
+    assert_eq!(
+        (&*place.path, &*place.function.name, *changes),
+        ("src/b.rs", "long", 3),
+        "not when it was written or moved"
+    );
     let [file] = &history.rewritten[..] else { panic!("{:?}", history.rewritten) };
-    assert_eq!((file.replaced, file.length), (120, 42));
+    assert_eq!((file.replaced, file.length), (120, 44));
     let [(path, fixes)] = &history.fixed[..] else { panic!("{:?}", history.fixed) };
     assert_eq!((&**path, fixes.len()), ("src/b.rs", 3));
 

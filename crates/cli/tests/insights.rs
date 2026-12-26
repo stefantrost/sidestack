@@ -51,7 +51,8 @@ fn work(home: &Path, commits: usize) {
     git(&["init", "-qb", "main"]);
     for i in 0..commits {
         let small: String = (0..7).map(|n| format!("fn small{n}() {{ {i} }}\n")).collect();
-        let long = format!("fn long() {{\n{}}}\n", format!("    a({i});\n").repeat(40));
+        let long = format!("    a({i});\n").repeat(40);
+        let long = format!("fn long() {{\n    if a {{ if b {{ if c {{\n{long}    }} }} }}\n}}\n");
         write(home, "code/app/src/a.rs", &(small + &long));
         write(home, "code/app/core/b.rs", &format!("fn b() {{ {i} }}\n"));
         git(&["add", "."]);
@@ -66,8 +67,8 @@ fn a_project_shows_the_worst_of_each_list_and_one_in_full() {
     work(home, 6);
     // From any folder of the project.
     let short = insights(home, "code/app/core", &[]).unwrap();
-    assert!(short.starts_with("code/app\n\nSIZE\n50 lines of code, in 2 files.\n"), "{short}");
-    let hotspot = "- src/a.rs:8 long, 42 lines, complexity 1, file changed 6 times\n";
+    assert!(short.starts_with("code/app\n\nSIZE\n52 lines of code, in 2 files.\n"), "{short}");
+    let hotspot = "- src/a.rs:8 long, 44 lines, complexity 4, cognitive 6, changed 5 times\n";
     assert!(short.contains(hotspot), "{short}");
     assert!(short.contains("- core/b.rs + src/a.rs, together 6 times, 100 % of their changes, in different"));
     assert!(short.contains("a.rs, 6 fixes, the latest ") && short.contains(" fix: count to 5\n"));
@@ -89,13 +90,37 @@ fn a_file_is_found_by_the_paths_that_are_printed() {
     let home = home.path();
     work(home, 6);
     let file = insights(home, "code/app/src", &["a.rs"]).unwrap();
-    assert!(file.starts_with("src/a.rs\n49 lines of code\nchanged 6 times, 235 lines replaced; "), "{file}");
-    assert!(file.contains("\n1 with more than 15 lines or a complexity above 5, and 7 smaller.\n"));
-    assert!(file.contains("\n- line 8: long, 42 lines, complexity 1\n") && !file.contains("small0"));
+    assert!(file.starts_with("src/a.rs\n51 lines of code\nchanged 6 times, 235 lines replaced; "), "{file}");
+    assert!(
+        file.contains("\n1 with more than 15 lines or a complexity of either kind above 5, and 7 smaller.\n")
+    );
+    assert!(file.contains("\n- line 8: long, 44 lines, complexity 4, cognitive 6, changed 5 times\n"));
+    assert!(!file.contains("small0") && !file.contains("ERRORS") && !file.contains("DUPLICATES"), "{file}");
     assert!(file.contains("\nCOUPLING\n") && file.contains("\n- core/b.rs, together 6 times"), "{file}");
     for path in ["src/a.rs", home.join("code/app/src/a.rs").to_str().unwrap()] {
         assert_eq!(insights(home, "code/app/core", &[path]).as_ref(), Ok(&file), "{path}");
     }
+}
+
+#[test]
+fn duplicates_and_ignored_errors_are_listed_with_their_places() {
+    let home = home();
+    let home = home.path();
+    let same: String = (0..6).map(|i| format!("    a({i});\n")).collect();
+    write(home, "code/app/src/a.rs", &format!("fn a() {{\n{same}}}\n"));
+    write(home, "code/app/src/b.rs", &format!("fn b() {{\n    let _ = c();\n{same}}}\n"));
+    let list = |what: &str| insights(home, "code/app", &[what]).unwrap();
+    let copy = "- 6 lines: src/a.rs:2 + src/b.rs:3\n";
+    let expected = format!("DUPLICATES\n1 piece of code is there more than once, 71 % of all lines.\n{copy}");
+    assert_eq!(list("duplicates"), expected);
+    let expected = "ERRORS\n1 place goes on after an error without a word.\n- src/b.rs:2 let _ = c();\n";
+    assert_eq!(list("errors"), expected);
+    let file = list("src/b.rs");
+    assert!(file.contains(copy) && file.contains("\n- line 2: let _ = c();\n"), "{file}");
+    write(home, "code/other/run.sh", "a || true\n");
+    fs::remove_file(home.join("code/other/src/x.py")).unwrap();
+    let errors = insights(home, "code/other", &["errors"]).unwrap();
+    assert_eq!(errors, "ERRORS\nThis can't be told for the languages here.\n");
 }
 
 #[test]
@@ -114,13 +139,13 @@ fn the_gate_names_the_functions_over_a_limit() {
 
     write(home, "code/app/src/a.rs", &(fits.clone() + &long("long", 61)));
     let one = format!(
-        "sidestack: 1 of the 3 functions has {limits}:\n- src/a.rs:62 long, 61 lines, complexity 1\n"
+        "sidestack: 1 of the 3 functions has {limits}:\n- src/a.rs:62 long, 61 lines, complexity 1, cognitive 0\n"
     );
     assert_eq!(gate(), Err(one));
     write(home, "code/app/src/a.rs", &(fits + &long("long", 61) + &complex("tangled", 11)));
     let both = format!(
-        "sidestack: 2 of the 4 functions have {limits}:\n- src/a.rs:123 tangled, 1 line, complexity 11\n\
-         - src/a.rs:62 long, 61 lines, complexity 1\n"
+        "sidestack: 2 of the 4 functions have {limits}:\n- src/a.rs:123 tangled, 1 line, complexity 11, cognitive 10\n\
+         - src/a.rs:62 long, 61 lines, complexity 1, cognitive 0\n"
     );
     assert_eq!(gate(), Err(both));
 
