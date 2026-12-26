@@ -17,7 +17,9 @@ use sidestack_core::git::{Commit, Git};
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::review::{Left, Review};
 use sidestack_core::sessions::{Session, Tool};
-use sidestack_core::{Config, Facts, Project, Sidestack, Status, describe, docs, facts, git, project};
+use sidestack_core::{
+    Config, Facts, Project, Sidestack, Status, describe, docs, facts, git, insights, project,
+};
 use tempfile::TempDir;
 
 struct World {
@@ -450,6 +452,40 @@ fn insights_come_from_the_projects_own_code_and_its_commits() {
     commit("Describe it");
     run_git(&dir, &["commit", "-qm", "Nothing", "--allow-empty"]);
     assert_eq!(read().history.unwrap().commits, 5);
+}
+
+#[test]
+fn a_file_with_the_name_of_a_deleted_one_has_its_past_only_when_it_was_brought_back() {
+    let world = World::new();
+    let dir = world.dir.path().join("Projects/personal/app");
+    let write = |name: &str, code: &str| {
+        world.write(&format!("Projects/personal/app/{name}.rs"), &format!("fn {name}() {{ {code} }}\n"));
+    };
+    let commit = |subject: &str| {
+        run_git(&dir, &["add", "."]);
+        run_git(&dir, &["commit", "-qm", subject]);
+    };
+    write("other", "0");
+    run_git(&dir, &["init", "-qb", "main"]);
+    let names = ["anew", "moved", "back"];
+    for i in 1..=3 {
+        names.iter().for_each(|name| write(name, &i.to_string()));
+        commit("Fix the count");
+    }
+    names.iter().for_each(|name| fs::remove_file(dir.join(format!("{name}.rs"))).unwrap());
+    commit("Delete them");
+    run_git(&dir, &["mv", "other.rs", "moved.rs"]);
+    write("anew", "nothing_like(the, old, one)");
+    write("back", "3");
+    commit("Use the names again");
+
+    let facts = world.facts("personal/app");
+    let past = names.map(|name| {
+        let file = insights::read_file(&facts, &format!("{name}.rs")).unwrap().unwrap();
+        let past = file.past.unwrap();
+        (name, past.churn.changes, past.fixes.len())
+    });
+    assert_eq!(past, [("anew", 1, 0), ("moved", 2, 1), ("back", 5, 3)]);
 }
 
 #[test]

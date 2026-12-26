@@ -193,40 +193,62 @@ pub struct Touched {
     /// Lines added and removed. None for a file that isn't text.
     pub added: u32,
     pub removed: u32,
+    /// `None` when the file was there before and after.
+    pub fate: Option<Fate>,
+}
+
+/// What a commit did to a file as a whole, with git's name for its content at that time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fate {
+    Made(String),
+    Deleted(String),
 }
 
 /// What each commit on HEAD changed that was made at `time` or later, without merges. Newest first.
 pub fn changes(dir: &Path, time: Timestamp) -> Result<Vec<(Commit, Vec<Touched>)>> {
     let since = format!("--since=@{}", time.as_second() - 1);
-    let form = ["log", "--no-merges", "--numstat", "-z", "--find-renames", "--no-ext-diff", "--no-textconv"];
-    let log = run(dir, &[&form[..], &["--format=%x1e%h%x1f%ct%x1f%at%x1f%s", &since, "HEAD"]].concat())?;
+    let what = ["log", "--no-merges", "--raw", "--no-abbrev", "--numstat", "-z"];
+    let how = ["--find-renames", "--no-ext-diff", "--no-textconv", "--format=%x1e%h%x1f%ct%x1f%at%x1f%s"];
+    let log = run(dir, &[&what[..], &how, &[&since, "HEAD"]].concat())?;
     let change = |part: &str| {
         let mut parts = part.split('\0');
         let commit = Commit::parse(parts.next().unwrap_or_default())?;
-        let mut files = Vec::new();
-        while let Some(part) = parts.next() {
-            let mut numbers = part.trim_start_matches('\n').splitn(3, '\t');
-            let (Some(added), Some(removed), Some(path)) = (numbers.next(), numbers.next(), numbers.next())
-            else {
-                continue;
-            };
-            // Both paths of a file that was moved are parts of their own.
-            let (from, path) = match path {
-                "" => (parts.next(), parts.next().context("unexpected `git log` output")?),
-                path => (None, path),
-            };
-            // A dash stands for what isn't text.
-            let lines = |number: &str| number.parse().unwrap_or(0);
-            files.push(Touched {
-                path: path.into(),
-                from: from.map(str::to_owned),
-                added: lines(added),
-                removed: lines(removed),
-            });
-        }
-        Ok((commit, files))
+        Ok((commit, touched(parts)?))
     };
     log.split('\u{1e}').skip(1).map(change).collect()
+}
+
+/// Reads what `--raw --numstat -z` print about a commit: first what happened to each file, then its lines.
+fn touched<'a>(mut parts: impl Iterator<Item = &'a str>) -> Result<Vec<Touched>> {
+    let mut fates: HashMap<&str, Fate> = HashMap::new();
+    let mut files = Vec::new();
+    while let Some(part) = parts.next() {
+        let part = part.trim_start_matches('\n');
+        let mut path = || parts.next().context("unexpected `git log` output");
+        if let Some(raw) = part.strip_prefix(':') {
+            let path = path()?;
+            // Two modes, the content before and after, and a letter.
+            match raw.split(' ').collect::<Vec<_>>()[..] {
+                [_, _, _, content, "A"] => _ = fates.insert(path, Fate::Made(content.into())),
+                [_, _, content, _, "D"] => _ = fates.insert(path, Fate::Deleted(content.into())),
+                // Both paths of a file that was moved are parts of their own, also below.
+                [.., letter] if letter.starts_with('R') => _ = parts.next(),
+                _ => {}
+            }
+            continue;
+        }
+        let mut numbers = part.splitn(3, '\t');
+        let (Some(added), Some(removed), Some(name)) = (numbers.next(), numbers.next(), numbers.next())
+        else {
+            continue;
+        };
+        let (from, path) = if name.is_empty() { (Some(path()?.to_owned()), path()?) } else { (None, name) };
+        // A dash stands for what isn't text.
+        let lines = |number: &str| number.parse().unwrap_or(0);
+        let (added, removed) = (lines(added), lines(removed));
+        files.push(Touched { path: path.into(), from, added, removed, fate: fates.remove(path) });
+    }
+    Ok(files)
 }
 
 /// Notes the branch of those that aren't merged.

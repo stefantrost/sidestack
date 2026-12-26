@@ -315,7 +315,8 @@ change entropy, and had no idea yet how to show them. All are on one page. Each 
   doesn't. Compared with what is usual in the project, because there is no limit for good or bad (Hassan, 2009).
 
 History is the year before the latest commit, so that a project left alone still has some. Commits that change more than 30 files
-are left out, as a new formatting would hide everything else. Tests are only counted: long ones are normal.
+are left out, as a new formatting would hide everything else. Tests are only counted: long ones are normal. A file has the past of
+its earlier names, but not that of a deleted file whose name it got, unless that one was brought back as it was.
 
 ## 50. Functions are read with tree-sitter (agent, 2026-12-25)
 Its parsers know where a function ends and what is a decision, also in code that doesn't compile. The languages are those of the

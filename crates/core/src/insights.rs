@@ -15,7 +15,7 @@ use regex::Regex;
 
 use crate::code;
 use crate::facts::Facts;
-use crate::git::{self, Commit, Touched};
+use crate::git::{self, Commit, Fate, Touched};
 
 pub use crate::code::{File, Function};
 
@@ -313,10 +313,11 @@ struct Tally<'a> {
 
 impl<'a> Tally<'a> {
     fn new(files: &'a [File], names: &[String], work: &[Work]) -> Tally<'a> {
-        let there: HashMap<&str, &File> =
+        let mut there: HashMap<&str, &File> =
             files.iter().filter(|file| file.lines > 0).map(|file| (&*file.path, file)).collect();
         let mut tally = Tally {
-            there: names.iter().map(|name| there.get(&**name).copied()).collect(),
+            // The newest comes first. Others with its name are gone.
+            there: names.iter().map(|name| there.remove(&**name)).collect(),
             changes: vec![0; names.len()],
             replaced: vec![0; names.len()],
             fixes: vec![Vec::new(); names.len()],
@@ -399,18 +400,28 @@ impl<'a> Tally<'a> {
     }
 }
 
-/// Gives each file with code a number that it keeps when it is moved, and the name it had last. Leaves out
-/// tests, and commits about something else.
+/// Gives each file with code a number that it keeps when it is moved, and the name it had last. Those that
+/// changed last come first. Leaves out tests, and commits about something else.
 fn follow(changes: Vec<(Commit, Vec<Touched>)>) -> (Vec<String>, Vec<Work>) {
     let mut names: Vec<String> = Vec::new();
     let mut numbers: HashMap<String, usize> = HashMap::new();
+    // The content that files were made with.
+    let mut made: HashMap<String, String> = HashMap::new();
     let mut work = Vec::new();
     for (commit, mut touched) in changes {
         touched.retain(|file| code::is_code(&file.path));
         let is_bulk = touched.len() > BULK;
         let mut files = Vec::new();
         let mut moved = Vec::new();
-        for Touched { path, from, added, removed } in touched {
+        for Touched { path, from, added, removed, fate } in touched {
+            match fate {
+                Some(Fate::Made(content)) => _ = made.insert(path.clone(), content),
+                // What was made there later is another file, unless this one was brought back.
+                Some(Fate::Deleted(content)) if made.remove(&path).is_some_and(|made| made != content) => {
+                    numbers.remove(&path);
+                }
+                _ => {}
+            }
             let number = *numbers.entry(path.clone()).or_insert_with(|| {
                 names.push(path.clone());
                 names.len() - 1
@@ -532,7 +543,7 @@ mod tests {
         let touched = |&(path, added, removed): &(&str, u32, u32)| {
             // As in `old > new`.
             let (from, path) = path.split_once(" > ").map_or((None, path), |(from, to)| (Some(from), to));
-            Touched { path: path.into(), from: from.map(str::to_owned), added, removed }
+            Touched { path: path.into(), from: from.map(str::to_owned), added, removed, fate: None }
         };
         (commit, files.iter().map(touched).collect())
     }
@@ -632,6 +643,23 @@ mod tests {
         let past = one("a.rs").unwrap().past.unwrap();
         assert_eq!((past.churn.changes, past.fixes.len()), (1, 0), "also what changes rarely");
         assert!(one("b.rs").is_none(), "that was its name before");
+    }
+
+    #[test]
+    fn a_file_has_no_past_of_a_deleted_one_with_its_name() {
+        let files = [file("b.rs", &[40]), file("c.rs", &[])];
+        let mut work: Vec<_> =
+            (0..6).map(|day| commit(day, "Fix a crash", &[("b.rs", 9, 9), ("c.rs", 1, 0)])).collect();
+        work.push(commit(6, "Delete", &[("b.rs", 0, 99)]));
+        work.push(commit(7, "Move", &[("a.rs > b.rs", 1, 1)]));
+        let history = read(&files, work.clone()).unwrap();
+        assert_eq!((history.hotspots, history.rewritten, history.coupled), (vec![], vec![], vec![]));
+        let fixed: Vec<_> = history.fixed.iter().map(|(path, fixes)| (&**path, fixes.len())).collect();
+        assert_eq!(fixed, [("c.rs", 6)]);
+
+        work.reverse();
+        let past = single(&files, "b.rs", work).unwrap().past.unwrap();
+        assert_eq!((past.churn.changes, past.fixes.len(), past.coupled), (1, 0, vec![]));
     }
 
     #[test]
