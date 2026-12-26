@@ -164,6 +164,12 @@ struct Archive {
     #[serde(default)]
     folders: Vec<PathBuf>,
     transcripts: BTreeMap<PathBuf, Entry>,
+    /// Whether another version wrote it, so that all that is still there has to be read again.
+    #[serde(skip)]
+    outdated: bool,
+    /// Whether it has to be written.
+    #[serde(skip)]
+    changed: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -177,70 +183,110 @@ struct Entry {
 /// Sessions run inside one of the places, newest first, forks of one session merged.
 pub fn load(home: &Path, places: &Places, data: &Path) -> Result<Vec<Session>> {
     let file = data.join("sessions.json");
-    let mut archive: Archive = store::read(&file)?.unwrap_or_default();
-    let outdated = archive.version != VERSION;
-    let mut changed = outdated;
-    let scope: Vec<PathBuf> = places.paths().map(Path::to_owned).collect();
-    if archive.folders != scope {
-        // What was from another folder may now be of interest.
-        archive.transcripts.retain(|_, entry| entry.session.is_some());
-        archive.folders = scope.clone();
-        changed = true;
-    }
-    let parents: BTreeSet<&Path> = scope.iter().filter_map(|dir| dir.parent()).collect();
-    let beside = parents.into_iter().filter_map(|dir| fs::read_dir(dir).ok());
-    let others: Vec<PathBuf> =
-        beside.flat_map(|dir| dir.flatten().map(|e| e.path())).filter(|p| !scope.contains(p)).collect();
-    for (tool, dir) in [
-        (Tool::Claude, home.join(".claude/projects")),
-        (Tool::Omp, home.join(".omp/agent/sessions")),
-        (Tool::Pi, home.join(".pi/agent/sessions")),
-    ] {
-        for transcript in transcripts(&dir, home, &scope, &others)? {
-            let meta = fs::metadata(&transcript)?;
-            let modified = meta.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-            let known = archive.transcripts.get(&transcript);
-            if !outdated && known.is_some_and(|e| (e.modified, e.size) == (modified, meta.len())) {
-                continue;
-            }
-            let session = digest(tool, &transcript, &scope)
-                .with_context(|| format!("can't read {}", transcript.display()))?;
-            archive.transcripts.insert(transcript, Entry { modified, size: meta.len(), session });
-            changed = true;
-        }
-    }
+    let mut archive = Archive::open(&file, places.paths().map(Path::to_owned).collect())?;
+    archive.read_transcripts(home)?;
     let mut stored = HashSet::new();
     for tool in [Tool::Opencode, Tool::Hermes] {
-        match from_database(tool, home, &scope, &mut archive, outdated) {
-            Ok((found, new)) => {
-                stored.extend(found);
-                changed |= new;
-            }
+        match archive.read_database(tool, home) {
+            Ok(found) => stored.extend(found),
             // Its layout may change with any update, which must not hide everything else.
             Err(e) => eprintln!("sidestack: can't read sessions of {}: {e:#}", tool.label()),
         }
     }
-    if changed {
-        archive.version = VERSION;
+    if archive.changed {
         store::write(&file, &archive)?;
     }
-
-    let in_scope = |s: &Session| scope.iter().any(|dir| s.cwd.starts_with(dir));
-    let known = archive.transcripts.into_iter().filter_map(|(file, entry)| Some((file, entry.session?)));
-    let mut sessions: Vec<Session> = known
-        .filter(|(_, session)| in_scope(session))
-        .map(|(file, mut session)| {
-            let there = file.exists() || stored.contains(&file);
-            session.id = id(session.tool, &file).filter(|_| there && session.cwd.is_dir());
-            session.sources.push(file);
-            if session.active.is_empty() {
-                session.active.push(Period { from: session.ended, to: session.ended });
-            }
-            session
-        })
-        .collect();
+    let mut sessions = archive.sessions(&stored);
     sessions.sort_by_key(|s| Reverse(s.ended));
     Ok(merge_forks(sessions))
+}
+
+impl Archive {
+    /// What `file` has kept, to go on with in the folders `scope`.
+    fn open(file: &Path, scope: Vec<PathBuf>) -> Result<Archive> {
+        let mut archive: Archive = store::read(file)?.unwrap_or_default();
+        archive.outdated = archive.version != VERSION;
+        archive.changed = archive.outdated;
+        archive.version = VERSION;
+        if archive.folders != scope {
+            // What was from another folder may now be of interest.
+            archive.transcripts.retain(|_, entry| entry.session.is_some());
+            archive.folders = scope;
+            archive.changed = true;
+        }
+        Ok(archive)
+    }
+
+    /// Whether what is there now was read already.
+    fn knows(&self, path: &Path, modified: u64, size: u64) -> bool {
+        let known = self.transcripts.get(path);
+        !self.outdated && known.is_some_and(|entry| (entry.modified, entry.size) == (modified, size))
+    }
+
+    fn put(&mut self, path: PathBuf, entry: Entry) {
+        self.transcripts.insert(path, entry);
+        self.changed = true;
+    }
+
+    /// Reads the transcripts that are new or went on.
+    fn read_transcripts(&mut self, home: &Path) -> Result<()> {
+        let parents: BTreeSet<&Path> = self.folders.iter().filter_map(|dir| dir.parent()).collect();
+        let beside = parents.into_iter().filter_map(|dir| fs::read_dir(dir).ok());
+        let beside = beside.flat_map(|dir| dir.flatten().map(|entry| entry.path()));
+        let others: Vec<PathBuf> = beside.filter(|path| !self.folders.contains(path)).collect();
+        for (tool, dir) in [
+            (Tool::Claude, ".claude/projects"),
+            (Tool::Omp, ".omp/agent/sessions"),
+            (Tool::Pi, ".pi/agent/sessions"),
+        ] {
+            for path in transcripts(&home.join(dir), home, &self.folders, &others)? {
+                let meta = fs::metadata(&path)?;
+                let modified = meta.modified()?.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+                if !self.knows(&path, modified, meta.len()) {
+                    let session = digest(tool, &path, &self.folders)
+                        .with_context(|| format!("can't read {}", path.display()))?;
+                    self.put(path, Entry { modified, size: meta.len(), session });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the sessions in an agent's database that are new or went on. Returns what stands for all in it.
+    fn read_database(&mut self, tool: Tool, home: &Path) -> Result<Vec<PathBuf>> {
+        let Some(database) = Database::open(tool, home)? else { return Ok(Vec::new()) };
+        let listed = self.folders.iter().map(|dir| database.sessions(dir)).collect::<Result<Vec<_>>>()?;
+        let mut found = Vec::new();
+        for listed in listed.into_iter().flatten() {
+            let path = database.path(&listed.id);
+            if !self.knows(&path, listed.modified, 0) {
+                let mut talk = Talk::default();
+                talk.listen(database.messages(&listed.id)?);
+                let session = talk.finish(tool, listed.title, listed.cwd);
+                self.put(path.clone(), Entry { modified: listed.modified, size: 0, session });
+            }
+            found.push(path);
+        }
+        Ok(found)
+    }
+
+    /// All sessions run in the folders. `stored` is what stands for those in databases.
+    fn sessions(self, stored: &HashSet<PathBuf>) -> Vec<Session> {
+        let Archive { folders, transcripts, .. } = self;
+        let known = transcripts.into_iter().filter_map(|(file, entry)| Some((file, entry.session?)));
+        known
+            .filter(|(_, session)| folders.iter().any(|dir| session.cwd.starts_with(dir)))
+            .map(|(file, mut session)| {
+                let there = file.exists() || stored.contains(&file);
+                session.id = id(session.tool, &file).filter(|_| there && session.cwd.is_dir());
+                session.sources.push(file);
+                if session.active.is_empty() {
+                    session.active.push(Period { from: session.ended, to: session.ended });
+                }
+                session
+            })
+            .collect()
+    }
 }
 
 /// What the agent's own files tell about a session. Read each time, because nothing of it is kept.
@@ -495,36 +541,6 @@ fn asked(input: &str) -> Vec<String> {
     }
     asked.retain(|question| !question.is_empty());
     asked
-}
-
-/// Brings `archive` up to date with an agent's database. Returns what stands for the sessions in
-/// it, and whether anything changed.
-fn from_database(
-    tool: Tool,
-    home: &Path,
-    scope: &[PathBuf],
-    archive: &mut Archive,
-    outdated: bool,
-) -> Result<(Vec<PathBuf>, bool)> {
-    let Some(database) = Database::open(tool, home)? else { return Ok((Vec::new(), false)) };
-    let (mut found, mut changed) = (Vec::new(), false);
-    for group in scope {
-        for listed in database.sessions(group)? {
-            let path = database.path(&listed.id);
-            let known = archive.transcripts.get(&path).is_some_and(|e| e.modified == listed.modified);
-            if outdated || !known {
-                let mut talk = Talk::default();
-                talk.listen(database.messages(&listed.id)?);
-                let session = talk.finish(tool, listed.title, listed.cwd);
-                archive
-                    .transcripts
-                    .insert(path.clone(), Entry { modified: listed.modified, size: 0, session });
-                changed = true;
-            }
-            found.push(path);
-        }
-    }
-    Ok((found, changed))
 }
 
 /// omp and pi name a transcript after its start time and the session's id, the others after the
