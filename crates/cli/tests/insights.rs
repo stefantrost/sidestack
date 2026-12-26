@@ -110,13 +110,27 @@ fn duplicates_and_ignored_errors_are_listed_with_their_places() {
     write(home, "code/app/src/a.rs", &format!("fn a() {{\n{same}}}\n"));
     write(home, "code/app/src/b.rs", &format!("fn b() {{\n    let _ = c();\n{same}}}\n"));
     let list = |what: &str| insights(home, "code/app", &[what]).unwrap();
-    let copy = "- 6 lines: src/a.rs:2 + src/b.rs:3\n";
-    let expected = format!("DUPLICATES\n1 piece of code is there more than once, 71 % of all lines.\n{copy}");
-    assert_eq!(list("duplicates"), expected);
+    let copy = "- 6 lines: src/a.rs:2 a + src/b.rs:3 b\n";
+    let conclusion = "1 piece of code is there more than once. Exact copies are 71 % of all lines.";
+    assert_eq!(list("duplicates"), format!("DUPLICATES\n{conclusion}\n{copy}"));
     let expected = "ERRORS\n1 place goes on after an error without a word.\n- src/b.rs:2 let _ = c();\n";
     assert_eq!(list("errors"), expected);
     let file = list("src/b.rs");
     assert!(file.contains(copy) && file.contains("\n- line 2: let _ = c();\n"), "{file}");
+
+    // A copy of it that was changed: a line is new, and another one gone.
+    let same: Vec<String> = (0..12).map(|i| format!("    b({i});\n")).collect();
+    write(home, "code/app/src/a.rs", &format!("fn a() {{\n{}}}\n", same.concat()));
+    write(
+        home,
+        "code/app/src/b.rs",
+        &format!("fn b() {{\n{}    c();\n{}}}\n", same[..5].concat(), same[6..].concat()),
+    );
+    let copy = "- 11 of 13 lines: src/a.rs:1 a + src/b.rs:1 b\n";
+    let conclusion =
+        "1 piece of code is there more than once, with differences. Exact copies are 43 % of all lines.";
+    assert_eq!(list("duplicates"), format!("DUPLICATES\n{conclusion}\n{copy}"));
+
     write(home, "code/other/run.sh", "a || true\n");
     fs::remove_file(home.join("code/other/src/x.py")).unwrap();
     let errors = insights(home, "code/other", &["errors"]).unwrap();

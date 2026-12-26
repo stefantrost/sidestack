@@ -1115,7 +1115,9 @@ mod tests {
         window.click("tab-insights");
         fs::copy(alpha.join("it's/b.rs"), alpha.join("core/c.rs")).unwrap();
         window.rt.state.scan();
-        window.wait("the copy", |w| w.shows("1 piece of code is there more than once, 16 % of all lines."));
+        window.wait("the copy", |w| {
+            w.shows("1 piece of code is there more than once. Exact copies are 16 % of all lines.")
+        });
         let opened = window.opens("a copy", |window| window.scroll_and_click("copies-0"));
         let both = r"nvim -O -c 1 -c 'wincmd l' -c 1 -- 'core/c.rs' 'it'\''s/b.rs'";
         assert_eq!(opened, (folder(), Some(both.into())));

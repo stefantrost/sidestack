@@ -9,6 +9,7 @@ nothing about Sidestack, so that it can become a repository of its own.
 | Cyclomatic complexity | One, plus one for each `if`, loop, `case`, `catch`, `&&` and `\|\|`. The case that is always taken doesn't count, nor does `?` in Rust | [10](https://github.com/ICTU/quality-time/issues/12721) (Software Improvement Group) |
 | Cognitive complexity | The same for branches, but one more for each level they are nested in. A run of `&&` counts once, and so does a whole `match`. Defined by [SonarSource](https://www.sonarsource.com/docs/CognitiveComplexity.pdf) | [15](https://community.sonarsource.com/t/s3776-reason-for-the-current-default-value-of-15/127103) (SonarQube) |
 | Copies | At least 6 lines of code in a row that are the same elsewhere, whatever their indentation. Not imports, nor lines with only brackets | [5.6 % of the code](https://github.com/ICTU/quality-time/issues/12721) (Software Improvement Group) |
+| Changed copies | Functions with at least 8 lines in common, in the same order, and at least half of the longer one. 5 of those lines have to be in no more than 10 functions, so that what everybody writes in a language doesn't count | |
 | Ignored errors | See below | |
 | Changes of a function | Commits that changed its lines since it was written. It is followed back through the patches, also when its file was moved | |
 
@@ -43,7 +44,7 @@ as whether a file exists or a text is a number.
 
 ## Use
 
-`read` takes the path and the text of a file. `copies` compares the files it returned. `changes` needs what git prints: run it with
+`read` takes the path and the text of a file. `copies` compares the files it returned, and finds both kinds of copies. `changes` needs what git prints: run it with
 `UNCOMMITTED` and `COMMITTED`, each with `PATCH` behind it, and hand over the output. Nothing here opens a file or runs a program.
 
 ## Making it a repository of its own

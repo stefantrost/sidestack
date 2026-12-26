@@ -63,7 +63,7 @@ pub struct Insights {
     pub longest: Vec<Place>,
     pub most_complex: Vec<Place>,
     pub hardest: Vec<Place>,
-    /// Lines of code that are somewhere else as well.
+    /// Lines of code that are exactly the same somewhere else.
     pub copied: usize,
     /// Those that take the most lines first.
     pub copies: Vec<Copied>,
@@ -88,13 +88,30 @@ pub struct Place {
     pub function: Function,
 }
 
-/// Lines of code that are the same in several places.
+/// Code that is in several places: the same lines, or functions that are almost the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Copied {
-    /// In one of them.
+    /// Lines that the first two places have in common.
     pub lines: usize,
-    /// The file and the first line of each.
-    pub places: Vec<(String, usize)>,
+    /// How many lines the longer one of them has.
+    pub of: usize,
+    pub places: Vec<CopyPlace>,
+}
+
+impl Copied {
+    /// Whether it is only almost the same.
+    pub fn differs(&self) -> bool {
+        self.of > self.lines
+    }
+}
+
+/// One of the places.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyPlace {
+    pub path: String,
+    pub line: usize,
+    /// The function it is in as a whole.
+    pub function: Option<String>,
 }
 
 /// What the commits of the last year say about the files that are there now, without tests.
@@ -354,8 +371,12 @@ fn measure(files: &[File]) -> Insights {
 fn copies(files: &[File]) -> (usize, Vec<Copied>) {
     let (copied, copies) = code_metrics::copies(files);
     let named = |copy: code_metrics::Copied| {
-        let places = copy.places.into_iter().map(|(file, line)| (files[file].path.clone(), line));
-        Copied { lines: copy.lines, places: places.collect() }
+        let places = copy.places.into_iter().map(|place| {
+            let File { path, functions, .. } = &files[place.file];
+            let function = place.function.map(|function| functions[function].name.clone());
+            CopyPlace { path: path.clone(), line: place.line, function }
+        });
+        Copied { lines: copy.lines, of: copy.of, places: places.collect() }
     };
     (copied, copies.into_iter().map(named).collect())
 }
@@ -440,7 +461,7 @@ fn single(
         Past { churn: tally.churn(number, file), fixes, coupled }
     });
     let mut copies = copies(files).1;
-    copies.retain(|copy| copy.places.iter().any(|(place, _)| place == path));
+    copies.retain(|copy| copy.places.iter().any(|place| place.path == path));
     Some(Single { file: file.clone(), changes: by_function[at].clone(), copies, past })
 }
 
@@ -735,7 +756,9 @@ mod tests {
         let b = File { code: code(3), ignored: Some(vec![error.clone()]), ..file("b.rs", &[]) };
         let files = [a, b, file("c.sh", &[])];
         let insights = measure(&files);
-        let copy = Copied { lines: 6, places: vec![("a.rs".into(), 1), ("b.rs".into(), 3)] };
+        let places = [("a.rs", 1), ("b.rs", 3)];
+        let places = places.map(|(path, line)| CopyPlace { path: path.into(), line, function: None });
+        let copy = Copied { lines: 6, of: 6, places: places.into() };
         assert_eq!((insights.copied, &insights.copies), (12, &vec![copy.clone()]));
         assert_eq!(insights.ignored, Some(vec![("b.rs".into(), error)]));
         assert_eq!(one(&files, "b.rs", vec![]).unwrap().copies, [copy]);

@@ -8,8 +8,8 @@ use anyhow::{Context, Result, bail};
 use sidestack_core::describe::count;
 use sidestack_core::describe::insights::{self as words, files, lines, number, spell, times};
 use sidestack_core::insights::{
-    COGNITIVE, COMPLEXITIES, Copied, Coupled, Function, Gate, History, Insights, LENGTHS, MAX_COMPLEXITY,
-    MAX_LINES, MOST, Past, Place, Single, class,
+    COGNITIVE, COMPLEXITIES, Copied, CopyPlace, Coupled, Function, Gate, History, Insights, LENGTHS,
+    MAX_COMPLEXITY, MAX_LINES, MOST, Past, Place, Single, class,
 };
 use sidestack_core::{Facts, Sidestack, text};
 
@@ -198,8 +198,12 @@ fn function(function: &Function) -> String {
 }
 
 fn copied(copy: &Copied) -> String {
-    let places: Vec<String> = copy.places.iter().map(|(path, line)| format!("{path}:{line}")).collect();
-    format!("{}: {}", lines(copy.lines), places.join(" + "))
+    let place = |CopyPlace { path, line, function }: &CopyPlace| match function {
+        Some(function) => format!("{path}:{line} {function}"),
+        None => format!("{path}:{line}"),
+    };
+    let places: Vec<String> = copy.places.iter().map(place).collect();
+    format!("{}: {}", words::copied(copy), places.join(" + "))
 }
 
 /// How often two files changed at once, of all their changes.

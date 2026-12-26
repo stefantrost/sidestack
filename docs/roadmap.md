@@ -30,7 +30,7 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   `app/src/state.rs` has exactly 60. A field that belongs to others goes into their struct, such as `Arranging` or `Planning`.
 - Since 2026-12-26, code is measured by `crates/metrics`, a library that knows nothing about Sidestack (decision 54). The insights
   also have cognitive complexity, duplicated code and ignored errors, and hotspots go by what changed in the function itself. The
-  user hasn't seen them yet. Next, step by step: which code uses which, then pictures of what a change touches and how parts belong
+  user missed the duplicates that mattered, so functions that are almost the same are in that list, too. Next, step by step: which code uses which, then pictures of what a change touches and how parts belong
   together.
 - `row` in `app/src/terminal/draw.rs` runs for each row that changes: time it before and after, a slower lookup shows at once.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
@@ -469,6 +469,7 @@ After this, the user knows which code of a project is worth cleaning up before g
 - [x] `sidestack insights` for agents: the worst of each list, one list, or one file
 - [x] `sidestack gate` fails when a function is too long or too complex
 - [x] Cognitive complexity, duplicated code and ignored errors, and hotspots by the changes of the function itself
+- [x] Functions that are almost the same, in the list of duplicated code
 - [ ] The user finds the page useful, and says which parts to keep
 
 Done when: the user cleaned something up because of this page.

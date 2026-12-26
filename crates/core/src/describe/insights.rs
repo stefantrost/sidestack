@@ -6,7 +6,7 @@ use jiff::tz::TimeZone;
 
 use super::count;
 use crate::insights::{
-    BULK, CHANGES, COGNITIVE, COMPLEXITIES, Coupled, History, Insights, LONG, Rewritten, Step,
+    BULK, CHANGES, COGNITIVE, COMPLEXITIES, Copied, Coupled, History, Insights, LONG, Rewritten, Step,
 };
 
 pub fn size(read: &Insights) -> String {
@@ -43,12 +43,26 @@ pub fn cognitive(read: &Insights) -> String {
 }
 
 pub fn copies(read: &Insights) -> String {
-    let share = percent(read.copied, read.lines).unwrap_or_default();
-    match read.copies.len() {
-        0 => "No code is there more than once.".into(),
-        1 => format!("1 piece of code is there more than once, {share} of all lines."),
-        n => format!("{} pieces of code are there more than once, {share} of all lines.", number(n)),
+    let differ = read.copies.iter().filter(|copy| copy.differs()).count();
+    let pieces = match (read.copies.len(), differ) {
+        (0, _) => return "No code is there more than once.".into(),
+        (1, 0) => "1 piece of code is there more than once.".into(),
+        (1, _) => "1 piece of code is there more than once, with differences.".into(),
+        (n, 0) => format!("{} pieces of code are there more than once.", number(n)),
+        (n, differ) => {
+            let (all, differ) = (number(n), number(differ));
+            format!("{all} pieces of code are there more than once, {differ} of them with differences.")
+        }
+    };
+    match percent(read.copied, read.lines) {
+        Some(share) => format!("{pieces} Exact copies are {share} of all lines."),
+        None => pieces,
     }
+}
+
+/// How much of the longest place is in the others.
+pub fn copied(copy: &Copied) -> String {
+    if copy.differs() { format!("{} of {} lines", copy.lines, copy.of) } else { lines(copy.lines) }
 }
 
 pub fn ignored(read: &Insights) -> String {

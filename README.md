@@ -67,7 +67,7 @@ The Insights tab (⌘I) shows where work on the code is hard. Each list starts w
 
 - **Size**, **Function length** and **Complexity**: lines of code, and how much of it is in long or complex functions
 - **Cognitive complexity**: how hard functions are to follow, where branches inside of others count more
-- **Duplicated code**: lines that are the same in several places. A click opens two of them side by side
+- **Duplicated code**: the same lines in several places, and functions that are almost the same. A click opens two side by side
 - **Ignored errors**: places where something can go wrong and the code goes on without telling anyone
 - **Hotspots**: functions that are hard to follow and were changed again and again
 - **Relative churn**: files whose lines are replaced again and again, for their size

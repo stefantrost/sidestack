@@ -11,10 +11,11 @@ mod diff;
 mod file;
 mod ignored;
 mod language;
+mod similar;
 mod syntax;
 mod text;
 
 pub use changes::{COMMITTED, PATCH, UNCOMMITTED, changes};
-pub use copies::{Copied, copies};
+pub use copies::{Copied, Place, copies};
 pub use file::{File, Function, Spot, read};
 pub use language::{is_code, is_test, patterns};

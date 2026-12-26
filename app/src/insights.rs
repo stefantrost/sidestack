@@ -12,7 +12,7 @@ use sidestack_core::describe::insights::{
 };
 use sidestack_core::git::Commit;
 use sidestack_core::insights::{
-    COGNITIVE, COMPLEXITIES, Copied, Coupled, Function, History, Insights, LENGTHS, Language, MOST, Place,
+    COGNITIVE, COMPLEXITIES, CopyPlace, Coupled, Function, History, Insights, LENGTHS, Language, MOST, Place,
     Rewritten, Span, Step, class,
 };
 
@@ -110,23 +110,31 @@ fn cognitive(page: &Page, read: &Insights, k: &Kit) -> El {
 fn copies(page: &Page, read: &Insights, k: &Kit) -> El {
     let most = read.copies.iter().map(|copy| copy.lines).max().unwrap_or(0);
     let entries = read.copies.iter().take(MOST).filter_map(|copy| {
-        let Copied { lines, places } = copy;
-        let [one, other, ..] = &places[..] else { return None };
-        let ((folder, name), (_, other_name)) = (split(&one.0), split(&other.0));
-        let more = if places.len() > 2 { format!(" + {} more", places.len() - 2) } else { String::new() };
-        let both = if one.0 == other.0 { "twice".into() } else { format!("+ {other_name}") };
-        let all: Vec<String> = places.iter().map(|(path, line)| format!("{path}, line {line}")).collect();
+        let [one, other, ..] = &copy.places[..] else { return None };
+        let name = |copy: &CopyPlace| copy.function.clone().unwrap_or_else(|| split(&copy.path).1.into());
+        let mut names = match (name(one), name(other)) {
+            (one, other) if one == other => format!("{one} twice"),
+            (one, other) => format!("{one} + {other}"),
+        };
+        if copy.places.len() > 2 {
+            names += &format!(" + {} more", copy.places.len() - 2);
+        }
+        let files =
+            if one.path == other.path { one.path.clone() } else { format!("{} + {}", one.path, other.path) };
+        let places = copy.places.iter().map(|at| format!("\n{}, line {}", at.path, at.line));
+        let value = words::copied(copy);
         Some(Entry {
-            name: format!("{name} {both}{more}"),
-            place: folder.into(),
-            value: words::lines(*lines),
-            about: all.join("\n"),
-            open: Open::Places([one.clone(), other.clone()]),
-            ..Entry::file(&one.0, share(*lines, most), k)
+            name: names.clone(),
+            place: files,
+            about: format!("{names}\n{value} are the same{}", places.collect::<String>()),
+            value,
+            color: if copy.differs() { k.c.warning.icon } else { k.c.icon_muted },
+            open: Open::Places([one, other].map(|at| (at.path.clone(), at.line))),
+            ..Entry::file(&one.path, share(copy.lines, most), k)
         })
     });
-    let about = "At least 6 lines that are the same in several places. Imports and brackets don't count. A click \
-                 opens two of them side by side.";
+    let about = "The same lines in several places, at least 6. Yellow ones are functions that are almost the same: a \
+                 change to one may be missing in the other. A click opens two of them side by side.";
     let about = if read.copies.is_empty() { "" } else { about };
     let list = self::entries("copies", entries.collect(), page, k);
     part("Duplicated code", &words::copies(read), about, [list], k)

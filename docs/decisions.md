@@ -380,6 +380,9 @@ First came what helps to decide where to work:
   anywhere in a file made each long function in it a hotspot. The worst one here was `App::new`, 60 plain lines, one for each field.
   A function counts with a cognitive complexity above 5 and at least 2 changes.
 - Duplicated code and ignored errors. A comment that says why takes an ignored error off the list.
+- Duplicated code also has functions that are only almost the same, by name and in yellow. At first there were exact copies only.
+  In a project of the user's, two parsers for the same files had drifted apart, which was a bug, and they showed as two nameless
+  pieces of 12 and 8 lines. They have 35 of 61 lines in common.
 - The gate stays as it is, with cyclomatic complexity.
 
 Sidestack's own reader stayed and got the new numbers, instead of the other way around: it knows Swift and shell scripts. So both
