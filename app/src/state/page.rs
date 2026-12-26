@@ -17,6 +17,16 @@ use crate::details::Details;
 use crate::tabs::{self, Tab};
 use crate::terminal;
 
+/// What was read for the page shown.
+pub enum Answer {
+    /// What came of a session, by the number of the request.
+    Session { request: u32, review: Result<Review> },
+    /// What the project's code tells, by the number of the request.
+    Code { request: u32, read: Result<Box<Insights>> },
+    /// What a commit changed, by its hash.
+    Commit { hash: String, shown: Result<Box<commit::Shown>> },
+}
+
 impl App {
     /// Shows a tab. The terminal's takes it out of the split.
     pub fn show_tab(&mut self, tab: Tab) {
@@ -72,11 +82,19 @@ impl App {
         self.requests += 1;
         let request = self.requests;
         self.background("read the session", move || {
-            Some(News::Reviewed { request, review: sidestack.review(&facts, &session) })
+            Some(News::Answered(Answer::Session { request, review: sidestack.review(&facts, &session) }))
         });
     }
 
-    pub(super) fn take_review(&mut self, request: u32, review: Result<Review>) {
+    pub(super) fn take_answer(&mut self, answer: Answer) {
+        match answer {
+            Answer::Session { request, review } => self.take_review(request, review),
+            Answer::Code { request, read } => self.take_insights(request, read),
+            Answer::Commit { hash, shown } => self.take_commit(&hash, shown),
+        }
+    }
+
+    fn take_review(&mut self, request: u32, review: Result<Review>) {
         if let Some(details) = self.details.as_mut().filter(|_| request == self.requests) {
             details.review = Some(review.map_err(|e| format!("{e:#}")));
         }
@@ -91,11 +109,11 @@ impl App {
         let request = self.requests;
         self.insights.get_or_insert_default().request = request;
         self.background("read the code", move || {
-            Some(News::Measured { request, read: sidestack.insights(&facts).map(Box::new) })
+            Some(News::Answered(Answer::Code { request, read: sidestack.insights(&facts).map(Box::new) }))
         });
     }
 
-    pub(super) fn take_insights(&mut self, request: u32, read: Result<Box<Insights>>) {
+    fn take_insights(&mut self, request: u32, read: Result<Box<Insights>>) {
         if let Some(page) = self.insights.as_mut().filter(|page| page.request == request) {
             page.read = Some(read.map(|read| *read).map_err(|e| format!("{e:#}")));
         }
@@ -109,11 +127,11 @@ impl App {
         self.close_commit();
         self.commit = Some(Opened { commit, from, about: None });
         self.background("read the commit", move || {
-            Some(News::Shown { shown: commit::read(&dir, &hash), hash })
+            Some(News::Answered(Answer::Commit { shown: commit::read(&dir, &hash), hash }))
         });
     }
 
-    pub(super) fn take_commit(&mut self, hash: &str, shown: Result<Box<commit::Shown>>) {
+    fn take_commit(&mut self, hash: &str, shown: Result<Box<commit::Shown>>) {
         let terminal_is_shown = self.terminal_is_shown();
         let Some(opened) = self.commit.as_mut().filter(|opened| opened.commit.hash == hash) else { return };
         let shown = shown.map(|shown| {

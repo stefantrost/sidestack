@@ -16,13 +16,12 @@ use std::sync::mpsc::{self, Receiver};
 use anyhow::Result;
 use jiff::Timestamp;
 use rune::login_item::{self, LoginItemError, LoginItemStatus};
-use rune::{AppHandle, PointerPress, TextEdit, Tray, TrayItem, Tx, Waker, WindowHandle, WindowPlacement};
+use rune::{AppHandle, Tray, TrayItem, Tx, Waker, WindowHandle, WindowPlacement};
 use rune_kit::CopyButtonState;
 use rune_kit::diff::DiffState;
 use rune_kit::shell::PaneState;
 use rune_notify::Permission;
 use serde_json::Value;
-use sidestack_core::arrangement::Section;
 use sidestack_core::config::Provider;
 use sidestack_core::reminder::Log;
 use sidestack_core::sessions::Tool;
@@ -39,6 +38,7 @@ use crate::terminal::{Screen, Size};
 use crate::{insights, menu, placement, settings, tray};
 
 use news::{Outbox, Underway};
+use projects::Arranging;
 use reminders::Remind;
 use tickets::Planning;
 
@@ -114,20 +114,8 @@ pub struct App {
     /// How the project list is arranged. `None` when that can't be read, so that it isn't lost by
     /// saving another one.
     pub arrangement: Option<Arrangement>,
-    /// The project whose menu is open, by key, and where.
-    pub project_menu: Option<(String, PointerPress)>,
-    /// The group whose menu is open.
-    pub group_menu: Option<String>,
-    /// What the name being typed is for.
-    pub naming: Option<Naming>,
-    pub name: TextEdit,
-    /// The part of the list a project is dragged over.
-    pub drop: Option<Section>,
+    pub arranging: Arranging,
     pub new_project: Option<NewProject>,
-    /// Key of a project just created, to show once it is found.
-    created: Option<String>,
-    /// Key of a project to scroll to in the list.
-    reveal: Option<String>,
     /// The coding agents installed, looked up with every scan.
     pub tools: Vec<Tool>,
     /// Whether the user is being asked where their projects are. No project is selected meanwhile.
@@ -148,21 +136,27 @@ pub struct App {
     inbox: Receiver<News>,
 }
 
+/// Which reminders were sent and how the project list is arranged, from the app's data folder. With what to
+/// tell the user when that can't be read.
+fn remembered(data: Option<&Path>) -> (Log, Option<Arrangement>, Option<String>) {
+    let Some(data) = data else { return (Log::default(), Some(Arrangement::default()), None) };
+    let mut error = None;
+    let reminders = Log::load(data).unwrap_or_else(|e| {
+        error = Some(format!("Can't tell which reminders were sent: {e:#}"));
+        Log::default()
+    });
+    let arrangement = Arrangement::load(data);
+    let arrangement = arrangement.map_err(|e| error = Some(format!("Can't read your groups: {e:#}"))).ok();
+    (reminders, arrangement, error)
+}
+
 impl App {
     pub fn new(sidestack: Result<Sidestack>, outside: Outside) -> App {
-        let (sidestack, mut error) = match sidestack {
+        let (sidestack, problem) = match sidestack {
             Ok(sidestack) => (Some(Arc::new(sidestack)), None),
             Err(e) => (None, Some(format!("Can't start: {e:#}"))),
         };
-        let reminders = sidestack.as_ref().map_or_else(|| Ok(Log::default()), |s| Log::load(s.data()));
-        let reminders = reminders.unwrap_or_else(|e| {
-            error = Some(format!("Can't tell which reminders were sent: {e:#}"));
-            Log::default()
-        });
-        let arrangement =
-            sidestack.as_ref().map_or_else(|| Ok(Arrangement::default()), |s| Arrangement::load(s.data()));
-        let arrangement =
-            arrangement.map_err(|e| error = Some(format!("Can't read your groups: {e:#}"))).ok();
+        let (reminders, arrangement, error) = remembered(sidestack.as_ref().map(|s| s.data()));
         let (outbox, inbox) = mpsc::channel();
         App {
             sidebar: PaneState::new(270.0).range(200.0, 420.0),
@@ -189,7 +183,7 @@ impl App {
             whole_plans: HashSet::new(),
             writing: HashSet::new(),
             failed: HashMap::new(),
-            error,
+            error: problem.or(error),
             path_copied: CopyButtonState::new(),
             now: Timestamp::now(),
             placement: sidestack.as_ref().and_then(|s| placement::load(s.data())),
@@ -200,14 +194,8 @@ impl App {
             notifications: None,
             open_select: None,
             arrangement,
-            project_menu: None,
-            group_menu: None,
-            naming: None,
-            name: TextEdit::default(),
-            drop: None,
+            arranging: Arranging::default(),
             new_project: None,
-            created: None,
-            reveal: None,
             tools: Vec::new(),
             welcome: sidestack.as_ref().is_some_and(|s| s.config.has_no_places()),
             missing: Vec::new(),
@@ -455,7 +443,7 @@ impl App {
         if let Some(text) = self.screen.as_mut().and_then(Screen::copied) {
             tx.copy(text);
         }
-        if let Some(key) = self.reveal.take() {
+        if let Some(key) = self.arranging.reveal.take() {
             tx.scroll_into_view(key);
         }
         if let Some(key) = self.focus.take() {

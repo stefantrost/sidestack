@@ -965,7 +965,7 @@ mod tests {
 
         window.drag("playground/alpha", "group-Work");
         assert_eq!(groups(&window), (some("Work"), some("Work")));
-        assert_eq!(window.rt.state.drop, None);
+        assert_eq!(window.rt.state.arranging.drop, None);
         assert!(window.rt.find("folder-playground").is_none(), "a folder without projects isn't shown");
 
         window.choose("group-menu-Work", "rename");

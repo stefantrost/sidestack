@@ -10,13 +10,11 @@ use jiff::{Timestamp, ZonedDateTime};
 use rune::login_item::{LoginItemError, LoginItemStatus};
 use rune::{AppHandle, Waker};
 use rune_notify::Permission;
-use sidestack_core::insights::Insights;
-use sidestack_core::review::Review;
 use sidestack_core::todo::Ticket;
 use sidestack_core::{Agent, Facts, Sidestack, agents};
 
 use super::App;
-use crate::commit;
+use super::page::Answer;
 use crate::outside::Outside;
 use crate::tabs::Tab;
 
@@ -45,21 +43,8 @@ pub enum News {
         project: String,
         session: String,
     },
-    /// What came of a session, by the number of the request.
-    Reviewed {
-        request: u32,
-        review: Result<Review>,
-    },
-    /// What the project's code tells, by the number of the request.
-    Measured {
-        request: u32,
-        read: Result<Box<Insights>>,
-    },
-    /// What a commit changed, by its hash.
-    Shown {
-        hash: String,
-        shown: Result<Box<commit::Shown>>,
-    },
+    /// Something the page shown asked for.
+    Answered(Answer),
     /// Something the user asked for didn't work.
     Failed(String),
     Login(Result<LoginItemStatus, LoginItemError>),
@@ -220,6 +205,13 @@ impl App {
             self.background("scan projects", move || Some(News::Scanned(scan(&sidestack))));
     }
 
+    /// Reads the projects again, unless that is under way.
+    fn come_back(&mut self) {
+        if !self.underway.scanning {
+            self.scan();
+        }
+    }
+
     fn take_scan(&mut self, result: Result<Scan>) {
         self.underway.scanning = false;
         let again = std::mem::take(&mut self.underway.scan_again);
@@ -276,13 +268,10 @@ impl App {
                 return false;
             }
             News::Looked { agents, programs, outdated } => return self.take_look(agents, programs, outdated),
-            News::Focused if self.underway.scanning => {}
-            News::Focused => self.scan(),
+            News::Focused => self.come_back(),
             News::Scanned(result) => self.take_scan(result),
             News::Session { project, session } => self.take_session(&project, session),
-            News::Reviewed { request, review } => self.take_review(request, review),
-            News::Measured { request, read } => self.take_insights(request, read),
-            News::Shown { hash, shown } => self.take_commit(&hash, shown),
+            News::Answered(answer) => self.take_answer(answer),
             News::Written { key, result } => self.take_readme(key, result),
             News::Login(result) => self.take_login(result),
             News::Notifications(permission) => self.notifications = Some(permission),
@@ -296,8 +285,8 @@ impl App {
         agents::settle(&mut self.agents, &scan.facts);
         self.projects = Some(scan.facts);
         let there = |key: &mut String| self.projects.iter().flatten().any(|f| f.project.key() == *key);
-        if let Some(key) = self.created.take_if(there) {
-            self.reveal = Some(key.clone());
+        if let Some(key) = self.arranging.created.take_if(there) {
+            self.arranging.reveal = Some(key.clone());
             self.select(key);
         }
         self.take_ideas(scan.ideas);

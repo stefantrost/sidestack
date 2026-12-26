@@ -4,14 +4,33 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
-use rune::TextEdit;
+use rune::{PointerPress, TextEdit};
 use serde_json::json;
 use sidestack_core::Arrangement;
+use sidestack_core::arrangement::Section;
 use sidestack_core::project::suggest_name;
 use sidestack_core::todo::Ticket;
 
 use super::App;
 use crate::new_project::NewProject;
+
+/// What the user is doing with the list of projects.
+#[derive(Default)]
+pub struct Arranging {
+    /// The project whose menu is open, by key, and where.
+    pub project_menu: Option<(String, PointerPress)>,
+    /// The group whose menu is open.
+    pub group_menu: Option<String>,
+    /// What the name being typed is for.
+    pub naming: Option<Naming>,
+    pub name: TextEdit,
+    /// The part of the list a project is dragged over.
+    pub drop: Option<Section>,
+    /// Key of a project just created, to show once it is found.
+    pub(super) created: Option<String>,
+    /// Key of a project to scroll to in the list.
+    pub(super) reveal: Option<String>,
+}
 
 /// Which group a name is typed for.
 pub enum Naming {
@@ -74,7 +93,7 @@ impl App {
                 if let Some(idea) = idea {
                     self.tick_ticket(idea);
                 }
-                self.created = Some(key);
+                self.arranging.created = Some(key);
                 self.scan();
             }
             Err(e) => new.problem = Some(format!("{e:#}")),
@@ -108,15 +127,16 @@ impl App {
             }
             Naming::Rename(name) => name.clone(),
         };
-        self.name = TextEdit::new(name);
-        (self.name.anchor, self.name.focus, self.name.focused) = (0, self.name.text.len(), true);
-        self.naming = Some(naming);
+        self.arranging.name = TextEdit::new(name);
+        (self.arranging.name.anchor, self.arranging.name.focus, self.arranging.name.focused) =
+            (0, self.arranging.name.text.len(), true);
+        self.arranging.naming = Some(naming);
     }
 
     /// Applies the name typed. Without one, nothing changes.
     pub fn finish_naming(&mut self) {
-        let Some(naming) = self.naming.take() else { return };
-        let name = self.name.text.trim().to_owned();
+        let Some(naming) = self.arranging.naming.take() else { return };
+        let name = self.arranging.name.text.trim().to_owned();
         if name.is_empty() {
             return;
         }

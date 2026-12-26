@@ -292,8 +292,10 @@ impl App {
 
     /// Whether a menu or a field gets what is typed.
     fn keys_are_taken(&self) -> bool {
-        let menu = self.open_select.is_some() || self.project_menu.is_some() || self.group_menu.is_some();
-        menu || self.naming.is_some() || self.new_project.is_some() || self.planning.typing
+        let menu = self.open_select.is_some()
+            || self.arranging.project_menu.is_some()
+            || self.arranging.group_menu.is_some();
+        menu || self.arranging.naming.is_some() || self.new_project.is_some() || self.planning.typing
     }
 
     /// Gives a key to the terminal while it is shown, whatever has the focus. Those with ⌘ stay with the app.

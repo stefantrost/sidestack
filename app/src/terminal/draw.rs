@@ -185,12 +185,22 @@ fn strokes(c: char) -> Option<[u8; 4]> {
     (*strokes != [0; 4]).then_some(*strokes)
 }
 
+/// The quarters of a cell that the characters from `▖` to `▟` fill: the upper two, then the lower two.
+const QUARTERS: [[bool; 4]; 10] = [
+    [false, false, true, false], // ▖
+    [false, false, false, true], // ▗
+    [true, false, false, false], // ▘
+    [true, false, true, true],   // ▙
+    [true, false, false, true],  // ▚
+    [true, true, true, false],   // ▛
+    [true, true, false, true],   // ▜
+    [false, true, false, false], // ▝
+    [false, true, true, false],  // ▞
+    [false, true, true, true],   // ▟
+];
+
 /// Parts of a cell that block characters fill: left, top, right and bottom, as fractions.
 fn blocks(c: char) -> Option<Vec<[f32; 4]>> {
-    let quarters = |parts: [bool; 4]| {
-        let places = [[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 1.0, 0.5], [0.0, 0.5, 0.5, 1.0], [0.5, 0.5, 1.0, 1.0]];
-        places.into_iter().zip(parts).filter(|(_, on)| *on).map(|(place, _)| place).collect()
-    };
     Some(match c {
         '▀' => vec![[0.0, 0.0, 1.0, 0.5]],
         '▁'..='█' => vec![[0.0, 1.0 - (c as u32 - 0x2580) as f32 / 8.0, 1.0, 1.0]],
@@ -198,16 +208,12 @@ fn blocks(c: char) -> Option<Vec<[f32; 4]>> {
         '▐' => vec![[0.5, 0.0, 1.0, 1.0]],
         '▔' => vec![[0.0, 0.0, 1.0, 0.125]],
         '▕' => vec![[0.875, 0.0, 1.0, 1.0]],
-        '▖' => quarters([false, false, true, false]),
-        '▗' => quarters([false, false, false, true]),
-        '▘' => quarters([true, false, false, false]),
-        '▙' => quarters([true, false, true, true]),
-        '▚' => quarters([true, false, false, true]),
-        '▛' => quarters([true, true, true, false]),
-        '▜' => quarters([true, true, false, true]),
-        '▝' => quarters([false, true, false, false]),
-        '▞' => quarters([false, true, true, false]),
-        '▟' => quarters([false, true, true, true]),
+        '▖'..='▟' => {
+            let places =
+                [[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 1.0, 0.5], [0.0, 0.5, 0.5, 1.0], [0.5, 0.5, 1.0, 1.0]];
+            let filled = places.into_iter().zip(QUARTERS[c as usize - '▖' as usize]);
+            filled.filter(|(_, is_filled)| *is_filled).map(|(place, _)| place).collect()
+        }
         _ => return None,
     })
 }

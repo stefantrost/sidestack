@@ -25,10 +25,10 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   says it looks great, but not yet which parts tell them something.
 - Since 2026-12-25, `sidestack insights` prints the same for agents, who are told about it in their rules (decision 52). No agent
   was seen to use it because of those rules yet.
-- The first cleanup because of the insights was `app/src/state.rs` on 2026-12-25: `App::receive` was the worst hotspot, and the
-  file almost twice as long as the next one. `App::new` is still among the long functions, as a mere list of fields. Then came
-  `read` and `load` in `crates/core/src/sessions.rs`, and in `app/src/terminal` `physical` in `ghostty.rs`, and `row` and `strokes`
-  in `draw.rs`. That one runs for each row that changes: time it before and after, a slower lookup shows at once.
+- On 2026-12-25 and 26, the code was cleaned up by its own insights, from the worst hotspot to the last function over the user's
+  limits: 60 lines and a complexity of 10. `App::new` in `app/src/state.rs` has exactly 60. A field that belongs to others goes
+  into their struct, such as `Arranging`, `Planning` or `Underway`.
+- `row` in `app/src/terminal/draw.rs` runs for each row that changes: time it before and after, a slower lookup shows at once.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
   `scripts/bundle.sh --install` updates and reopens it.
 - The user tried the menus, the top bar icon, the settings and clicking a notification in the installed app:

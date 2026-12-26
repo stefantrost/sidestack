@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use rune::{El, Tx, col, el, row};
 use rune_kit::{
@@ -172,42 +173,52 @@ pub fn document(text: &str, path: &str, k: &Kit) -> El {
 
 /// What is left of a plan. The whole file only when asked for, or when it has no checkboxes to tell.
 fn plan(plan: &Plan, s: &App, k: &Kit) -> El {
-    let mut about = plan.path.clone();
-    if plan.open > 0 {
-        about += &format!(", {} open", plan.open);
-    }
-    about += ".";
-    if let Some(age) = age(plan, s.now) {
-        about += &format!(" {age}");
-    }
-    if plan.frozen {
-        about += " No longer maintained, so it may be out of date.";
-    }
-    let mut body = col().w_full().gap(22.0).child(small(&about, k));
+    let mut body = col().w_full().gap(22.0).child(small(&about(plan, s.now), k));
     let tells = plan.tickets.is_some() || plan.open + plan.done > 0;
     if plan.tickets.is_none() && tells && plan.open == 0 {
         body = body.child(paragraph("Nothing is left to do.", k.c.text_muted, k));
     }
     let parts = plan.left.iter().enumerate();
     body = body.children(parts.map(|(i, p)| part(p, &plan.path, k).key(format!("part-{i}"))));
-    let Some(file) = &plan.file else { return body };
+    match &plan.file {
+        Some(file) => body.children(plan_file(plan, file, tells, s, k)),
+        None => body,
+    }
+}
+
+/// Where a plan is, how much of it is open, and how far it can be trusted.
+fn about(plan: &Plan, now: Timestamp) -> String {
+    let mut about = plan.path.clone();
+    if plan.open > 0 {
+        about += &format!(", {} open", plan.open);
+    }
+    about += ".";
+    if let Some(age) = age(plan, now) {
+        about += &format!(" {age}");
+    }
+    if plan.frozen {
+        about += " No longer maintained, so it may be out of date.";
+    }
+    about
+}
+
+/// The buttons for a plan's file, and its text. That is hidden at first when the plan `tells` what is left.
+fn plan_file(plan: &Plan, file: &str, tells: bool, s: &App, k: &Kit) -> impl Iterator<Item = El> {
     let whole = s.whole_plans.contains(&plan.path);
     let button = |label: &str, press: fn(&mut App, &str)| {
         let path = plan.path.clone();
         let button = Button::new(label).variant(ButtonVariant::Outline).control_size(ControlSize::Small);
         button.on_press(move |s: &mut App| press(s, &path)).build(k)
     };
-    let mut buttons = row().gap(8.0);
-    if tells {
+    let toggle = tells.then(|| {
         let label = if whole { "Hide the whole file" } else { "Show the whole file" };
-        buttons = buttons.child(button(label, App::toggle_whole_plan).key(format!("whole-{}", plan.path)));
-    }
+        button(label, App::toggle_whole_plan).key(format!("whole-{}", plan.path))
+    });
     let edit = button("Edit in nvim", App::edit_file).key(format!("edit-{}", plan.path));
-    body = body.child(buttons.child(edit));
-    if tells && whole {
-        body = body.child(el().w_full().h(1.0).fill(k.c.border_muted));
-    }
-    body.children((whole || !tells).then(|| document(file, &plan.path, k).key("file")))
+    let buttons = row().gap(8.0).children(toggle).child(edit);
+    let line = (tells && whole).then(|| el().w_full().h(1.0).fill(k.c.border_muted));
+    let text = (whole || !tells).then(|| document(file, &plan.path, k).key("file"));
+    [Some(buttons), line, text].into_iter().flatten()
 }
 
 fn part(part: &Part, path: &str, k: &Kit) -> El {

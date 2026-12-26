@@ -26,6 +26,25 @@ pub struct NewProject {
 
 pub fn dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let (Some(new), Some(config)) = (&s.new_project, s.config()) else { return };
+    // Shown on top of the dialog.
+    let mut above = Vec::new();
+    let place = place_field(s, new, &config.folders, k, &mut above);
+    let body = col().w_full().padding(PADDING).gap(18.0);
+    Dialog::new("new-project-dialog", "New project")
+        .description(match new.idea {
+            Some(_) => "Creates an empty folder and ticks the idea.",
+            None => "Creates an empty folder.",
+        })
+        .width(WIDTH)
+        .fit()
+        .open(true)
+        .on_close(|s: &mut App| s.new_project = None)
+        .child(body.child(name_field(new, k)).child(place).child(buttons(new, k)))
+        .build(k, layer);
+    layer.extend(above);
+}
+
+fn name_field(new: &NewProject, k: &Kit) -> El {
     let name = TextInput::new(&new.name)
         .label("Name")
         .width(None)
@@ -34,9 +53,12 @@ pub fn dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
         .on_submit(|s: &mut App, _: &mut Tx| s.create_project())
         .build(k)
         .key("new-project-name");
-    let name = Field::new().label("Name").control(name).error_opt(new.problem.as_deref()).build(k);
+    Field::new().label("Name").control(name).error_opt(new.problem.as_deref()).build(k)
+}
 
-    let mut places: Vec<PathBuf> = config.folders.iter().map(|folder| s.expand(folder)).collect();
+/// Lets the user choose one of `folders` or another place. The menu goes into `above`.
+fn place_field(s: &App, new: &NewProject, folders: &[String], k: &Kit, above: &mut Vec<El>) -> El {
+    let mut places: Vec<PathBuf> = folders.iter().map(|folder| s.expand(folder)).collect();
     if !places.contains(&new.place) {
         places.push(new.place.clone());
     }
@@ -44,8 +66,6 @@ pub fn dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
     let mut options: Vec<SelectOption> =
         places.iter().map(|place| SelectOption::new(id(place), s.shorten(place))).collect();
     options.push(SelectOption::new(OTHER, "Other folder…"));
-    // Shown on top of the dialog.
-    let mut above = Vec::new();
     let place = Select::options(PLACE, options)
         .label("Where")
         .appearance(SelectAppearance::Field)
@@ -62,33 +82,23 @@ pub fn dialog(s: &App, k: &Kit, layer: &mut Vec<El>) {
                 change(s, |new| (new.place, new.problem) = (id.into(), None));
             }
         })
-        .build(k, &mut above);
-    let place = Field::new().label("Where").control(place).build(k);
+        .build(k, above);
+    Field::new().label("Where").control(place).build(k)
+}
 
+fn buttons(new: &NewProject, k: &Kit) -> El {
     let cancel =
         Button::new("Cancel").variant(ButtonVariant::Ghost).on_press(|s: &mut App| s.new_project = None);
     let create = Button::new("Create")
         .variant(ButtonVariant::Contrast)
         .disabled(new.name.text.trim().is_empty())
         .on_press(|s: &mut App| s.create_project());
-    let buttons = row()
+    row()
         .w_full()
         .justify_end()
         .gap(8.0)
         .child(cancel.build(k).key("cancel-project"))
-        .child(create.build(k).key("create-project"));
-    Dialog::new("new-project-dialog", "New project")
-        .description(match new.idea {
-            Some(_) => "Creates an empty folder and ticks the idea.",
-            None => "Creates an empty folder.",
-        })
-        .width(WIDTH)
-        .fit()
-        .open(true)
-        .on_close(|s: &mut App| s.new_project = None)
-        .child(col().w_full().padding(PADDING).gap(18.0).child(name).child(place).child(buttons))
-        .build(k, layer);
-    layer.extend(above);
+        .child(create.build(k).key("create-project"))
 }
 
 fn change(s: &mut App, change: impl FnOnce(&mut NewProject)) {

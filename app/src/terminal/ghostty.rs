@@ -10,7 +10,7 @@ use libghostty_vt::key::Key as K;
 use libghostty_vt::mode::Mode;
 use libghostty_vt::paste::Options;
 use libghostty_vt::point::{Coordinate, Point};
-use libghostty_vt::render::{CellIterator, RenderState, RowIterator};
+use libghostty_vt::render::{CellIteration, CellIterator, RenderState, RowIterator};
 use libghostty_vt::report::SizeReportSize;
 use libghostty_vt::screen::{CellWide, Screen};
 use libghostty_vt::style::Underline;
@@ -138,7 +138,7 @@ impl Ghostty {
     fn try_draw(&mut self, row: &mut dyn FnMut(usize, &Line)) -> Result<()> {
         let snapshot = self.screen.update(&self.terminal)?;
         let colors = snapshot.colors()?;
-        let (foreground, background) = (rgb(colors.foreground), rgb(colors.background));
+        let colors = (rgb(colors.foreground), rgb(colors.background));
         let cursor = snapshot.cursor()?;
         self.cursor = cursor.viewport.filter(|_| cursor.visible).map(|at| Cursor {
             col: at.x,
@@ -154,40 +154,7 @@ impl Ghostty {
             self.line.clear();
             let mut cells = self.cells.update(dirty)?;
             while let Some(cell) = cells.next() {
-                let width = match cell.raw_cell()?.wide()? {
-                    CellWide::SpacerTail => continue,
-                    CellWide::Wide => 2,
-                    _ => 1,
-                };
-                let start = self.line.text.len();
-                if cell.graphemes_len()? > 0 {
-                    // Replaces what the buffer holds.
-                    let mut text = String::new();
-                    cell.graphemes_utf8(&mut text)?;
-                    self.line.text.push_str(&text);
-                }
-                if self.line.text.len() == start {
-                    self.line.text.push(' ');
-                }
-                let mut fg = cell.fg_color()?.map_or(foreground, rgb);
-                let mut bg = cell.bg_color()?.map(rgb);
-                let mut look = Cell { width, selected: cell.is_selected()?, ..Cell::default() };
-                if cell.has_styling()? {
-                    let style = cell.style()?;
-                    if style.inverse {
-                        let back = bg.unwrap_or(background);
-                        (fg, bg) = (back, Some(fg));
-                    }
-                    if style.invisible {
-                        fg = bg.unwrap_or(background);
-                    }
-                    look.bold = style.bold;
-                    look.dim = style.faint;
-                    look.italic = style.italic;
-                    look.underline = style.underline != Underline::None;
-                    look.strike = style.strikethrough;
-                }
-                self.line.cells.push(Cell { end: self.line.text.len() as u32, fg, bg, ..look });
+                add(&mut self.line, cell, colors)?;
             }
             row(y.into(), &self.line);
         }
@@ -221,6 +188,53 @@ impl Ghostty {
     }
 }
 
+/// Adds a cell to a line. `colors` are the usual ones of text and of what is behind it.
+fn add(line: &mut Line, cell: &CellIteration, colors: (Rgb, Rgb)) -> Result<()> {
+    let width = match cell.raw_cell()?.wide()? {
+        CellWide::SpacerTail => return Ok(()),
+        CellWide::Wide => 2,
+        _ => 1,
+    };
+    let start = line.text.len();
+    if cell.graphemes_len()? > 0 {
+        // Replaces what the buffer holds.
+        let mut text = String::new();
+        cell.graphemes_utf8(&mut text)?;
+        line.text.push_str(&text);
+    }
+    if line.text.len() == start {
+        line.text.push(' ');
+    }
+    let end = line.text.len() as u32;
+    line.cells.push(Cell { end, width, ..look(cell, colors)? });
+    Ok(())
+}
+
+/// How the text of a cell looks. Where it ends and how wide it is comes from [`add`].
+fn look(cell: &CellIteration, (foreground, background): (Rgb, Rgb)) -> Result<Cell> {
+    let mut look = Cell {
+        fg: cell.fg_color()?.map_or(foreground, rgb),
+        bg: cell.bg_color()?.map(rgb),
+        selected: cell.is_selected()?,
+        ..Cell::default()
+    };
+    if cell.has_styling()? {
+        let style = cell.style()?;
+        if style.inverse {
+            (look.fg, look.bg) = (look.bg.unwrap_or(background), Some(look.fg));
+        }
+        if style.invisible {
+            look.fg = look.bg.unwrap_or(background);
+        }
+        look.bold = style.bold;
+        look.dim = style.faint;
+        look.italic = style.italic;
+        look.underline = style.underline != Underline::None;
+        look.strike = style.strikethrough;
+    }
+    Ok(look)
+}
+
 fn set_colors(terminal: &mut Terminal<'_>, theme: &Theme) -> Result<()> {
     let mut colors = terminal.default_color_palette()?;
     for i in 0..=255 {
@@ -242,31 +256,34 @@ fn mods(mods: Mods) -> key::Mods {
     theirs
 }
 
+/// Keys that type nothing, by their names in Rune and in the engine.
+static NAMED: [(Key, K); 14] = [
+    (Key::Enter, K::Enter),
+    (Key::Tab, K::Tab),
+    (Key::Backspace, K::Backspace),
+    (Key::Escape, K::Escape),
+    (Key::Up, K::ArrowUp),
+    (Key::Down, K::ArrowDown),
+    (Key::Left, K::ArrowLeft),
+    (Key::Right, K::ArrowRight),
+    (Key::Home, K::Home),
+    (Key::End, K::End),
+    (Key::Insert, K::Insert),
+    (Key::Delete, K::Delete),
+    (Key::PageUp, K::PageUp),
+    (Key::PageDown, K::PageDown),
+];
+
 /// The key, and the character it types without modifiers.
 fn physical(key: &Key) -> Option<(K, char)> {
-    let named = match key {
+    match key {
         Key::Text(text) => {
             let c = text.chars().next()?.to_lowercase().next()?;
-            return Some((typing(c), c));
+            Some((typing(c), c))
         }
-        Key::Enter => K::Enter,
-        Key::Tab => K::Tab,
-        Key::Backspace => K::Backspace,
-        Key::Escape => K::Escape,
-        Key::Up => K::ArrowUp,
-        Key::Down => K::ArrowDown,
-        Key::Left => K::ArrowLeft,
-        Key::Right => K::ArrowRight,
-        Key::Home => K::Home,
-        Key::End => K::End,
-        Key::Insert => K::Insert,
-        Key::Delete => K::Delete,
-        Key::PageUp => K::PageUp,
-        Key::PageDown => K::PageDown,
-        Key::Function(n @ 1..=12) => after(K::F1, n - 1),
-        _ => return None,
-    };
-    Some((named, '\0'))
+        Key::Function(n @ 1..=12) => Some((after(K::F1, n - 1), '\0')),
+        _ => NAMED.iter().find(|(name, _)| name == key).map(|(_, theirs)| (*theirs, '\0')),
+    }
 }
 
 /// The key that types a lowercase character.

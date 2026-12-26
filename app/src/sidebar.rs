@@ -61,8 +61,8 @@ pub fn view(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
         }
         return sidebar.build(k);
     };
-    let mut new =
-        matches!(s.naming, Some(Naming::New { .. })).then(|| name_field(s, k).key("new-group-name"));
+    let mut new = matches!(s.arranging.naming, Some(Naming::New { .. }))
+        .then(|| name_field(s, k).key("new-group-name"));
     for (section, projects) in arrangement.sections(projects) {
         if matches!(section, Section::Folder(_)) {
             // Where the new group will be.
@@ -160,19 +160,19 @@ fn part(
         part = part.action(group_menu(s, arrangement, name, k, layer));
     }
     let mut part = part.key(key).build(k).radius(k.radius.md);
-    if s.drop.as_ref() == Some(&section) {
+    if s.arranging.drop.as_ref() == Some(&section) {
         part = part.fill(k.c.hover);
     }
-    if s.naming.as_ref().is_some_and(|n| matches!(n, Naming::Rename(name) if *name == title)) {
+    if s.arranging.naming.as_ref().is_some_and(|n| matches!(n, Naming::Rename(name) if *name == title)) {
         part = row().w_full().child(name_field(s, k)).key("rename-group");
     }
     let over = section.clone();
     part.on_payload_hover(move |s: &mut App, hover: &PayloadHover, _| {
         if hover.over() {
-            s.drop = Some(over.clone());
-        } else if s.drop.as_ref() == Some(&over) {
+            s.arranging.drop = Some(over.clone());
+        } else if s.arranging.drop.as_ref() == Some(&over) {
             // The next one may have been entered already.
-            s.drop = None;
+            s.arranging.drop = None;
         }
     })
     .on_payload_drop_as(move |s: &mut App, Dragged(project): &Dragged, _, _| {
@@ -185,17 +185,17 @@ fn part(
 }
 
 fn name_field(s: &App, k: &Kit) -> El {
-    TextInput::new(&s.name)
+    TextInput::new(&s.arranging.name)
         .label("Group name")
         .placeholder("Group name")
         .width(None)
-        .on_edit(|s: &mut App| &mut s.name)
+        .on_edit(|s: &mut App| &mut s.arranging.name)
         .on_submit(|s: &mut App, _: &mut Tx| s.finish_naming())
         .on_blur(|s: &mut App, _: &mut Tx| s.finish_naming())
         .on_key_preview(|s: &mut App, event: &KeyEvent, _| {
             let cancel = event.key == Key::Escape;
             if cancel {
-                s.naming = None;
+                s.arranging.naming = None;
             }
             cancel
         })
@@ -204,17 +204,17 @@ fn name_field(s: &App, k: &Kit) -> El {
 
 /// The button with what can be done to a group.
 fn group_menu(s: &App, arrangement: &Arrangement, name: &str, k: &Kit, layer: &mut Vec<El>) -> El {
-    let open = s.group_menu.as_deref() == Some(name);
+    let open = s.arranging.group_menu.as_deref() == Some(name);
     let act = |act: fn(&mut App, &str)| {
         let name = name.to_owned();
         move |s: &mut App| {
-            s.group_menu = None;
+            s.arranging.group_menu = None;
             act(s, &name);
         }
     };
     let trigger = {
         let name = name.to_owned();
-        let press = move |s: &mut App| s.group_menu = (!open).then(|| name.clone());
+        let press = move |s: &mut App| s.arranging.group_menu = (!open).then(|| name.clone());
         icon_button(&MORE, "Change group", press, k)
     };
     let first = arrangement.groups().next() == Some(name);
@@ -226,7 +226,7 @@ fn group_menu(s: &App, arrangement: &Arrangement, name: &str, k: &Kit, layer: &m
     Menu::new(format!("group-menu-{name}"))
         .trigger(trigger)
         .open(open)
-        .on_close(|s: &mut App| s.group_menu = None)
+        .on_close(|s: &mut App| s.arranging.group_menu = None)
         .item(MenuItem::new("Rename").key("rename").on_select(rename))
         .item(MenuItem::new("Move up").key("move-up").disabled(first).on_select(up))
         .item(MenuItem::new("Move down").key("move-down").disabled(last).on_select(down))
@@ -237,19 +237,19 @@ fn group_menu(s: &App, arrangement: &Arrangement, name: &str, k: &Kit, layer: &m
 
 /// Opened with the right mouse button on a project.
 fn project_menu(s: &App, arrangement: &Arrangement, k: &Kit, layer: &mut Vec<El>) {
-    let Some((project, at)) = &s.project_menu else { return };
+    let Some((project, at)) = &s.arranging.project_menu else { return };
     let current = arrangement.group_of(project);
     let put = |group: Option<&str>| {
         let (project, group) = (project.clone(), group.map(str::to_owned));
         move |s: &mut App| {
-            s.project_menu = None;
+            s.arranging.project_menu = None;
             s.arrange(|a| a.put(&project, group.as_deref()));
         }
     };
     let mut menu = Menu::new("project-menu")
         .at(at.x, at.y)
         .open(true)
-        .on_close(|s: &mut App| s.project_menu = None)
+        .on_close(|s: &mut App| s.arranging.project_menu = None)
         .group_label("Group");
     for group in arrangement.groups() {
         let item = MenuItem::new(group).key(format!("to-group-{group}")).radio(current == Some(group));
@@ -261,7 +261,7 @@ fn project_menu(s: &App, arrangement: &Arrangement, k: &Kit, layer: &mut Vec<El>
     }
     let project = project.clone();
     menu.item(MenuItem::new("New group…").key("to-new-group").on_select(move |s: &mut App| {
-        s.project_menu = None;
+        s.arranging.project_menu = None;
         s.start_naming(Naming::New { project: Some(project.clone()) });
     }))
     .build_overlay(k, layer);
@@ -295,7 +295,7 @@ fn project(s: &App, facts: &Facts, k: &Kit) -> El {
         .selected(s.selected.as_ref() == Some(&key))
         .on_select(move |s: &mut App, _: &mut Tx| s.select(select.clone()))
         .build(k)
-        .on_secondary_press(move |s: &mut App, at, _| s.project_menu = Some((menu.clone(), at)))
+        .on_secondary_press(move |s: &mut App, at, _| s.arranging.project_menu = Some((menu.clone(), at)))
         // Read out instead of the mark, which has no words.
         .description(format!("{last}\n{agents}").trim_end())
         .help(agents)

@@ -422,7 +422,6 @@ impl Screen {
 
     fn drag(&mut self, drag: &Drag, mods: Mods) {
         let at = self.at(drag.x, drag.y);
-        let from = self.at(drag.start_x, drag.start_y);
         // Shift selects even when the program wants the mouse.
         let program = match (drag.phase, self.pressed) {
             (Phase::Down, _) => self.engine.wants_mouse() && !mods.shift,
@@ -431,25 +430,36 @@ impl Screen {
             (_, None) => return,
         };
         if program {
-            let mouse = match drag.phase {
-                Phase::Down => Mouse::Press,
-                Phase::Move if self.pressed.is_some_and(|(last, _)| last == at) => return,
-                Phase::Move => Mouse::Drag,
-                Phase::Up => Mouse::Release,
-            };
-            let mut out = Vec::new();
-            self.engine.mouse(mouse, at, mods, &mut out);
-            self.shell.send(&out);
+            self.pass_on(drag.phase, at, mods);
         } else {
-            let unit = [Unit::Character, Unit::Word, Unit::Line][(drag.clicks.clamp(1, 3) - 1) as usize];
-            match drag.phase {
-                Phase::Down if unit == Unit::Character => self.engine.clear_selection(),
-                Phase::Down => self.engine.select(at, at, unit),
-                Phase::Move => self.engine.select(from, at, unit),
-                Phase::Up => {}
-            }
+            self.select(drag, at);
         }
         self.pressed = (drag.phase != Phase::Up).then_some((at, program));
+    }
+
+    /// Tells the program about the mouse. Not when it moved within a cell.
+    fn pass_on(&mut self, phase: Phase, at: At, mods: Mods) {
+        let mouse = match phase {
+            Phase::Down => Mouse::Press,
+            Phase::Move if self.pressed.is_some_and(|(last, _)| last == at) => return,
+            Phase::Move => Mouse::Drag,
+            Phase::Up => Mouse::Release,
+        };
+        let mut out = Vec::new();
+        self.engine.mouse(mouse, at, mods, &mut out);
+        self.shell.send(&out);
+    }
+
+    /// Selects from where the mouse went down to `at`: characters, or words and lines with more clicks.
+    fn select(&mut self, drag: &Drag, at: At) {
+        let from = self.at(drag.start_x, drag.start_y);
+        let unit = [Unit::Character, Unit::Word, Unit::Line][(drag.clicks.clamp(1, 3) - 1) as usize];
+        match drag.phase {
+            Phase::Down if unit == Unit::Character => self.engine.clear_selection(),
+            Phase::Down => self.engine.select(at, at, unit),
+            Phase::Move => self.engine.select(from, at, unit),
+            Phase::Up => {}
+        }
     }
 
     /// The web address at a point of the screen.
