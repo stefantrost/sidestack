@@ -24,6 +24,9 @@ pub(super) enum Want {
     Any,
 }
 
+/// So many modules can hand something on before it is where it is written.
+const MAX_HANDED: usize = 6;
+
 type Named<'a> = HashMap<(Family, &'a str), Vec<Id>>;
 
 pub(super) struct Index<'a> {
@@ -41,6 +44,8 @@ pub(super) struct Index<'a> {
     functions_named: Named<'a>,
     pub(super) types_named: Named<'a>,
     pub(super) methods_named: Named<'a>,
+    /// By scope, its files.
+    units_in: HashMap<&'a str, Vec<usize>>,
     /// By scope, what stands for code outside of functions.
     tops: HashMap<&'a str, Vec<&'a RawSymbol>>,
 }
@@ -65,10 +70,12 @@ impl<'a> Index<'a> {
             functions_named: HashMap::new(),
             types_named: HashMap::new(),
             methods_named: HashMap::new(),
+            units_in: HashMap::new(),
             tops: HashMap::new(),
         };
         for (number, unit) in units.iter().enumerate() {
             index.first.push(index.symbols.len());
+            index.units_in.entry(unit.scope).or_default().push(number);
             for symbol in &unit.facts.symbols {
                 index.add(number, unit, symbol);
             }
@@ -167,8 +174,20 @@ impl<'a> Index<'a> {
         if self.is_variable(&target.scope, wanted) {
             return None;
         }
-        // Not where the import points: re-exported from there. The import proves it is ours.
-        self.only_wanted(unit, wanted, want).map(Place::Here)
+        // Not where the import points: handed on from there. The import proves it is ours.
+        let found = self.handed_on(&target.scope, wanted, want, 0);
+        found.or_else(|| self.only_wanted(unit, wanted, want).map(Place::Here))
+    }
+
+    /// What a module has from elsewhere, as with `pub use a::b;`.
+    fn handed_on(&self, scope: &str, name: &str, want: Want, steps: usize) -> Option<Place> {
+        let units = self.units_in.get(scope).filter(|_| steps < MAX_HANDED)?;
+        let Some(target) = units.iter().find_map(|unit| self.targets[*unit].get(name))? else {
+            return Some(Place::Outside);
+        };
+        let name = target.name.as_deref()?;
+        let found = self.in_scope(&target.scope, name, want).map(Place::Here);
+        found.or_else(|| self.handed_on(&target.scope, name, want, steps + 1))
     }
 
     fn in_scope(&self, scope: &str, name: &str, want: Want) -> Option<Id> {

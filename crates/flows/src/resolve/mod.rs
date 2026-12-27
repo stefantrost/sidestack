@@ -84,6 +84,17 @@ struct Unclear<'a> {
     unit: usize,
 }
 
+/// Rust: whether it is the path of a module, as in `a::b`. Types begin with a capital letter.
+fn is_module(value: &Expr) -> bool {
+    match value {
+        Expr::Name { name, path } => *path && name.starts_with(char::is_lowercase),
+        Expr::Member { of, name } => {
+            name.starts_with(char::is_lowercase) && of.as_deref().is_some_and(is_module)
+        }
+        Expr::Call(_) | Expr::New(_) => false,
+    }
+}
+
 struct Links<'a> {
     types: Types<'a>,
     list: Vec<Link>,
@@ -172,11 +183,21 @@ impl<'a> Links<'a> {
                 }
             }
             None => match function {
-                Expr::Member { name, .. } if index.methods_named.contains_key(&(family, name)) => {
-                    self.unclear.push(Unclear { from, line, name, unit })
-                }
+                Expr::Member { of, name } => self.add_unclear(from, line, of.as_deref(), name, unit),
                 _ => self.calls.external += 1,
             },
+        }
+    }
+
+    /// Keeps the call of a method, to look for it by its name once it is known which ones libraries have. What has the
+    /// path of a module in front is no method.
+    fn add_unclear(&mut self, from: Id, line: usize, of: Option<&Expr>, name: &'a str, unit: usize) {
+        let index = self.types.index;
+        let is_known = index.methods_named.contains_key(&(index.units[unit].family, name));
+        if is_known && !of.is_some_and(is_module) {
+            self.unclear.push(Unclear { from, line, name, unit });
+        } else {
+            self.calls.external += 1;
         }
     }
 

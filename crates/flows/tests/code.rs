@@ -268,3 +268,27 @@ fn rust_methods_of_options_results_and_lists_are_not_those_inside() {
         assert!(code.calls(from).iter().any(guessed), "{name}");
     }
 }
+
+/// A crate can hand on what is in one of its modules, and several can have something with that name.
+#[test]
+fn rust_names_are_followed_to_where_they_are_handed_on_from() {
+    let code = read(&[
+        ("a/Cargo.toml", "[package]\nname = \"tools\"\n"),
+        ("a/src/lib.rs", "mod deep;\npub use deep::{links, Code};\npub use serde::draw;\n"),
+        ("a/src/deep/mod.rs", "mod inner;\npub use inner::{links, Code};\n"),
+        ("a/src/deep/inner.rs", "pub fn links() {}\npub struct Code;\nimpl Code { pub fn show(&self) {} }\n"),
+        ("b/Cargo.toml", "[package]\nname = \"app\"\n"),
+        (
+            "b/src/main.rs",
+            "use tools::Code as Read;\nstruct Code;\nimpl Code { fn links(&self) {} fn draw(&self) {} fn show(&self) {} }\nfn main() {\n    tools::links();\n    tools::draw();\n    foreign::links();\n    foreign::deep::links();\n}\nfn shown(code: &tools::Code, read: &Read) {\n    code.show();\n    read.show();\n}\n",
+        ),
+    ]);
+    let calls = |name: &str| -> Vec<(usize, &str, LinkKind)> {
+        let from = code.symbols.iter().position(|symbol| symbol.name == name).unwrap();
+        let calls = code.calls(from).iter().filter(|link| code.symbols[link.to].kind == SymbolKind::Function);
+        calls.map(|link| (link.line + 1, code.path_of(link.to), link.kind)).collect()
+    };
+    assert_eq!(calls("main"), [(5, "a/src/deep/inner.rs", LinkKind::Direct)]);
+    let inner = "a/src/deep/inner.rs";
+    assert_eq!(calls("shown"), [(11, inner, LinkKind::Direct), (12, inner, LinkKind::Direct)]);
+}
