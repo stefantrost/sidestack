@@ -35,6 +35,8 @@ pub struct MapPage {
     pub lens: Lens,
     /// Whether a flow or a trace is written as a list, and not drawn.
     pub is_list: bool,
+    /// Whether a flow goes from file to file, and not from one part of [`MapPage::picture`] to the next.
+    pub is_by_file: bool,
     /// The box that the pointer is on.
     pub pointed: Option<Scope>,
     /// What is typed to find something to start with, and what that finds.
@@ -58,10 +60,13 @@ pub struct Results {
 pub struct FlowPage {
     pub way: Way,
     pub flow: Flow,
-    /// The parts that its steps visit, out of those in [`MapPage::picture`].
+    /// The parts that its steps visit: out of those in [`MapPage::picture`], or files.
     pub picture: Picture,
-    /// By step, what its function says about itself.
+    /// By step, what its function says about itself, and the name of the file it is in.
     pub about: Vec<String>,
+    pub files: Vec<String>,
+    /// So many steps are shown, if it has that many.
+    pub shown: usize,
     /// Whether it also has what only happens after an error.
     pub errors: bool,
     /// The step that the pointer is on.
@@ -69,6 +74,25 @@ pub struct FlowPage {
 }
 
 impl FlowPage {
+    /// Steps of a long flow that are shown at first, and with each click for more.
+    const STEPS: usize = 40;
+    const MORE: usize = 100;
+
+    fn new(way: Way) -> FlowPage {
+        let (flow, picture, about, files) = Default::default();
+        FlowPage { way, flow, picture, about, files, shown: Self::STEPS, errors: false, pointed: None }
+    }
+
+    /// How many steps a click for more adds, and how many aren't shown yet.
+    pub fn more(&self) -> (usize, usize) {
+        let left = self.flow.steps.len().saturating_sub(self.shown);
+        (left.min(Self::MORE), left)
+    }
+
+    pub fn show_more(&mut self) {
+        self.shown += Self::MORE;
+    }
+
     /// Whether a step leads to the one pointed at, or is called by it.
     pub fn is_near(&self, step: usize) -> bool {
         let Some(pointed) = self.pointed else { return true };
@@ -145,7 +169,7 @@ impl MapPage {
     pub fn show(&mut self, scope: Scope) {
         if let Some(Ok(map)) = &self.read {
             // It may be gone since the code was read last.
-            self.scope = if map.has(&scope) { scope } else { Scope::All };
+            self.scope = map.page_of(scope);
             self.picture = map.picture(&self.scope);
             self.pointed = None;
             self.follow_again();
@@ -198,8 +222,7 @@ impl MapPage {
 
     fn follow_way(&mut self, way: impl FnOnce(&Map) -> Option<Way>) {
         if let Some(way) = self.map().and_then(way) {
-            let (flow, picture, about) = Default::default();
-            self.flow = Some(FlowPage { way, flow, picture, about, errors: false, pointed: None });
+            self.flow = Some(FlowPage::new(way));
             self.follow_again();
         }
     }
@@ -207,10 +230,17 @@ impl MapPage {
     /// Follows the same way once more, because something about it is different.
     fn follow_again(&mut self) {
         if let (Some(Ok(map)), Some(page)) = (&self.read, &mut self.flow) {
-            (page.flow, page.picture) = map.follow(&page.way, &self.picture, page.errors);
+            let parts = (!self.is_by_file).then_some(&self.picture);
+            (page.flow, page.picture) = map.follow(&page.way, parts, page.errors);
+            page.files = map.file_names(&map.calls.files_of(&page.flow));
             page.pointed = None;
             page.about = page.flow.steps.iter().map(|step| map.calls.code.about(step.function)).collect();
         }
+    }
+
+    pub fn go_by_file(&mut self, is_by_file: bool) {
+        self.is_by_file = is_by_file;
+        self.follow_again();
     }
 
     pub fn toggle_errors(&mut self) {

@@ -135,9 +135,10 @@ that is around it, its hotspots and its functions, which open in nvim.
   see all of its links
 - **A red frame** is around modules that need each other, a gray one around boxes with the same links
 - **Hotspots** colors the boxes where work on code that is hard to follow piles up
-- **Flows** lists the requests, commands and programs in the code. Choose one to see it step by step, from top to bottom, with a lane
-  for each part it passes and the tables, files and programs it uses. Point at a step to see how the code gets there. Any
-  function can be followed, too: type its name. You can also look for what happens, such as “runs git”
+- **Flows** lists the requests, commands and programs in the code. Choose one to see it step by step, from top to bottom, with the
+  tables, files and programs it uses. “By part” has a column for each part of the code it passes, with boxes for the files in there.
+  “By file” has more steps: each box is a file, and what it calls in other files is to the right. Point at a step to see how the
+  code gets there. Any function can be followed, too: type its name. You can also look for what happens, such as “runs git”
 - **Trace** shows a function with its code, and lines that lead from its calls to what is behind them. A click there opens that code
   as well. “Down to” finds the way to another function or any text, such as `INSERT INTO`, and “Up to” finds what leads to it
 

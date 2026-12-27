@@ -1372,6 +1372,24 @@ mod tests {
             assert!((place(&window, &format!("map-lane-{lane}")).0 - step.0).abs() < 1.0);
         }
         assert!(place(&window, "map-outside-2").0 >= steps[2].0 && window.rt.find("map-outside-1").is_none());
+        // Around the steps is the file they are in, or each file has a lane.
+        assert!(window.shows("Each column is a part of the code, with boxes for its files."));
+        assert!((place(&window, "map-file-1").0 - steps[1].0).abs() < 1.0 && window.shows("order.go"));
+        window.click("map-by-file");
+        window.settle();
+        assert!(window.shows("3 steps through 3 files. 1 more call stays inside of a file."));
+        assert!(window.rt.find("map-lane-0").is_none() && window.shows("Each box is a file"));
+        let steps = [0, 1, 2].map(|step| place(&window, &format!("map-card-{step}")));
+        assert!(
+            steps.is_sorted_by(|a, b| a.0 < b.0 && a.1 < b.1),
+            "each is called by the last one: {steps:?}"
+        );
+        let opened = window.opens("the name of a file", |window| window.click("map-file-1"));
+        assert_eq!(opened.1, Some("nvim -- 'order/order.go'".into()));
+        window.click("tab-map");
+        window.settle();
+        window.click("map-by-part");
+        window.settle();
         window.click("map-card-2");
         window.settle();
         assert!(window.shows("os.WriteFile("), "a click on a step shows its code");

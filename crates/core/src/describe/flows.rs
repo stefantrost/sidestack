@@ -5,7 +5,7 @@ use code_flows::{CallStats, LinkKind, WayKind};
 use super::map::{capital, named};
 use super::{count, list};
 use crate::calls::{Calls, Effect, Flow, Outcome, Step, Way};
-use crate::map::{Map, Part, Picture};
+use crate::map::{Map, Part, Picture, Scope};
 use crate::trace::{Found, NEAREST};
 
 /// With so many calls in a hundred that aren't clear, one should know.
@@ -107,14 +107,35 @@ pub fn flow(flow: &Flow, passed: &Picture, whole: &Picture) -> String {
         0 => String::new(),
         n => format!(" and {n} outside of it"),
     };
-    let inner: usize = flow.steps.iter().map(|step| step.inner.len()).sum();
-    let inner = match inner {
-        0 => String::new(),
-        1 => " 1 more call stays inside of a part.".into(),
-        n => format!(" {n} more calls stay inside of a part."),
-    };
     let (steps, parts) = (count(flow.steps.len(), "step"), count(whole.parts.len(), "part"));
-    format!("{steps} through {known} of the {parts}{beyond}.{inner}")
+    format!("{steps} through {known} of the {parts}{beyond}.{}", inner(flow, "part"))
+}
+
+/// The same when each file is a part.
+pub fn flow_by_file(flow: &Flow, passed: &Picture) -> String {
+    let (steps, files) = (count(flow.steps.len(), "step"), count(passed.parts.len(), "file"));
+    format!("{steps} through {files}.{}", inner(flow, "file"))
+}
+
+fn inner(flow: &Flow, what: &str) -> String {
+    match flow.steps.iter().map(|step| step.inner.len()).sum() {
+        0_usize => String::new(),
+        1 => format!(" 1 more call stays inside of a {what}."),
+        n => format!(" {n} more calls stay inside of a {what}."),
+    }
+}
+
+/// How to read the drawing of a flow.
+pub fn columns(passed: &Picture) -> &'static str {
+    let are_all = |is_one: fn(&Scope) -> bool| passed.parts.iter().all(|part| is_one(&part.scope));
+    if are_all(|scope| matches!(scope, Scope::File(_))) {
+        "Each box is a file, with the functions in it that run, from top to bottom. What they call in other files is \
+         further to the right."
+    } else if are_all(|scope| matches!(scope, Scope::Package(_))) {
+        "Each column is a package, with boxes for its files. The functions in them run from top to bottom."
+    } else {
+        "Each column is a part of the code, with boxes for its files. The functions in them run from top to bottom."
+    }
 }
 
 /// What comes behind the steps that a box stands for.
@@ -127,10 +148,14 @@ pub fn visits(map: &Map, steps: &[(usize, &Step)]) -> String {
     if outcome.is_empty() { names } else { format!("{names} · {outcome}") }
 }
 
-/// The numbers of the steps in a box, such as "2, 5 and 3 more".
+/// The numbers of the steps in a box, such as "2 and 3 more". Its name needs the room.
 pub fn numbers(steps: &[(usize, &Step)]) -> String {
-    let numbers: Vec<String> = steps.iter().map(|(at, _)| (at + 1).to_string()).collect();
-    named("", numbers.iter().map(String::as_str))
+    match steps {
+        [] => String::new(),
+        [(at, _)] => (at + 1).to_string(),
+        [(first, _), (second, _)] => format!("{} and {}", first + 1, second + 1),
+        [(first, _), others @ ..] => format!("{} and {} more", first + 1, others.len()),
+    }
 }
 
 /// What one has to know about a step besides its name.

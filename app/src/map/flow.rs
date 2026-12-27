@@ -11,13 +11,11 @@ use sidestack_core::trace::LinkKind;
 use super::lanes;
 use super::layout::Layout;
 use crate::insights::{Entry, Open};
-use crate::state::{App, FlowPage, InsightsPage, MapPage};
+use crate::state::{App, FlowPage, MapPage};
 use crate::view::{paragraph, section, small};
 
-/// Steps of a long flow that are listed before the user asks for more.
-const FIRST: usize = 40;
-/// Key of whether all of them are.
-const STEPS: &str = "map-steps";
+/// So many functions inside of a step are named.
+const NAMES: usize = 40;
 
 /// The way back to the list, which one it is, and how far it goes.
 pub fn about(page: &MapPage, flow: &FlowPage, map: &Map, layout: Option<&Layout>, k: &Kit) -> Vec<El> {
@@ -27,14 +25,20 @@ pub fn about(page: &MapPage, flow: &FlowPage, map: &Map, layout: Option<&Layout>
     let name = name.min_w(0.0).role("heading").key("map-way");
     let title = row().grow(1.0).min_w(0.0).items_center().gap(10.0);
     let title = title.child(back.key("map-ways").shrink_by(0.0)).child(name);
-    let title = row().w_full().items_center().gap(14.0).child(title).child(super::ways_to_show(page, k));
+    let title = row().w_full().items_center().gap(14.0).child(title);
+    let title = title.child(super::ways_to_divide(page, k)).child(super::ways_to_show(page, k));
     let about = (!flow.way.about.is_empty()).then(|| paragraph(&flow.way.about, k.c.text_base, k));
-    let far = paragraph(&words::flow(&flow.flow, &flow.picture, &page.picture), k.c.text_base, k);
+    let far = match page.is_by_file {
+        true => words::flow_by_file(&flow.flow, &flow.picture),
+        false => words::flow(&flow.flow, &flow.picture, &page.picture),
+    };
+    let far = paragraph(&far, k.c.text_base, k);
+    let columns = (!page.is_list).then(|| words::columns(&flow.picture).to_owned());
     let note = "This is what can happen, as far as the code tells. One run may skip steps or repeat them.";
     let left_out = layout.and_then(|layout| hidden(layout.implied, layout.too_many));
     let is_dashed = !page.is_list && flow.flow.steps.iter().any(|step| step.kind != LinkKind::Direct);
     let dashed = is_dashed.then(|| words::DASHED.to_owned());
-    let notes = [Some(note.to_owned()), dashed, left_out, words::unclear(map.calls.code.calls)];
+    let notes = [columns, Some(note.to_owned()), dashed, left_out, words::unclear(map.calls.code.calls)];
     let note = small(&notes.into_iter().flatten().collect::<Vec<_>>().join(" "), k);
     let lines = [Some(title), about, Some(far), Some(note), errors(flow, k)];
     lines.into_iter().flatten().collect()
@@ -60,33 +64,27 @@ pub fn words(map: &Map, flow: &FlowPage, part: usize) -> (String, String) {
 }
 
 /// A lane for each part, with the steps in them.
-pub fn drawing(code: &InsightsPage, flow: &FlowPage, map: &Map, k: &Kit) -> Vec<El> {
-    let about = col().w_full().gap(6.0).children(about(&code.map, flow, map, None, k));
-    let drawn = super::in_room(|room| lanes::drawing(flow, map, shown(code), room, k));
-    [Some(about), Some(drawn), more(code, flow, k)].into_iter().flatten().collect()
+pub fn drawing(page: &MapPage, flow: &FlowPage, map: &Map, k: &Kit) -> Vec<El> {
+    let about = col().w_full().gap(6.0).children(about(page, flow, map, None, k));
+    let drawn = super::in_room(|room| lanes::drawing(page, flow, map, room, k));
+    [Some(about), Some(drawn), more(flow, k)].into_iter().flatten().collect()
 }
 
 /// All steps from top to bottom.
-pub fn steps(code: &InsightsPage, flow: &FlowPage, map: &Map, k: &Kit) -> El {
-    let steps = flow.flow.steps.iter().enumerate().take(shown(code));
-    let rows = steps.map(|(at, step)| self::step(at, step, flow, map, k));
-    let rows = col().w_full().gap(2.0).children(rows).children(more(code, flow, k));
-    section("Step by step", vec![rows], k).key(STEPS)
+pub fn steps(page: &MapPage, flow: &FlowPage, map: &Map, k: &Kit) -> El {
+    let steps = flow.flow.steps.iter().enumerate().take(flow.shown);
+    let rows = steps.map(|(at, step)| self::step(at, step, page, flow, map, k));
+    let rows = col().w_full().gap(2.0).children(rows).children(more(flow, k));
+    section("Step by step", vec![rows], k).key("map-steps")
 }
 
-/// How many steps there are to see.
-fn shown(code: &InsightsPage) -> usize {
-    if code.whole.contains(STEPS) { usize::MAX } else { FIRST }
-}
-
-fn more(code: &InsightsPage, flow: &FlowPage, k: &Kit) -> Option<El> {
-    let left = flow.flow.steps.len().saturating_sub(shown(code));
+fn more(flow: &FlowPage, k: &Kit) -> Option<El> {
+    let (more, left) = flow.more();
     (left > 0).then(|| {
-        let label = format!("Show {left} more");
+        let label =
+            if more < left { format!("Show {more} of {left} more") } else { format!("Show {left} more") };
         let button = Button::new(label).variant(ButtonVariant::GhostMuted).control_size(ControlSize::Small);
-        let show = |s: &mut App| {
-            s.insights.get_or_insert_default().whole.insert(STEPS);
-        };
+        let show = |s: &mut App| s.change_map(|page| page.flow.iter_mut().for_each(FlowPage::show_more));
         row().pt(2.0).child(button.on_press(show).build(k).key("more-steps"))
     })
 }
@@ -95,7 +93,7 @@ fn more(code: &InsightsPage, flow: &FlowPage, k: &Kit) -> Option<El> {
 pub fn help(at: usize, step: &Step, flow: &FlowPage, map: &Map) -> String {
     let code = &map.calls.code;
     let symbol = &code.symbols[step.function];
-    let inner = step.inner.iter().take(FIRST).map(|inner| code.symbols[inner.function].label());
+    let inner = step.inner.iter().take(NAMES).map(|inner| code.symbols[inner.function].label());
     let inner: Vec<String> = inner.collect();
     let inside = if inner.is_empty() { String::new() } else { format!("Inside: {}", inner.join(", ")) };
     let place = format!("{}\n{}, line {}", symbol.label(), code.path_of(step.function), symbol.start + 1);
@@ -104,15 +102,16 @@ pub fn help(at: usize, step: &Step, flow: &FlowPage, map: &Map) -> String {
 }
 
 /// A click opens it in nvim, and the button behind it shows its code right here.
-fn step(at: usize, step: &Step, flow: &FlowPage, map: &Map, k: &Kit) -> El {
+fn step(at: usize, step: &Step, page: &MapPage, flow: &FlowPage, map: &Map, k: &Kit) -> El {
     let code = &map.calls.code;
     let symbol = &code.symbols[step.function];
     let (path, line, name) = (code.path_of(step.function), symbol.start + 1, symbol.label());
     let says = &flow.about[at];
-    let place = &flow.picture.parts[step.part].name;
+    let part = (!page.is_by_file).then(|| &flow.picture.parts[step.part].name);
+    let words = part.into_iter().chain([&flow.files[at], says]).filter(|words| !words.is_empty());
     let entry = Entry {
         name,
-        code: Some(if says.is_empty() { place.clone() } else { format!("{place} · {says}") }),
+        code: Some(words.cloned().collect::<Vec<_>>().join(" · ")),
         value: words::step(map, step),
         about: help(at, step, flow, map),
         open: Open::Function(path.to_owned(), line),

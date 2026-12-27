@@ -562,3 +562,20 @@ Not chosen:
 
 - A sheet to move and zoom, as in `code-viz`: two ways to scroll on one page, and small text can't be read.
 - Only names in Trace, as a graph: it shows less than the list, and the code is what tells why something is called.
+
+## 63. Flows show files (user asked for it, agent chose how, 2026-12-27)
+The user found the drawing of a flow confusing: columns for packages, boxes for functions, and nothing that tells which file one is in.
+
+- Functions are in a box for their file now, and those after each other in the same one share it. The columns stay parts of the code.
+- “By file” ends a step where the code goes to another file, not only to another part. This shows what was hidden as “+126 inside”:
+  `sidestack list` has 49 steps instead of 10. It is a choice, because the short form is the better overview.
+- By file, the column says how deep a call is, not which file it is in. So each line goes one column to the right, and none cross.
+  Flows here and in four other projects are 3 to 8 calls deep in the middle, but go through up to 107 files.
+- A file is named with as many of its folders as tell it apart from the others in the flow, such as `a/mod.rs`.
+- A long flow shows 100 more steps with each click, not all: the app's own has 1,273 by file.
+
+Not chosen:
+
+- A column for each file, as in `code-viz`: tried first. With 28 of them, the steps went diagonally over the page, and most of what
+  was in view was empty.
+- By file from the start: 164 steps instead of 54 for the longest command here.

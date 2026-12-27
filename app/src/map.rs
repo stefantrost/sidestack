@@ -47,10 +47,10 @@ fn all(code: &InsightsPage, map: &Map, k: &Kit) -> El {
         (Lens::Trace, _, Some(trace)) => body.child(trace::page(page, trace, map, k)),
         (Lens::Trace, ..) | (Lens::Flows, None, _) => body.child(start::page(code, map, k)),
         (Lens::Flows, Some(flow), _) if page.is_list => {
-            let steps = col().w_full().pt(8.0).child(flow::steps(code, flow, map, k));
+            let steps = col().w_full().pt(8.0).child(flow::steps(page, flow, map, k));
             body.children(picture(page, map, Some(flow), k)).child(steps)
         }
-        (Lens::Flows, Some(flow), _) => body.children(flow::drawing(code, flow, map, k)),
+        (Lens::Flows, Some(flow), _) => body.children(flow::drawing(page, flow, map, k)),
         (Lens::Parts | Lens::Hotspots, ..) => {
             body.children(picture(page, map, None, k)).children(inside(code, map, k))
         }
@@ -115,6 +115,18 @@ fn choice(labels: &[&str], selected: Option<usize>, k: &Kit) -> SegmentedControl
     let widths = labels.iter().map(|label| rune::text::measure(label, &[], k.ty.ui, None).0 + padding);
     let width = labels.len() as f32 * widths.fold(0.0, f32::max);
     SegmentedControl::new(labels, selected).width(Some(width))
+}
+
+/// Whether a flow goes from part to part, or from file to file.
+fn ways_to_divide(page: &MapPage, k: &Kit) -> El {
+    choice(&["By part", "By file"], Some(usize::from(page.is_by_file)), k)
+        .label("Where one step ends and the next begins")
+        .key("map-ways-to-divide")
+        .segment_key(0, "map-by-part")
+        .segment_key(1, "map-by-file")
+        .on_pick(|s: &mut App, picked, _: &mut Tx| s.change_map(|page| page.go_by_file(picked == 1)))
+        .build(k)
+        .shrink_by(0.0)
 }
 
 /// Whether a flow or a trace is drawn, or written from top to bottom.

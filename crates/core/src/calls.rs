@@ -53,7 +53,7 @@ impl Outcome {
 }
 
 impl Calls {
-    fn new(name: &str, sources: Vec<Source>) -> Calls {
+    pub(crate) fn new(name: &str, sources: Vec<Source>) -> Calls {
         let code = Code::read(sources);
         let flows = Flows::new(&code, name);
         // Without parts, the functions of a way are in few steps.
@@ -61,6 +61,11 @@ impl Calls {
         let outcome = |way| Outcome::new(&flows, flows.follow(&code, way, &whole, false).steps.iter());
         let outcomes = flows.ways.iter().map(outcome).collect();
         Calls { code, flows, outcomes }
+    }
+
+    /// By step, the file that its function is in, by its place in the code.
+    pub fn files_of(&self, flow: &Flow) -> Vec<usize> {
+        flow.steps.iter().map(|step| self.code.symbols[step.function].file).collect()
     }
 
     /// The same way in the code as it is by now. `None` when it is gone.

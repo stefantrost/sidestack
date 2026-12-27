@@ -586,7 +586,7 @@ fn a_map_follows_a_command_through_its_parts() {
     let names: Vec<&str> = map.calls.flows.ways.iter().map(|way| &*way.name).collect();
     assert_eq!(names, ["shop buy", "shop list"]);
     assert_eq!(describe::flows::outcome(&map.calls.outcomes[0]), "changes orders, writes files");
-    let (flow, passed) = map.follow(&map.calls.flows.ways[0], &picture, false);
+    let (flow, passed) = map.follow(&map.calls.flows.ways[0], Some(&picture), false);
     let steps: Vec<(&str, String)> = flow
         .steps
         .iter()
@@ -598,13 +598,22 @@ fn a_map_follows_a_command_through_its_parts() {
     assert_eq!(links, (2, &vec![vec![0], vec![1], vec![2]]));
     let far = describe::flows::flow(&flow, &passed, &picture);
     assert_eq!(far, "3 steps through 3 of the 3 parts. 1 more call stays inside of a part.");
-    let (flow, passed) = map.follow(&map.calls.flows.ways[1], &picture, false);
+    let (flow, passed) = map.follow(&map.calls.flows.ways[1], Some(&picture), false);
     let far = describe::flows::flow(&flow, &passed, &picture);
     assert_eq!(far, "2 steps through 2 of the 3 parts.");
+    // By file, what stays inside of a part shows, too.
+    let (flow, files) = map.follow(&map.calls.flows.ways[0], None, false);
+    let names: Vec<&str> = files.parts.iter().map(|part| &*part.name).collect();
+    assert_eq!(names, ["main.rs", "order.rs", "store.rs"]);
+    let far = describe::flows::flow_by_file(&flow, &files);
+    assert_eq!(far, "3 steps through 3 files. 1 more call stays inside of a file.");
+    assert_eq!(map.home_of(&files.parts[1], &picture), "order");
+    assert_eq!(map.page_of(files.parts[1].scope.clone()), Scope::Module("src/order.rs".into()));
+    assert_eq!(map.page_of(Scope::File("gone.rs".into())), Scope::All);
     write("src/alone.rs", "fn f() {}\n");
     let map = world.sidestack.map(&world.facts("personal/app")).unwrap();
     let alone = map.picture(&Scope::Module("src/alone.rs".into()));
-    let (flow, passed) = map.follow(&map.calls.flows.ways[1], &alone, false);
+    let (flow, passed) = map.follow(&map.calls.flows.ways[1], Some(&alone), false);
     let far = describe::flows::flow(&flow, &passed, &alone);
     assert_eq!(far, "2 steps through 0 of the 1 part and 2 outside of it.");
 }

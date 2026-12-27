@@ -77,6 +77,8 @@ pub enum Scope {
     Folder(String),
     /// A module, by its path, with those it uses and those that use it.
     Module(String),
+    /// A single file. Only a flow has boxes for these: there is no picture of what is inside.
+    File(String),
 }
 
 /// A box in a picture.
@@ -116,7 +118,7 @@ impl Scope {
     fn path(&self) -> &str {
         match self {
             Scope::All => "",
-            Scope::Package(path) | Scope::Folder(path) | Scope::Module(path) => path,
+            Scope::Package(path) | Scope::Folder(path) | Scope::Module(path) | Scope::File(path) => path,
         }
     }
 
@@ -127,6 +129,7 @@ impl Scope {
             Scope::Package(_) => "package",
             Scope::Folder(_) => "folder",
             Scope::Module(_) => "module",
+            Scope::File(_) => "file",
         };
         format!("{kind}/{}", self.path())
     }
@@ -254,9 +257,12 @@ impl Map {
 
     /// What happens on a way through the code, and a picture of only the parts it passes. Each step visits one of
     /// them, which it has by its place. These are the parts of `picture`, or single modules when they aren't in there.
-    pub fn follow(&self, way: &Way, picture: &Picture, errors: bool) -> (Flow, Picture) {
+    /// Without a picture, each file is a part.
+    pub fn follow(&self, way: &Way, picture: Option<&Picture>, errors: bool) -> (Flow, Picture) {
         let Calls { code, flows, .. } = &self.calls;
-        let mut flow = flows.follow(code, way, &self.numbers(picture), errors);
+        let of_files = || code.symbols.iter().map(|symbol| symbol.file).collect();
+        let numbers = picture.map_or_else(of_files, |picture| self.numbers(picture));
+        let mut flow = flows.follow(code, way, &numbers, errors);
         let mut passed: Vec<usize> = Vec::new();
         for step in &mut flow.steps {
             let place = passed.iter().position(|part| *part == step.part);
@@ -265,12 +271,73 @@ impl Map {
                 passed.len() - 1
             });
         }
-        let mut parts: Vec<Part> = passed.iter().map(|number| self.numbered(picture, *number)).collect();
-        let scope = picture.trail.last().map_or(&Scope::All, |(scope, _)| scope);
-        self.name(&mut parts, &self.members(scope));
+        let parts = match picture {
+            Some(picture) => self.passed(picture, &passed),
+            None => self.files(&passed),
+        };
         let arrows = steps_between(&flow);
         let picture = Picture { groups: groups(parts.len(), &arrows), parts, arrows, ..Picture::default() };
         (flow, picture)
+    }
+
+    /// The parts with these numbers, see [`Map::numbers`].
+    fn passed(&self, picture: &Picture, numbers: &[usize]) -> Vec<Part> {
+        let mut parts: Vec<Part> = numbers.iter().map(|number| self.numbered(picture, *number)).collect();
+        let scope = picture.trail.last().map_or(&Scope::All, |(scope, _)| scope);
+        self.name(&mut parts, &self.members(scope));
+        parts
+    }
+
+    /// Files as parts, by their places in the code.
+    fn files(&self, files: &[usize]) -> Vec<Part> {
+        let part = |(file, name): (&usize, String)| {
+            let path = &self.calls.code.files[*file].path;
+            let module = self.of_files.get(path).copied();
+            let own = module.and_then(|at| self.modules[at].files.iter().find(|(own, _)| own == path));
+            Part {
+                scope: Scope::File(path.clone()),
+                name,
+                about: String::new(),
+                modules: module.into_iter().collect(),
+                lines: own.map_or(0, |(_, lines)| *lines),
+            }
+        };
+        files.iter().zip(self.file_names(files)).map(part).collect()
+    }
+
+    /// The names of files, each with as many of its folders as make clear which of these files it is.
+    pub fn file_names(&self, files: &[usize]) -> Vec<String> {
+        let path = |file: &usize| &*self.calls.code.files[*file].path;
+        let short = |file: &usize| {
+            let own = path(file);
+            let is_clear = |name: &&str| {
+                let is_same = |other: &str| other != own && other.strip_suffix(name).is_some_and(is_end);
+                !files.iter().any(|other| is_same(path(other)))
+            };
+            let begins = own.rmatch_indices('/').map(|(at, _)| &own[at + 1..]);
+            begins.chain([own]).find(is_clear).unwrap_or(own).to_owned()
+        };
+        files.iter().map(short).collect()
+    }
+
+    /// The name of the part of a picture that a file or module is in, or else of its package.
+    pub fn home_of(&self, part: &Part, picture: &Picture) -> String {
+        let Some(at) = part.modules.first() else { return String::new() };
+        let module = &self.modules[*at];
+        let around = picture.parts.iter().find(|part| part.holds(*at, module));
+        around.map_or_else(|| self.package_name(&module.package), |part| part.name.clone())
+    }
+
+    /// Where to go for a scope: to the module of a file, and to the whole project when it is gone.
+    pub fn page_of(&self, scope: Scope) -> Scope {
+        match &scope {
+            Scope::File(path) => {
+                let module = self.of_files.get(path).map(|at| self.modules[*at].path.clone());
+                module.map_or(Scope::All, Scope::Module)
+            }
+            _ if self.has(&scope) => scope,
+            _ => Scope::All,
+        }
     }
 
     /// For each symbol of the code, a number for the part it is in: its place in the picture, or behind those one for
@@ -330,6 +397,7 @@ impl Map {
             Scope::Package(folder) => !module.is_hidden && module.package == *folder,
             Scope::Folder(folder) => !module.is_hidden && below(folder, &module.path).is_some(),
             Scope::Module(path) => module.path == *path,
+            Scope::File(path) => module.files.iter().any(|(file, _)| file == path),
         };
         (0..self.modules.len()).filter(|at| is_member(&self.modules[*at])).collect()
     }
@@ -535,7 +603,7 @@ impl Part {
             || match &self.scope {
                 Scope::Package(folder) => module.package == *folder,
                 Scope::Folder(folder) => below(folder, &module.path).is_some(),
-                Scope::All | Scope::Module(_) => false,
+                Scope::All | Scope::Module(_) | Scope::File(_) => false,
             }
     }
 }
@@ -595,6 +663,11 @@ fn last(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
+/// Whether what is left of a path in front of a name ends with a folder, or is nothing.
+fn is_end(before: &str) -> bool {
+    before.is_empty() || before.ends_with('/')
+}
+
 /// The rest of a path, when it is in that folder or the folder itself.
 fn below<'a>(folder: &str, path: &'a str) -> Option<&'a str> {
     if folder.is_empty() {
@@ -617,6 +690,8 @@ fn join(folder: &str, name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use code_flows::Source;
+
     use super::*;
 
     fn map(files: &[(&str, &str)], manifests: &[(&str, &str)]) -> Map {
@@ -696,6 +771,25 @@ mod tests {
             !map.has(&Scope::Module("gone.ts".into()))
                 && map.picture(&Scope::Module("x".into())).parts.is_empty()
         );
+    }
+
+    #[test]
+    fn files_have_only_the_folders_that_tell_them_apart() {
+        let paths = [
+            "core/src/lib.rs",
+            "cli/src/lib.rs",
+            "core/src/git.rs",
+            "lib.rs",
+            "core/src/a/mod.rs",
+            "core/src/b/mod.rs",
+        ];
+        let sources = paths.map(|path| Source { path: path.into(), text: "fn f() {}\n".into() });
+        let map = Map { calls: Calls::new("x", sources.into()), ..Map::default() };
+        let at = |path: &&str| map.calls.code.files.iter().position(|file| file.path == *path).unwrap();
+        let names = |paths: &[&str]| map.file_names(&paths.iter().map(at).collect::<Vec<_>>());
+        let short = ["core/src/lib.rs", "cli/src/lib.rs", "git.rs", "lib.rs", "a/mod.rs", "b/mod.rs"];
+        assert_eq!(names(&paths), short);
+        assert_eq!(names(&["core/src/lib.rs", "core/src/git.rs"]), ["lib.rs", "git.rs"]);
     }
 
     #[test]

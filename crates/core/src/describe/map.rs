@@ -34,7 +34,7 @@ pub fn picture(map: &Map, scope: &Scope, picture: &Picture) -> String {
         let is_one = |part: &&Part| match part.scope {
             Scope::All | Scope::Package(_) => kind == 0,
             Scope::Folder(_) => kind == 1,
-            Scope::Module(_) => kind == 2,
+            Scope::Module(_) | Scope::File(_) => kind == 2,
         };
         (picture.parts.iter().filter(is_one).count(), name)
     });
