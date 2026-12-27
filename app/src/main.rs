@@ -1364,27 +1364,43 @@ mod tests {
         window.click("map-way-0");
         window.settle();
         assert!(window.shows("3 steps through 3 of the 4 parts. 1 more call stays inside of a part."));
-        // Each step is further down, and in the lane of its part.
+        // At first, there are only files. Each one is further down, and in the lane of its part.
         let place = |window: &Window, key: &str| window.rt.find(key).unwrap_or_else(|| panic!("no {key}"));
-        let steps = [0, 1, 2].map(|step| place(&window, &format!("map-card-{step}")));
-        assert!(steps.is_sorted_by(|a, b| a.0 < b.0 && a.1 < b.1), "{steps:?}");
-        for (lane, step) in steps.iter().enumerate() {
-            assert!((place(&window, &format!("map-lane-{lane}")).0 - step.0).abs() < 1.0);
+        let below = |window: &Window, what: &str| {
+            let all = [0, 1, 2].map(|step| place(window, &format!("map-{what}-{step}")));
+            assert!(all.is_sorted_by(|a, b| a.0 < b.0 && a.1 < b.1), "{what}: {all:?}");
+            all
+        };
+        for (lane, file) in below(&window, "file").iter().enumerate() {
+            assert!((place(&window, &format!("map-lane-{lane}")).0 - file.0).abs() < 1.0);
         }
-        assert!(place(&window, "map-outside-2").0 >= steps[2].0 && window.rt.find("map-outside-1").is_none());
-        // Around the steps is the file they are in, or each file has a lane.
         assert!(window.shows("Each column is a part of the code, with boxes for its files."));
-        assert!((place(&window, "map-file-1").0 - steps[1].0).abs() < 1.0 && window.shows("order.go"));
+        assert!(window.shows("order.go") && window.rt.find("map-card-1").is_none());
+        // A click opens one, and moves those below it.
+        let before = place(&window, "map-file-2").1;
+        window.click("map-file-1");
+        window.settle();
+        assert!(window.rt.find("map-card-1").is_some() && window.rt.find("map-card-2").is_none());
+        assert!(place(&window, "map-file-2").1 > before);
+        window.click("map-file-1");
+        window.settle();
+        assert!(window.rt.find("map-card-1").is_none() && place(&window, "map-file-2").1 == before);
+        window.click("map-file-1");
+        window.settle();
+        window.click("map-open-all");
+        window.settle();
+        let steps = below(&window, "card");
+        assert!(place(&window, "map-outside-2").0 >= steps[2].0 && window.rt.find("map-outside-1").is_none());
         window.click("map-by-file");
         window.settle();
         assert!(window.shows("3 steps through 3 files. 1 more call stays inside of a file."));
         assert!(window.rt.find("map-lane-0").is_none() && window.shows("Each box is a file"));
-        let steps = [0, 1, 2].map(|step| place(&window, &format!("map-card-{step}")));
-        assert!(
-            steps.is_sorted_by(|a, b| a.0 < b.0 && a.1 < b.1),
-            "each is called by the last one: {steps:?}"
-        );
-        let opened = window.opens("the name of a file", |window| window.click("map-file-1"));
+        below(&window, "card");
+        let opened = window.opens("a file", |window| {
+            window.rt.physical_input(rune::PhysicalInput::Modifiers(Mods::CMD));
+            window.click("map-file-1");
+            window.rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+        });
         assert_eq!(opened.1, Some("nvim -- 'order/order.go'".into()));
         window.click("tab-map");
         window.settle();

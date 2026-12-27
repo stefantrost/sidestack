@@ -1,11 +1,13 @@
 //! A flow as a drawing: the steps from top to bottom, in boxes for the files they are in. Each part of the code has a
 //! lane. By file, there would be too many for that: there, a step is in the lane to the right of the one it is called
-//! from. What a step does outside of the code is in the last lane, or at the end of its card when there is no room.
+//! from. What a step does outside of the code is in the last lane, or at the end of its card when there is no room. A
+//! file is only its name until a click opens it. Until then, the lines lead to the file.
 
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
-use rune::{Cursor, El, Path, Shape, Tx, canvas, col, el, row, text};
-use rune_kit::Kit;
+use rune::{Cursor, El, Mods, Path, Shape, Tx, canvas, col, el, icon, row, text};
+use rune_kit::{Kit, glyphs};
 use sidestack_core::calls::Step;
 use sidestack_core::describe::flows as words;
 use sidestack_core::map::Map;
@@ -21,8 +23,8 @@ const LANE: Range<f32> = 160.0..300.0;
 const GAP: [f32; 2] = [18.0, 12.0];
 /// The names of the lanes.
 const HEAD: f32 = 34.0;
-/// The name of the file in a box, and the room around its steps.
-const FILE: f32 = 22.0;
+/// The name of a file, and the room around its steps.
+const FILE: f32 = 30.0;
 const INSET: f32 = 6.0;
 /// Inside of a card.
 const PADDING: [f32; 2] = [10.0, 7.0];
@@ -30,24 +32,27 @@ const PADDING: [f32; 2] = [10.0, 7.0];
 const NUMBER: f32 = 22.0;
 /// How round a line turns.
 const TURN: f32 = 8.0;
+/// The mark that tells whether a file is open.
+const MARK: f32 = 12.0;
 /// So many lines tell what a function does, and what happens outside of the code.
 const LINES: [usize; 2] = [2, 7];
 
 /// Draws the steps that are shown.
 pub fn drawing(page: &MapPage, flow: &FlowPage, map: &Map, room: f32, k: &Kit) -> El {
     let steps = &flow.flow.steps[..flow.shown.min(flow.flow.steps.len())];
-    let outside: Vec<String> =
-        steps.iter().map(|step| words::effects(&words::done(map, step)).join("\n")).collect();
     let (places, heads) = if page.is_by_file { (depths(steps), Vec::new()) } else { by_part(steps) };
     let own = places.iter().max().map_or(0, |last| last + 1);
     let gap = k.text_size(GAP[0]);
     let wide = |lanes: usize| room / lanes as f32 - gap;
-    let is_apart = outside.iter().any(|words| !words.is_empty()) && wide(own + 1) >= k.text_size(LANE.start);
+    let has_outside = !words::effects(&words::done(map, steps.iter())).is_empty();
+    let is_apart = has_outside && wide(own + 1) >= k.text_size(LANE.start);
     let lanes = own + usize::from(is_apart);
     let wide = wide(lanes).clamp(k.text_size(LANE.start), k.text_size(LANE.end));
-    let (height, cards, files) = (k.text_size(GAP[1]), Vec::new(), Vec::new());
-    let mut lanes = Lanes { page, flow, map, k, places, heads, own, lanes, wide, cards, files, height };
-    steps.iter().zip(outside).enumerate().for_each(|(at, (step, outside))| lanes.add(at, step, outside));
+    let (files, file_of) = files(flow, map, steps, &places, page.is_by_file);
+    let (height, cards, card_of) = (k.text_size(GAP[1]), Vec::new(), Vec::new());
+    let mut lanes =
+        Lanes { page, flow, map, k, heads, own, lanes, wide, files, file_of, cards, card_of, height };
+    (0..steps.len()).for_each(|at| lanes.add(at));
     lanes.draw()
 }
 
@@ -70,26 +75,68 @@ fn by_part(steps: &[Step]) -> (Vec<usize>, Vec<usize>) {
     (steps.iter().map(place).collect(), heads)
 }
 
-/// A step in the drawing, with the same middle as what it does outside of the code.
-struct Card {
-    lane: usize,
-    middle: f32,
-    height: f32,
-    /// Of the function: the type it belongs to when that has no room before its name, the name, what it says about
-    /// itself, and how much it stands for.
-    words: [String; 4],
-    outside: String,
-    /// How high the box for that is.
-    outside_height: f32,
-}
-
-/// Around steps of a lane that are in the same file, with no other one in between.
+/// Steps of a lane that are in the same file, with no other one in between.
 struct File {
     lane: usize,
+    steps: Vec<usize>,
+    /// Its name in [`FlowPage::is_open`].
+    key: String,
+    is_open: bool,
     top: f32,
     bottom: f32,
-    /// The first step in it.
-    step: usize,
+}
+
+/// Puts steps together that are in the same file. By step, it also has its file. What calls a step is above the file of
+/// that step, or in there, so that no line leads up.
+fn files(
+    flow: &FlowPage,
+    map: &Map,
+    steps: &[Step],
+    places: &[usize],
+    is_by_file: bool,
+) -> (Vec<File>, Vec<usize>) {
+    let mut files: Vec<File> = Vec::new();
+    let mut file_of: Vec<usize> = Vec::new();
+    let mut known: HashMap<String, usize> = HashMap::new();
+    for (at, step) in steps.iter().enumerate() {
+        let last = files.iter().rposition(|file| file.lane == places[at]).filter(|last| {
+            let first = files[*last].steps[0];
+            // By file, a box for calls from different steps would reach over all that is in between.
+            let fits = |from: usize| if is_by_file { steps[first].from == Some(from) } else { from < first };
+            flow.files[first] == flow.files[at]
+                && step.from.is_some_and(|from| fits(from) || !is_by_file && file_of[from] == *last)
+        });
+        let file = last.unwrap_or_else(|| {
+            let name = map.calls.code.key(step.function);
+            let before = known.entry(name.clone()).and_modify(|before| *before += 1).or_default();
+            let key = format!("{name}#{before}");
+            let is_open = flow.is_open(&key);
+            files.push(File { lane: places[at], steps: Vec::new(), key, is_open, top: 0.0, bottom: 0.0 });
+            files.len() - 1
+        });
+        files[file].steps.push(at);
+        file_of.push(file);
+    }
+    (files, file_of)
+}
+
+/// A step in the drawing or a closed file, with the same middle as what it does outside of the code.
+struct Card {
+    lane: usize,
+    /// Several in a file that is closed.
+    steps: Vec<usize>,
+    middle: f32,
+    height: f32,
+    /// Where lines begin and end.
+    sides: [f32; 2],
+    /// Of the function: the type it belongs to when that has no room before its name, the name, what it says about
+    /// itself, and how much it stands for. `None` for a file.
+    words: Option<[String; 4]>,
+    outside: String,
+    /// Whether that changes something.
+    is_change: bool,
+    /// How high the box for that is.
+    outside_height: f32,
 }
 
 struct Lanes<'a> {
@@ -97,53 +144,96 @@ struct Lanes<'a> {
     flow: &'a FlowPage,
     map: &'a Map,
     k: &'a Kit,
-    /// By step, its lane.
-    places: Vec<usize>,
     /// The part that each lane is for, by its place in the picture. None when they aren't for parts.
     heads: Vec<usize>,
     /// How many lanes the steps have, and with the one for what happens outside of the code.
     own: usize,
     lanes: usize,
     wide: f32,
-    cards: Vec<Card>,
     files: Vec<File>,
+    /// By step, its file, and what stands for it.
+    file_of: Vec<usize>,
+    cards: Vec<Card>,
+    card_of: Vec<usize>,
     height: f32,
 }
 
 /// Where everything goes.
 impl Lanes<'_> {
-    fn add(&mut self, at: usize, step: &Step, outside: String) {
-        let k = self.k;
-        let (lane, inset) = (self.places[at], k.text_size(INSET));
-        self.begin(at, lane);
-        let words = self.words_of(at, step);
+    fn add(&mut self, at: usize) {
+        let file = self.file_of[at];
+        let (is_first, is_open) = (self.files[file].steps[0] == at, self.files[file].is_open);
+        if is_first {
+            self.files[file].top = self.height;
+        }
+        if !is_open && !is_first {
+            // It is drawn already.
+            return self.card_of.push(self.card_of[self.files[file].steps[0]]);
+        }
+        self.card_of.push(self.cards.len());
+        if !is_open {
+            return self.add_closed(file);
+        }
+        if is_first {
+            self.height += self.k.text_size(FILE);
+        }
+        self.add_step(at, file);
+    }
+
+    fn add_closed(&mut self, file: usize) {
+        let height = self.k.text_size(FILE);
+        let (lane, steps) = (self.files[file].lane, self.files[file].steps.clone());
+        let sides = [self.left(lane), self.left(lane) + self.wide];
+        let (outside, is_change) = self.done(&steps);
+        // Without a lane for it, it is seen once the file is open.
+        let outside_height = if self.is_apart() { self.outside_height(&outside) } else { 0.0 };
+        let card =
+            Card { lane, steps, middle: 0.0, height, sides, words: None, outside, is_change, outside_height };
+        let middle = self.place(card, 0.0);
+        let file = &mut self.files[file];
+        (file.top, file.bottom) = (middle - height / 2.0, middle + height / 2.0);
+    }
+
+    fn add_step(&mut self, at: usize, file: usize) {
+        let (k, inset) = (self.k, self.k.text_size(INSET));
+        let words = self.words_of(at, &self.flow.flow.steps[at]);
         let line = k.ty.small.line_px();
         let one = |words: &str| if words.is_empty() { 0.0 } else { line };
         let height =
             k.ty.ui_medium.line_px() + one(&words[0]) + self.high(&words[2], LINES[0]) + one(&words[3]);
-        let around = 2.0 * k.text_size(PADDING[1]);
-        let outside_height = if outside.is_empty() { 0.0 } else { self.high(&outside, LINES[1]) + around };
+        let lane = self.files[file].lane;
+        let (outside, is_change) = self.done(&[at]);
+        let outside_height = self.outside_height(&outside);
         // Without a lane of its own, it is in the card.
-        let height = height + around + if self.is_apart() { 0.0 } else { outside_height };
-        let all = height.max(outside_height);
-        let middle = self.height + all / 2.0;
-        self.height += all + inset + k.text_size(GAP[1]);
-        if let Some(file) = self.files.iter_mut().rfind(|file| file.lane == lane) {
-            file.bottom = middle + height / 2.0 + inset;
-        }
-        self.cards.push(Card { lane, middle, height, words, outside, outside_height });
+        let height =
+            height + 2.0 * k.text_size(PADDING[1]) + if self.is_apart() { 0.0 } else { outside_height };
+        let sides = [self.left(lane) + inset, self.left(lane) + self.wide - inset];
+        let (steps, words) = (vec![at], Some(words));
+        let card =
+            Card { lane, steps, middle: 0.0, height, sides, words, outside, is_change, outside_height };
+        self.files[file].bottom = self.place(card, inset) + height / 2.0 + inset;
     }
 
-    /// Begins a box, unless the last one of the lane is for the same file. Without lanes for parts, only calls from the
-    /// same step share one, or a box would reach over all that is in between.
-    fn begin(&mut self, step: usize, lane: usize) {
-        let last = self.files.iter().rfind(|file| file.lane == lane);
-        let from = |step: usize| self.flow.flow.steps[step].from.filter(|_| self.heads.is_empty());
-        let place = |step: usize| (&self.flow.files[step], from(step));
-        if last.is_none_or(|last| place(last.step) != place(step)) {
-            self.files.push(File { lane, top: self.height, bottom: self.height, step });
-            self.height += self.k.text_size(FILE);
+    /// Puts a card below all others, with some room below it, and returns where its middle is.
+    fn place(&mut self, card: Card, below: f32) -> f32 {
+        let all = card.height.max(card.outside_height);
+        let middle = self.height + all / 2.0;
+        self.height += all + below + self.k.text_size(GAP[1]);
+        self.cards.push(Card { middle, ..card });
+        middle
+    }
+
+    /// What some steps do outside of the code, and whether that changes something.
+    fn done(&self, steps: &[usize]) -> (String, bool) {
+        let done = words::done(self.map, steps.iter().map(|step| &self.flow.flow.steps[*step]));
+        (words::effects(&done).join("\n"), !words::changes(&done).is_empty())
+    }
+
+    fn outside_height(&self, words: &str) -> f32 {
+        if words.is_empty() {
+            return 0.0;
         }
+        self.high(words, LINES[1]) + 2.0 * self.k.text_size(PADDING[1])
     }
 
     fn words_of(&self, at: usize, step: &Step) -> [String; 4] {
@@ -183,17 +273,11 @@ impl Lanes<'_> {
         self.wide - 2.0 * self.k.text_size(INSET)
     }
 
-    /// Where the cards of a lane begin and end.
-    fn sides(&self, lane: usize) -> [f32; 2] {
-        let left = self.left(lane) + self.k.text_size(INSET);
-        [left, left + self.card_width()]
-    }
-
-    /// From the bottom of a step down to the one it leads to. When another step is in between, the line goes around it,
-    /// or it would look as if it came from there.
+    /// From the bottom of a card down to the one it leads to. When another card is in between, the line goes around it, or
+    /// it would look as if it came from there.
     fn way(&self, from: usize, to: usize) -> (Path, [f32; 2], [f32; 2]) {
         let [a, b] = [&self.cards[from], &self.cards[to]];
-        let ([left, right], bottom, y) = (self.sides(a.lane), a.middle + a.height / 2.0, b.middle);
+        let ([left, right], bottom, y) = (a.sides, a.middle + a.height / 2.0, b.middle);
         let is_free = self.cards[from + 1..to].iter().all(|card| card.lane != a.lane);
         let center = (left + right) / 2.0;
         if is_free && a.lane == b.lane {
@@ -204,34 +288,47 @@ impl Lanes<'_> {
         let (path, x) = if is_free {
             (Path::new().move_to([center, bottom]), center)
         } else {
-            let (x, begin) = (self.left(a.lane) - self.k.text_size(GAP[0]) / 2.0, bottom - 2.0 * TURN);
+            let (x, begin) = (self.left(a.lane) - self.k.text_size(GAP[0]) / 2.0, bottom - 1.5 * TURN);
             let path = Path::new().move_to([left, begin]).line_to([x + TURN, begin]);
             (path.quad_to([x, begin], [x, begin + TURN]), x)
         };
-        let (side, end) =
-            if b.lane < a.lane { (-1.0, self.sides(b.lane)[1]) } else { (1.0, self.sides(b.lane)[0]) };
+        let (side, end) = if b.lane < a.lane { (-1.0, b.sides[1]) } else { (1.0, b.sides[0]) };
         let path = path.line_to([x, y - TURN]).quad_to([x, y], [x + side * TURN, y]);
         (path.line_to([end - side * super::TIP, y]), [end, y], [side, 0.0])
     }
 
-    /// The lines between the steps, those near the pointer above all others.
+    /// Which card leads to which, whether that is certain, and whether it is near the pointer. Those that are come last.
+    fn links(&self) -> Vec<((usize, usize), (bool, bool))> {
+        let mut links: BTreeMap<(usize, usize), (bool, bool)> = BTreeMap::new();
+        for (at, step) in self.flow.flow.steps.iter().take(self.card_of.len()).enumerate() {
+            let Some(from) = step.from else { continue };
+            let ends = (self.card_of[from], self.card_of[at]);
+            if ends.0 != ends.1 {
+                let (is_sure, is_near) = links.entry(ends).or_default();
+                *is_sure |= step.kind == LinkKind::Direct;
+                *is_near |= self.flow.is_near(at) && self.flow.is_near(from);
+            }
+        }
+        let mut links: Vec<_> = links.into_iter().collect();
+        links.sort_by_key(|(_, (_, is_near))| *is_near);
+        links
+    }
+
+    fn is_near(&self, card: &Card) -> bool {
+        card.steps.iter().any(|step| self.flow.is_near(*step))
+    }
+
     fn lines(&self) -> Shape {
         let k = self.k;
-        let steps = self.flow.flow.steps.iter().take(self.cards.len()).enumerate();
-        let is_near = |at: usize, from: usize| self.flow.is_near(at) && self.flow.is_near(from);
-        let mut lines: Vec<(usize, usize, bool)> =
-            steps.filter_map(|(at, step)| Some((step.from?, at, step.kind == LinkKind::Direct))).collect();
-        lines.sort_by_key(|(from, at, _)| is_near(*at, *from));
-        let shape = lines.into_iter().fold(Shape::new(), |shape, (from, at, is_sure)| {
-            let color = k.c.icon_accent.alpha(if is_near(at, from) { 1.0 } else { 0.15 });
-            let (path, end, way) = self.way(from, at);
+        let shape = self.links().into_iter().fold(Shape::new(), |shape, ((from, to), (is_sure, is_near))| {
+            let color = k.c.icon_accent.alpha(if is_near { 1.0 } else { 0.15 });
+            let (path, end, way) = self.way(from, to);
             super::tip(stroke(shape, &path, 1.5, is_sure, color), end, way, color)
         });
-        let outside = self.cards.iter().enumerate();
-        let outside = outside.filter(|(_, card)| self.is_apart() && !card.outside.is_empty());
-        outside.fold(shape, |shape, (at, card)| {
-            let (begin, end) = (self.sides(card.lane)[1], self.left(self.own));
-            let color = k.c.icon_muted.alpha(if self.flow.is_near(at) { 1.0 } else { 0.2 });
+        let outside = self.cards.iter().filter(|card| self.is_apart() && !card.outside.is_empty());
+        outside.fold(shape, |shape, card| {
+            let (begin, end) = (card.sides[1], self.left(self.own));
+            let color = k.c.icon_muted.alpha(if self.is_near(card) { 1.0 } else { 0.2 });
             let path = Path::new().move_to([begin, card.middle]).line_to([end - super::TIP, card.middle]);
             super::tip(stroke(shape, &path, 1.5, true, color), [end, card.middle], [1.0, 0.0], color)
         })
@@ -249,11 +346,7 @@ impl Lanes<'_> {
             band.fill(self.k.c.text_base.alpha(0.03)).radius(self.k.radius.md)
         });
         let lines = canvas(self.lines()).key("map-lines").absolute(0.0, 0.0).size(width, self.height);
-        let cards = self
-            .cards
-            .iter()
-            .enumerate()
-            .flat_map(|(at, card)| [Some(self.step(at, card)), self.outside_box(at, card)]);
+        let cards = self.cards.iter().flat_map(|card| [self.step(card), self.outside_box(card)]);
         let body = el().w(width).h(self.height).children(bands);
         let body = body.children(self.files.iter().map(|file| self.file(file)));
         let body = body.child(lines).children(cards.flatten());
@@ -289,50 +382,85 @@ impl Lanes<'_> {
         name.child(shown.min_w(0.0))
     }
 
-    /// The box around steps in the same file, whose name leads there. Without a lane for its part, that is named, too.
-    fn file(&self, File { lane, top, bottom, step }: &File) -> El {
-        let (k, first) = (self.k, &self.flow.flow.steps[*step]);
-        let path = self.map.calls.code.path_of(first.function).to_owned();
-        let name = text(self.flow.files[*step].clone()).font(k.ty.small).color(k.c.text_muted);
-        let part = self.page.is_by_file.then(|| {
-            let part = &self.flow.picture.parts[first.part];
-            small(&self.map.home_of(part, &self.page.picture), k).single_line().shrink_by(0.0)
+    /// A file, which a click opens or closes. When it is open, its steps are drawn in there.
+    fn file(&self, file: &File) -> El {
+        let (k, steps, key) = (self.k, file.steps.clone(), file.key.clone());
+        let path = self.path(file).to_owned();
+        let line = self.file_name(file).key(format!("map-file-{}", steps[0])).role("button");
+        let line = line.label(self.flow.files[steps[0]].clone()).help(self.file_help(file));
+        let line = line.cursor(Cursor::Pointer).hover_fill(k.c.hover);
+        let line = line.on_press_with(Mods::CMD, move |s: &mut App| s.edit_file(&path));
+        let line = line.on_press(move |s: &mut App| {
+            s.change_map(|page| page.flow.iter_mut().for_each(|flow| flow.turn(&key)));
         });
-        let line = row().w_full().h(k.text_size(FILE)).px(k.text_size(PADDING[0])).gap(8.0);
-        let line =
-            line.items_center().justify_between().child(name.truncate_head().min_w(0.0)).children(part);
-        let line = line.key(format!("map-file-{step}")).role("link").cursor(Cursor::Pointer);
-        let line = line.help(format!("{path}\nOpen in nvim")).on_press(move |s: &mut App| s.edit_file(&path));
-        let place = [self.left(*lane), *top];
-        let file = col().key(format!("map-frame-{step}")).absolute(place[0], place[1]);
-        let file = file.size(self.wide, bottom - top).radius(k.radius.md).child(line);
-        file.fill(k.c.text_base.alpha(0.02)).border(1.0, k.c.border_base)
+        let line = line.on_hover_change(move |s: &mut App, is_on, _: &mut Tx| {
+            s.change_map(|page| page.flow.iter_mut().for_each(|flow| flow.point(&steps, is_on)));
+        });
+        let place = [self.left(file.lane), file.top];
+        let face = col().key(format!("map-frame-{}", file.steps[0])).absolute(place[0], place[1]);
+        let face = face.size(self.wide, file.bottom - file.top).radius(k.radius.md).clip_rounded(k.radius.md);
+        let fill = if file.is_open { k.c.text_base.alpha(0.02) } else { k.c.bg_base };
+        let face = face.fill(fill).border(1.0, k.c.border_base).child(line);
+        if file.steps.iter().any(|step| self.flow.is_near(*step)) { face } else { face.dim(0.5) }
     }
 
-    /// A click shows the code of the function.
-    fn step(&self, at: usize, card: &Card) -> El {
-        let (k, function) = (self.k, self.flow.flow.steps[at].function);
-        let place = [self.sides(card.lane)[0], card.middle - card.height / 2.0];
-        let face = col().key(format!("map-card-{at}")).absolute(place[0], place[1]);
-        let face = face.size(self.card_width(), card.height);
+    fn path(&self, file: &File) -> &str {
+        self.map.calls.code.path_of(self.flow.flow.steps[file.steps[0]].function)
+    }
+
+    /// The name with a mark that tells whether it is open. Without lanes for parts, its part is behind it, if that fits.
+    fn file_name(&self, file: &File) -> El {
+        let (k, name) = (self.k, &self.flow.files[file.steps[0]]);
+        let mark = if file.is_open { &glyphs::CHEVRON_DOWN } else { &glyphs::CHEVRON_RIGHT };
+        let mark = icon(mark, k.text_size(MARK)).color(k.c.icon_muted).shrink_by(0.0);
+        let part = &self.flow.picture.parts[self.flow.flow.steps[file.steps[0]].part];
+        let part = self.page.is_by_file.then(|| self.map.home_of(part, &self.page.picture));
+        let width = |words: &str, font| rune::text::measure(words, &[], font, None).0;
+        let room = self.wide - k.text_size(MARK + 2.0 * PADDING[0]) - 20.0;
+        let part = part.filter(|part| width(name, k.ty.ui_medium) + width(part, k.ty.small) <= room);
+        let part = part.map(|part| small(&part, k).single_line().shrink_by(0.0));
+        let name = text(name.clone()).font(k.ty.ui_medium).color(k.c.text_base).truncate_head().min_w(0.0);
+        let name = row().grow(1.0).min_w(0.0).items_center().gap(6.0).child(mark).child(name);
+        let line = row().w_full().h(k.text_size(FILE)).px(k.text_size(PADDING[0])).gap(8.0).items_center();
+        line.child(name).children(part)
+    }
+
+    /// What is in a file that is closed.
+    fn file_help(&self, file: &File) -> String {
+        let label = |step: &usize| self.map.calls.code.symbols[self.flow.flow.steps[*step].function].label();
+        let mut names: Vec<String> = file.steps.iter().map(label).collect();
+        names.dedup();
+        let runs = format!("Runs: {}", names.join(", "));
+        let outside = self.done(&file.steps).0;
+        let lines = [self.path(file), &runs, &outside, "⌘-click to open it in nvim"];
+        lines.into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// A click shows the code of the function. A file has none.
+    fn step(&self, card: &Card) -> Option<El> {
+        let (k, at) = (self.k, card.steps[0]);
+        let words = self.words(at, card.words.as_ref()?);
+        let function = self.flow.flow.steps[at].function;
+        let face =
+            col().key(format!("map-card-{at}")).absolute(card.sides[0], card.middle - card.height / 2.0);
+        let face = face.size(card.sides[1] - card.sides[0], card.height);
         let face = face.radius(k.radius.md).clip_rounded(k.radius.md).fill(k.c.bg_base);
         let face = face.border(1.0, k.c.border_base).hover_border(k.c.border_strong).cursor(Cursor::Pointer);
         let face = face.role("link").label(self.map.calls.code.symbols[function].label());
         let face = face.help(super::flow::help(at, &self.flow.flow.steps[at], self.flow, self.map));
         let face = face.on_press(move |s: &mut App| s.change_map(|page| page.trace(function)));
         let face = face.on_hover_change(move |s: &mut App, is_on, _: &mut Tx| {
-            s.change_map(|page| page.flow.iter_mut().for_each(|flow| flow.point(at, is_on)));
+            s.change_map(|page| page.flow.iter_mut().for_each(|flow| flow.point(&[at], is_on)));
         });
-        let outside = if self.is_apart() { None } else { self.outside(at, card) };
-        let face = face.child(self.words(at, card).grow(1.0)).children(outside);
-        if self.flow.is_near(at) { face } else { face.dim(0.5) }
+        let outside = if self.is_apart() { None } else { self.outside(card) };
+        let face = face.child(words.grow(1.0)).children(outside);
+        Some(if self.is_near(card) { face } else { face.dim(0.5) })
     }
 
-    fn words(&self, at: usize, card: &Card) -> El {
+    fn words(&self, at: usize, [owner, name, about, inside]: &[String; 4]) -> El {
         let k = self.k;
         let [across, down] = PADDING.map(|points| k.text_size(points));
         let small = |words: &str| text(words.to_owned()).font(k.ty.small).color(k.c.text_faint);
-        let [owner, name, about, inside] = &card.words;
         let number = text((at + 1).to_string()).font(k.ty.small).color(k.c.text_accent).single_line();
         let name = text(name.clone()).font(k.ty.ui_medium).color(k.c.text_base).truncate().min_w(0.0);
         let first = row().w_full().items_center().gap(6.0).child(number.shrink_by(0.0)).child(name);
@@ -346,24 +474,23 @@ impl Lanes<'_> {
     }
 
     /// What a step does outside of the code, in another color when that changes something.
-    fn outside(&self, at: usize, card: &Card) -> Option<El> {
+    fn outside(&self, card: &Card) -> Option<El> {
         let k = self.k;
         let [across, down] = PADDING.map(|points| k.text_size(points));
-        let is_change = !words::changes(&words::done(self.map, &self.flow.flow.steps[at])).is_empty();
-        let color = if is_change { k.c.warning.icon } else { k.c.text_base };
+        let color = if card.is_change { k.c.warning.icon } else { k.c.text_base };
         let words = text(card.outside.clone()).font(k.ty.small).color(k.c.text_muted).max_lines(LINES[1]);
         let width = if self.is_apart() { self.wide } else { self.card_width() };
-        let face = col().key(format!("map-outside-{at}")).size(width, card.outside_height).shrink_by(0.0);
-        let face = face.px(across).py(down).child(words);
-        let face = face.fill(color.alpha(if is_change { 0.14 } else { 0.05 }));
+        let face = col().key(format!("map-outside-{}", card.steps[0])).shrink_by(0.0);
+        let face = face.size(width, card.outside_height).px(across).py(down).child(words);
+        let face = face.fill(color.alpha(if card.is_change { 0.14 } else { 0.05 }));
         (!card.outside.is_empty()).then_some(face)
     }
 
     /// The same as a box in the last lane.
-    fn outside_box(&self, at: usize, card: &Card) -> Option<El> {
-        let place = [self.left(self.own), card.middle - card.outside_height / 2.0];
-        let face = self.outside(at, card).filter(|_| self.is_apart())?;
-        let face = face.absolute(place[0], place[1]).radius(self.k.radius.sm).help(card.outside.clone());
-        Some(if self.flow.is_near(at) { face } else { face.dim(0.5) })
+    fn outside_box(&self, card: &Card) -> Option<El> {
+        let face = self.outside(card).filter(|_| self.is_apart())?;
+        let face = face.absolute(self.left(self.own), card.middle - card.outside_height / 2.0);
+        let face = face.radius(self.k.radius.sm).help(card.outside.clone());
+        Some(if self.is_near(card) { face } else { face.dim(0.5) })
     }
 }

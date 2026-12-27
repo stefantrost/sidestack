@@ -1,5 +1,7 @@
 //! The Map tab: which part of the code it shows, and what of it stands out.
 
+use std::collections::HashSet;
+
 use anyhow::Result;
 use rune::TextEdit;
 use sidestack_core::calls::{Flow, Way};
@@ -69,8 +71,12 @@ pub struct FlowPage {
     pub shown: usize,
     /// Whether it also has what only happens after an error.
     pub errors: bool,
-    /// The step that the pointer is on.
-    pub pointed: Option<usize>,
+    /// The step that the pointer is on, or all in the file that it is on.
+    pub pointed: Vec<usize>,
+    /// Whether the files in the drawing are open at first, and those that aren't like that. Each goes by a name that stays
+    /// the same when the code changes.
+    pub are_open: bool,
+    turned: HashSet<String>,
 }
 
 impl FlowPage {
@@ -80,7 +86,9 @@ impl FlowPage {
 
     fn new(way: Way) -> FlowPage {
         let (flow, picture, about, files) = Default::default();
-        FlowPage { way, flow, picture, about, files, shown: Self::STEPS, errors: false, pointed: None }
+        let (pointed, turned) = Default::default();
+        let (errors, are_open) = (false, false);
+        FlowPage { way, flow, picture, about, files, shown: Self::STEPS, errors, pointed, are_open, turned }
     }
 
     /// How many steps a click for more adds, and how many aren't shown yet.
@@ -93,18 +101,39 @@ impl FlowPage {
         self.shown += Self::MORE;
     }
 
-    /// Whether a step leads to the one pointed at, or is called by it.
+    pub fn is_open(&self, file: &str) -> bool {
+        self.are_open != self.turned.contains(file)
+    }
+
+    /// Opens a file or closes it.
+    pub fn turn(&mut self, file: &str) {
+        if !self.turned.remove(file) {
+            self.turned.insert(file.to_owned());
+        }
+    }
+
+    pub fn turn_all(&mut self) {
+        self.are_open = !self.are_open;
+        self.turned.clear();
+    }
+
+    /// Whether a step leads to one that is pointed at, or is called by it. All are, while none is.
     pub fn is_near(&self, step: usize) -> bool {
-        let Some(pointed) = self.pointed else { return true };
+        self.pointed.is_empty() || self.pointed.iter().any(|pointed| self.is_near_to(*pointed, step))
+    }
+
+    fn is_near_to(&self, pointed: usize, step: usize) -> bool {
         let from = |step: usize| self.flow.steps.get(step).and_then(|step| step.from);
         from(step) == Some(pointed)
             || std::iter::successors(Some(pointed), |step| from(*step)).any(|at| at == step)
     }
 
-    pub fn point(&mut self, step: usize, is_on: bool) {
+    pub fn point(&mut self, steps: &[usize], is_on: bool) {
         // Another one may have come first.
-        if is_on || self.pointed == Some(step) {
-            self.pointed = is_on.then_some(step);
+        if is_on {
+            self.pointed = steps.to_vec();
+        } else if self.pointed == steps {
+            self.pointed.clear();
         }
     }
 }
@@ -233,7 +262,7 @@ impl MapPage {
             let parts = (!self.is_by_file).then_some(&self.picture);
             (page.flow, page.picture) = map.follow(&page.way, parts, page.errors);
             page.files = map.file_names(&map.calls.files_of(&page.flow));
-            page.pointed = None;
+            page.pointed.clear();
             page.about = page.flow.steps.iter().map(|step| map.calls.code.about(step.function)).collect();
         }
     }

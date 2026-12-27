@@ -17,16 +17,8 @@ use crate::view::{paragraph, section, small};
 /// So many functions inside of a step are named.
 const NAMES: usize = 40;
 
-/// The way back to the list, which one it is, and how far it goes.
+/// Which one it is, how far it goes, and how to read it.
 pub fn about(page: &MapPage, flow: &FlowPage, map: &Map, layout: Option<&Layout>, k: &Kit) -> Vec<El> {
-    let back = Link::new("All").variant(LinkVariant::Muted).leading_icon(&glyphs::CHEVRON_LEFT);
-    let back = back.on_press(|s: &mut App| s.change_map(|page| page.flow = None)).build(k);
-    let name = text(flow.way.name.clone()).font(k.ty.body_medium).color(k.c.text_base).truncate();
-    let name = name.min_w(0.0).role("heading").key("map-way");
-    let title = row().grow(1.0).min_w(0.0).items_center().gap(10.0);
-    let title = title.child(back.key("map-ways").shrink_by(0.0)).child(name);
-    let title = row().w_full().items_center().gap(14.0).child(title);
-    let title = title.child(super::ways_to_divide(page, k)).child(super::ways_to_show(page, k));
     let about = (!flow.way.about.is_empty()).then(|| paragraph(&flow.way.about, k.c.text_base, k));
     let far = match page.is_by_file {
         true => words::flow_by_file(&flow.flow, &flow.picture),
@@ -40,8 +32,38 @@ pub fn about(page: &MapPage, flow: &FlowPage, map: &Map, layout: Option<&Layout>
     let dashed = is_dashed.then(|| words::DASHED.to_owned());
     let notes = [columns, Some(note.to_owned()), dashed, left_out, words::unclear(map.calls.code.calls)];
     let note = small(&notes.into_iter().flatten().collect::<Vec<_>>().join(" "), k);
-    let lines = [Some(title), about, Some(far), Some(note), errors(flow, k)];
+    let lines = [Some(title(page, flow, k)), about, Some(far), Some(note), buttons(page, flow, k)];
     lines.into_iter().flatten().collect()
+}
+
+/// The way back to the list, the name, and the ways to show it.
+fn title(page: &MapPage, flow: &FlowPage, k: &Kit) -> El {
+    let back = Link::new("All").variant(LinkVariant::Muted).leading_icon(&glyphs::CHEVRON_LEFT);
+    let back = back.on_press(|s: &mut App| s.change_map(|page| page.flow = None)).build(k);
+    let name = text(flow.way.name.clone()).font(k.ty.body_medium).color(k.c.text_base).truncate();
+    let name = name.min_w(0.0).role("heading").key("map-way");
+    let title = row().grow(1.0).min_w(0.0).items_center().gap(10.0);
+    let title = title.child(back.key("map-ways").shrink_by(0.0)).child(name);
+    let title = row().w_full().items_center().gap(14.0).child(title);
+    title.child(super::ways_to_divide(page, k)).child(super::ways_to_show(page, k))
+}
+
+fn buttons(page: &MapPage, flow: &FlowPage, k: &Kit) -> Option<El> {
+    let open = (!page.is_list).then(|| {
+        let label = if flow.are_open { "Close all files" } else { "Open all files" };
+        let turn = |s: &mut App| s.change_map(|page| page.flow.iter_mut().for_each(FlowPage::turn_all));
+        button(label, turn, k).key("map-open-all")
+    });
+    let buttons: Vec<El> = open.into_iter().chain(errors(flow, k)).collect();
+    (!buttons.is_empty()).then(|| row().w_full().flex_wrap().gap(8.0).children(buttons))
+}
+
+fn button(label: &str, press: fn(&mut App), k: &Kit) -> El {
+    Button::new(label)
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Small)
+        .on_press(press)
+        .build(k)
 }
 
 /// Adds what only happens after an error, or leaves it out.
@@ -51,9 +73,7 @@ fn errors(flow: &FlowPage, k: &Kit) -> Option<El> {
         (false, 0) => return None,
         (false, n) => format!("Show {n} more after an error"),
     };
-    let button = Button::new(label).variant(ButtonVariant::Outline).control_size(ControlSize::Small);
-    let button = button.on_press(|s: &mut App| s.change_map(MapPage::toggle_errors)).build(k);
-    Some(row().w_full().child(button.key("map-errors")))
+    Some(button(&label, |s| s.change_map(MapPage::toggle_errors), k).key("map-errors"))
 }
 
 /// What a box says about the steps that visit it: their numbers, and what they do.

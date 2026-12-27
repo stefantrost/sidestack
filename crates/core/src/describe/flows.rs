@@ -129,12 +129,14 @@ fn inner(flow: &Flow, what: &str) -> String {
 pub fn columns(passed: &Picture) -> &'static str {
     let are_all = |is_one: fn(&Scope) -> bool| passed.parts.iter().all(|part| is_one(&part.scope));
     if are_all(|scope| matches!(scope, Scope::File(_))) {
-        "Each box is a file, with the functions in it that run, from top to bottom. What they call in other files is \
-         further to the right."
+        "Each box is a file, and what it calls in other files is further to the right. Click a file to see the functions \
+         in it that run, from top to bottom."
     } else if are_all(|scope| matches!(scope, Scope::Package(_))) {
-        "Each column is a package, with boxes for its files. The functions in them run from top to bottom."
+        "Each column is a package, with boxes for its files. Click a file to see the functions in it that run, from top \
+         to bottom."
     } else {
-        "Each column is a part of the code, with boxes for its files. The functions in them run from top to bottom."
+        "Each column is a part of the code, with boxes for its files. Click a file to see the functions in it that run, \
+         from top to bottom."
     }
 }
 
@@ -143,7 +145,7 @@ pub fn visits(map: &Map, steps: &[(usize, &Step)]) -> String {
     let label = |step: &Step| map.calls.code.symbols[step.function].label();
     let mut names: Vec<String> = steps.iter().map(|(_, step)| label(step)).collect();
     names.dedup();
-    let outcome = outcome(&Outcome::new(&map.calls.flows, steps.iter().map(|(_, step)| *step)));
+    let outcome = outcome(&done(map, steps.iter().map(|(_, step)| *step)));
     let names = named("", names.iter().map(String::as_str));
     if outcome.is_empty() { names } else { format!("{names} · {outcome}") }
 }
@@ -160,14 +162,14 @@ pub fn numbers(steps: &[(usize, &Step)]) -> String {
 
 /// What one has to know about a step besides its name.
 pub fn step(map: &Map, step: &Step) -> String {
-    let outcome = outcome(&done(map, step));
+    let outcome = outcome(&done(map, std::iter::once(step)));
     let words = [inside(step), outcome].into_iter().filter(|words| !words.is_empty());
     words.collect::<Vec<_>>().join(" · ")
 }
 
-/// What a step does outside of the code.
-pub fn done(map: &Map, step: &Step) -> Outcome {
-    Outcome::new(&map.calls.flows, std::iter::once(step))
+/// What some steps do outside of the code.
+pub fn done<'a>(map: &Map, steps: impl Iterator<Item = &'a Step> + Clone) -> Outcome {
+    Outcome::new(&map.calls.flows, steps)
 }
 
 /// How much a step stands for: how often it is called, and what it runs through.

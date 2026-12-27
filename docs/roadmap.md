@@ -38,7 +38,7 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Since 2026-12-26, a tab Map draws how the code is divided and where work piles up (decision 58, milestone 14). The user found the
   view of what a change reaches useless. In its place are Flows and Trace (decision 61). They wanted these more visual, so both are
   drawn now, and can still be a list (decision 62). They found the drawing of a flow confusing without files, so it shows
-  those since 2026-12-27 (decision 63). They haven't seen that yet.
+  those since 2026-12-27 (decision 63), closed until a click, as the user asked (decision 64).
 - Since 2026-12-26, git runs the gate before each commit in the user's projects (decision 60). It is on for the user, too. No agent
   has met it in real work yet: look whether they make the code simpler, or cut it in pieces that say nothing.
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
@@ -537,7 +537,7 @@ After this, the user sees at a glance what a project is made of, and how it work
 - [x] Flows: what happens on a request or command, by the parts it passes and step by step
 - [x] Trace: a function with its code, and in it the code of those it calls. Also the way to another function or a text
 - [x] Both as a drawing: lanes for a flow, and cards of code joined by lines for a trace
-- [x] A flow shows the files it goes through, or goes from file to file
+- [x] A flow shows the files it goes through, or goes from file to file. A click on a file shows its functions
 - [ ] The user finds the pictures useful, and says what is missing
 
 Done when: the user understood a project from the picture without opening the code.

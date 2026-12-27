@@ -579,3 +579,14 @@ Not chosen:
 - A column for each file, as in `code-viz`: tried first. With 28 of them, the steps went diagonally over the page, and most of what
   was in view was empty.
 - By file from the start: 164 steps instead of 54 for the longest command here.
+
+## 64. Files in a flow are closed at first (user, details by agent, 2026-12-27)
+The user wants to see only the names of the files, and open one to see its functions. So the first look tells where the code goes, and
+the first 40 steps of the longest command here fit in a high window.
+
+- As long as a file is closed, the lines lead to it, and what its functions do outside of the code stands behind it, taken together.
+  Without room for that lane, it is in the help of the file, and in the cards once it is open.
+- Steps in the same file only share a box when what calls them is above it or in it. Otherwise, a line would lead up.
+- A click on the name opens and closes the file. nvim is behind ⌘-click now, and the help says so.
+- “Open all files” is there for those who want what decision 63 had. It isn't remembered for the next flow.
+- What is open stays when the code changes. A box goes by the first function in it, as its number changes with the code.
