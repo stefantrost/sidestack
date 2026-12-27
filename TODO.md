@@ -137,8 +137,8 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [ ] Start flows of the app itself at clicks and keys
       The window is one flow of hundreds of steps, because functions handed to `on_press` and the like aren't known as ways in. In
       `crates/flows/src/flows/marks.rs`, `hands` already has functions that are handed over next to a text.
-- [ ] Follow a command that sends a request to the project's own API into what that request does
-      Both Flows and the picture of all of them end at “Own API” (`Step.sends` in `crates/flows`). Two of five projects do this.
+- [ ] Flows: follow a command that sends a request to the project's own API into what that request does
+      Trace does this already, see `with_sent` in `crates/core/src/leads.rs`. Two of five projects send some.
 - [ ] Follow `pub use a::*` in Rust to where a name is written
       `handed_on` in `crates/flows/src/resolve/index.rs` knows only names that are written out.
 

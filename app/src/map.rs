@@ -45,7 +45,7 @@ fn all(code: &InsightsPage, map: &Map, k: &Kit) -> El {
     }
     let body = col().w_full().gap(20.0).child(top(page, k));
     match (page.lens, &page.flow, &page.trace) {
-        (Lens::Trace, _, Some(trace)) => body.child(trace::page(page, trace, map, k)),
+        (Lens::Trace, _, Some(trace)) => body.child(trace::page(code, trace, map, k)),
         (Lens::Trace, ..) | (Lens::Flows, None, _) => body.child(start::page(code, map, k)),
         (Lens::Flows, Some(flow), _) if page.is_list => {
             let steps = col().w_full().pt(8.0).child(flow::steps(page, flow, map, k));
@@ -130,18 +130,26 @@ fn ways_to_divide(page: &MapPage, k: &Kit) -> El {
         .shrink_by(0.0)
 }
 
-/// Whether a flow or a trace is drawn, or written from top to bottom.
-fn ways_to_show(page: &MapPage, k: &Kit) -> El {
-    drawing_or_list(page.is_list, |page, is_list| page.is_list = is_list, k)
+/// Whether each file on the way through a function has a box, or each function.
+fn boxes(page: &MapPage, k: &Kit) -> El {
+    choice(&["By file", "By function"], Some(usize::from(page.is_by_function)), k)
+        .label("What has a box")
+        .key("map-boxes")
+        .segment_key(0, "map-boxes-by-file")
+        .segment_key(1, "map-boxes-by-function")
+        .on_pick(|s: &mut App, picked, _: &mut Tx| s.change_map(|page| page.trace_by_function(picked == 1)))
+        .build(k)
+        .shrink_by(0.0)
 }
 
-fn drawing_or_list(is_list: bool, pick: fn(&mut MapPage, bool), k: &Kit) -> El {
-    choice(&["Drawing", "List"], Some(usize::from(is_list)), k)
+/// Whether a flow or a trace is drawn, or written from top to bottom.
+fn ways_to_show(page: &MapPage, k: &Kit) -> El {
+    choice(&["Drawing", "List"], Some(usize::from(page.is_list)), k)
         .label("How to show it")
         .key("map-ways-to-show")
         .segment_key(0, "map-drawing")
         .segment_key(1, "map-list")
-        .on_pick(move |s: &mut App, picked, _: &mut Tx| s.change_map(|page| pick(page, picked == 1)))
+        .on_pick(|s: &mut App, picked, _: &mut Tx| s.change_map(|page| page.is_list = picked == 1))
         .build(k)
         .shrink_by(0.0)
 }

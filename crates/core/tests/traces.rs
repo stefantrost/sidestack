@@ -15,9 +15,10 @@ use sidestack_core::config::{Day, Provider, Reminder};
 use sidestack_core::describe::{Topic, signs, timeline};
 use sidestack_core::git::{Commit, Git};
 use sidestack_core::insights::Insights;
-use sidestack_core::map::Scope;
+use sidestack_core::map::{Map, Scope};
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::review::{Left, Review};
+use sidestack_core::river::{Kind, River};
 use sidestack_core::sessions::Session;
 use sidestack_core::tools::Tool;
 use sidestack_core::trend::{Change, Measure};
@@ -610,31 +611,97 @@ fn a_map_follows_a_command_through_its_parts() {
     assert_eq!(map.home_of(&files.parts[1], &picture), "order");
     assert_eq!(map.page_of(files.parts[1].scope.clone()), Scope::Module("src/order.rs".into()));
     assert_eq!(map.page_of(Scope::File("gone.rs".into())), Scope::All);
-    // Both commands together: they part in main, and only one of them writes something.
-    let river = map.river(&describe::flows::starts(&map.calls), &picture, false);
-    let stops: Vec<_> =
-        river.stops.iter().map(|stop| (stop.column, describe::flows::stop(stop), stop.ways.len())).collect();
-    let expected = [
-        (0, "shop commands", 2),
-        (1, "main.rs", 2),
-        (2, "order", 1),
-        (2, "store", 1),
-        (3, "store", 1),
-        (4, "Changes tables", 1),
-        (4, "Writes files", 1),
-    ];
-    assert_eq!(stops, expected.map(|(column, name, ways)| (column, name.to_owned(), ways)));
-    let streams: Vec<_> =
-        river.streams.iter().map(|stream| (stream.from, stream.to, stream.ways.len())).collect();
-    assert_eq!(streams, [(0, 1, 2), (1, 2, 1), (1, 3, 1), (2, 4, 1), (4, 5, 1), (4, 6, 1)]);
-    let help = describe::flows::stop_help(&river, &river.stops[5]);
-    assert_eq!(help, "Changes tables\n1 of 2 passes here.\norders");
     write("src/alone.rs", "fn f() {}\n");
     let map = world.sidestack.map(&world.facts("personal/app")).unwrap();
     let alone = map.picture(&Scope::Module("src/alone.rs".into()));
     let (flow, passed) = map.follow(&map.calls.flows.ways[1], Some(&alone), false);
     let far = describe::flows::flow(&flow, &passed, &alone);
     assert_eq!(far, "2 steps through 0 of the 1 part and 2 outside of it.");
+}
+
+/// By column, the boxes of a function from end to end, each with its second line.
+fn from_end_to_end(map: &Map, name: &str, is_by_file: bool) -> (River, Vec<String>) {
+    let function = map.calls.code.symbols.iter().position(|symbol| symbol.label() == name).unwrap();
+    let river = map.river(function, &describe::flows::short_groups(&map.calls), is_by_file);
+    let mut names = vec![Vec::new(); river.columns];
+    for (stop, [name, second]) in river.stops.iter().zip(describe::flows::stops(map, &river)) {
+        let name = if stop.kind == Kind::Past { "past".into() } else { format!("{name} ({second})") };
+        names[stop.column].push(name);
+    }
+    names.iter_mut().for_each(|names| names.sort_unstable());
+    (river, names.into_iter().map(|names| names.join(", ")).collect())
+}
+
+#[test]
+fn a_function_is_traced_from_where_it_begins_to_what_it_does_in_the_end() {
+    let world = World::new();
+    let write = |name: &str, text: &str| world.write(&format!("Projects/personal/app/{name}"), text);
+    write("go.mod", "module x.org/shop\n");
+    write(
+        "main.go",
+        "package main\n\nimport \"x.org/shop/client\"\n\nfunc main() {\n\tswitch os.Args[1] {\n\tcase \"buy\":\n\t\tclient.Create()\n\tcase \"show\":\n\t\tclient.Show(\"1\")\n\t}\n}\n",
+    );
+    write(
+        "client/client.go",
+        "package client\n\nfunc Create() { do(\"POST\", \"/orders\", nil) }\n\nfunc Show(id string) { do(\"GET\", \"/orders/\"+id, nil) }\n\nfunc do(method, path string, body any) { log() }\n\nfunc log() { os.WriteFile(\"log\", nil, 0) }\n",
+    );
+    write(
+        "server/server.go",
+        "package server\n\nimport \"net/http\"\n\nfunc Run() {\n\tmux := http.NewServeMux()\n\tmux.Handle(\"GET /orders/{id}\", logged(http.HandlerFunc(show)))\n\tmux.Handle(\"POST /orders\", logged(http.HandlerFunc(create)))\n}\n\nfunc logged(next http.Handler) http.Handler { return next }\n\nfunc show(w http.ResponseWriter, r *http.Request) { db.Query(\"SELECT * FROM orders\") }\n\nfunc create(w http.ResponseWriter, r *http.Request) { check(); save(r) }\n\nfunc check() {}\n",
+    );
+    // It calls itself, over another one.
+    write(
+        "server/store.go",
+        "package server\n\nfunc save(r *http.Request) { db.Exec(\"INSERT INTO orders (id) VALUES ($1)\"); again(r) }\n\nfunc again(r *http.Request) { save(r) }\n",
+    );
+    write("schema.sql", "CREATE TABLE orders (id int);\n");
+    let map = world.sidestack.map(&world.facts("personal/app")).unwrap();
+
+    // The command sends a request to the project itself. The other one goes over `main`, `do` and `logged`, too, but never
+    // gets here.
+    let (river, names) = from_end_to_end(&map, "save", false);
+    let expected = [
+        "shop buy (Command)",
+        "main (main.go)",
+        "Create (client.go)",
+        "POST /orders (Request)",
+        "logged (server.go)",
+        "create (server.go)",
+        "save (store.go)",
+        "Changes orders (save), again (store.go)",
+    ];
+    assert_eq!(names, expected);
+    let words = describe::flows::river(&map.calls, &river);
+    assert_eq!(words, "save begins with 1 request and 1 command. In the end, it changes orders.");
+
+    // The other direction. Each band leads one column on, also where a file is left out in between.
+    let (river, names) = from_end_to_end(&map, "Create", true);
+    let expected = [
+        "shop buy (Command)",
+        "main.go (main)",
+        "Create (client.go)",
+        "POST /orders (Request), client.go (do and log)",
+        "past, server.go (logged, create and check)",
+        "past, store.go (save and again)",
+        "Changes orders (save), Writes files (log)",
+    ];
+    assert_eq!(names, expected);
+    let column = |at: usize| river.stops[at].column;
+    assert!(river.streams.iter().all(|stream| column(stream.from) + 1 == column(stream.to)));
+    let place = |name: &str| {
+        let names = describe::flows::stops(&map, &river);
+        names.iter().position(|[own, _]| own == name).unwrap()
+    };
+    // What leads to the store and on from there, but not what is beside it.
+    let passing = river.passing(place("store.go"));
+    let marked = |name: &str| passing.stops[place(name)];
+    assert!(marked("shop buy") && marked("server.go") && marked("Changes orders"));
+    assert!(!marked("client.go") && !marked("Writes files"));
+
+    let (river, names) = from_end_to_end(&map, "Run", true);
+    assert_eq!(names, ["Run (server.go)", "server.go (logged)"]);
+    let words = describe::flows::river(&map.calls, &river);
+    assert_eq!(words, "Nothing else calls Run, so it begins here. It does nothing outside of the code.");
 }
 
 #[test]

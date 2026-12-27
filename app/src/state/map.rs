@@ -5,12 +5,12 @@ use std::collections::HashSet;
 use anyhow::Result;
 use rune::TextEdit;
 use sidestack_core::calls::{Flow, Way};
-use sidestack_core::describe::flows::{starts, ways_with};
+use sidestack_core::describe::flows::ways_with;
 use sidestack_core::map::{Map, Picture, Scope};
 use sidestack_core::trace::{self, Call, Found, Node, Site};
 
 use super::page::Answer;
-use super::river::{RiverPage, Zoom};
+use super::river::RiverPage;
 use super::{App, News};
 
 /// What there is to see of the code.
@@ -22,7 +22,7 @@ pub enum Lens {
     Hotspots,
     /// What happens on a request or command.
     Flows,
-    /// The code of a function, with that of those it calls.
+    /// What leads to a function and what it leads to, with the code.
     Trace,
 }
 
@@ -40,9 +40,6 @@ pub struct MapPage {
     pub is_list: bool,
     /// Whether a flow goes from file to file, and not from one part of [`MapPage::picture`] to the next.
     pub is_by_file: bool,
-    /// All flows together, and whether they are a list and not that picture.
-    pub river: RiverPage,
-    pub is_all_list: bool,
     /// The box that the pointer is on.
     pub pointed: Option<Scope>,
     /// What is typed to find something to start with, and what that finds.
@@ -52,6 +49,8 @@ pub struct MapPage {
     pub flow: Option<FlowPage>,
     /// The same for a function.
     pub trace: Option<TracePage>,
+    /// Whether each function has a box in a trace from end to end, and not each file.
+    pub is_by_function: bool,
 }
 
 /// What the text typed is in. The ways and functions go by their places.
@@ -145,8 +144,10 @@ impl FlowPage {
 /// Which functions a trace is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Direction {
-    /// One, with those next to it.
+    /// One, with everything from where it begins to what it does in the end.
     #[default]
+    Through,
+    /// One, with those next to it.
     Around,
     /// What it leads to.
     Down,
@@ -161,32 +162,51 @@ pub struct TracePage {
     /// What is looked for along the calls.
     pub text: TextEdit,
     pub found: Found,
+    pub river: RiverPage,
     /// Where it started before, for the way back.
     pub past: Vec<usize>,
 }
 
 impl TracePage {
-    fn new(start: usize, past: Vec<usize>) -> TracePage {
+    fn new(start: usize, direction: Direction, past: Vec<usize>) -> TracePage {
         let found = Found { roots: vec![Node::new(start)], places: 0 };
-        TracePage { start, direction: Direction::Around, text: TextEdit::default(), found, past }
+        TracePage { start, direction, text: TextEdit::default(), found, river: RiverPage::default(), past }
     }
 
-    fn look(&mut self, map: &Map) {
+    fn look(&mut self, map: &Map, is_by_function: bool) {
         let code = &map.calls.code;
+        if self.direction == Direction::Through {
+            self.river.take(map, self.start, is_by_function);
+        }
         self.found = match self.direction {
-            Direction::Around => Found { roots: vec![Node::new(self.start)], places: 0 },
+            Direction::Through | Direction::Around => {
+                Found { roots: vec![Node::new(self.shown())], places: 0 }
+            }
             Direction::Down => trace::down(code, self.start, &self.text.text),
             Direction::Up => trace::up(code, self.start, &self.text.text),
         };
     }
 
+    /// How to look at the next function. What was looked for only makes sense for this one.
+    fn next(&self) -> Direction {
+        if self.direction == Direction::Around { Direction::Around } else { Direction::Through }
+    }
+
+    /// The function whose code is shown below the picture: of the box that is chosen, if it is only one.
+    fn shown(&self) -> usize {
+        let chosen = self.river.chosen().filter(|_| self.direction == Direction::Through);
+        chosen.and_then(|stop| stop.function()).unwrap_or(self.start)
+    }
+
     /// The same in the code as it is by now. `None` when the function is gone.
-    fn again(self, before: &Map, now: &Map) -> Option<TracePage> {
+    fn again(mut self, before: &Map, now: &Map, is_by_function: bool) -> Option<TracePage> {
         let (old, new) = (&before.calls.code, &now.calls.code);
         let place = |symbol: usize| new.find(&old.key(symbol));
+        let start = place(self.start)?;
+        self.river.take(now, start, is_by_function);
         let roots = self.found.roots.iter().filter_map(|root| root.again(old, new)).collect();
         Some(TracePage {
-            start: place(self.start)?,
+            start,
             found: Found { roots, ..self.found },
             past: self.past.into_iter().filter_map(place).collect(),
             ..self
@@ -206,14 +226,6 @@ impl MapPage {
             self.picture = map.picture(&self.scope);
             self.pointed = None;
             self.follow_again();
-            self.gather();
-        }
-    }
-
-    /// Puts all flows together that pass what is shown.
-    fn gather(&mut self) {
-        if let Some(Ok(map)) = &self.read {
-            self.river.take(map.river(&starts(&map.calls), &self.picture, self.is_by_file));
         }
     }
 
@@ -243,14 +255,18 @@ impl MapPage {
 
     /// Follows a request, command or program, by its place in the list.
     pub fn follow(&mut self, way: usize) {
+        self.lens = Lens::Flows;
         self.follow_way(|map| map.calls.flows.ways.get(way).cloned());
     }
 
     /// Starts at any function: a flow or a trace, whatever is shown.
     pub fn start_at(&mut self, function: usize) {
         if self.lens == Lens::Trace {
-            let past = self.trace.take().map(|trace| [trace.past, vec![trace.start]].concat());
-            self.trace = Some(TracePage::new(function, past.unwrap_or_default()));
+            let (direction, past) = self.trace.take().map_or_else(Default::default, |trace| {
+                (trace.next(), [trace.past, vec![trace.start]].concat())
+            });
+            self.trace = Some(TracePage::new(function, direction, past));
+            self.change_trace(|_| {});
         } else {
             self.follow_way(|map| Some(Way::from(&map.calls.code, function)));
         }
@@ -282,8 +298,6 @@ impl MapPage {
     pub fn go_by_file(&mut self, is_by_file: bool) {
         self.is_by_file = is_by_file;
         self.follow_again();
-        self.gather();
-        self.river.zoom = Zoom::default();
     }
 
     pub fn toggle_errors(&mut self) {
@@ -297,8 +311,19 @@ impl MapPage {
     pub fn change_trace(&mut self, change: impl FnOnce(&mut TracePage)) {
         if let (Some(Ok(map)), Some(trace)) = (&self.read, &mut self.trace) {
             change(trace);
-            trace.look(map);
+            trace.look(map, self.is_by_function);
         }
+    }
+
+    /// Marks what is on the way through a box, and shows what is behind it.
+    pub fn choose(&mut self, stop: Option<&str>) {
+        self.change_trace(|trace| trace.river.choose(stop));
+    }
+
+    /// Has a box for each function on the way, or for each file.
+    pub fn trace_by_function(&mut self, is_by_function: bool) {
+        self.is_by_function = is_by_function;
+        self.change_trace(|trace| trace.river = RiverPage::default());
     }
 
     /// Changes a function in a trace. `way` are the calls that lead there from the root with this place.
@@ -323,9 +348,10 @@ impl MapPage {
     /// Goes to where the trace started before.
     pub fn trace_back(&mut self) {
         self.trace = self.trace.take().and_then(|mut trace| {
-            let start = trace.past.pop()?;
-            Some(TracePage::new(start, trace.past))
+            let (start, direction) = (trace.past.pop()?, trace.next());
+            Some(TracePage::new(start, direction, trace.past))
         });
+        self.change_trace(|_| {});
     }
 
     fn take(&mut self, read: Result<Map, String>) {
@@ -336,7 +362,8 @@ impl MapPage {
                 Some(FlowPage { way: now.calls.again(&page.way, &before.calls.code)?, ..page })
             };
             self.flow = self.flow.take().and_then(way);
-            self.trace = self.trace.take().and_then(|trace| trace.again(before, now));
+            let is_by_function = self.is_by_function;
+            self.trace = self.trace.take().and_then(|trace| trace.again(before, now, is_by_function));
         }
         self.show(self.scope.clone());
         self.look();

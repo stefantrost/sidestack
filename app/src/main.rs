@@ -1359,27 +1359,6 @@ mod tests {
 
         window.click("map-flows");
         window.settle();
-        // All of them together at first. A click on a box marks what passes it, and lists that.
-        assert!(window.shows("2 commands in one picture"));
-        let find = |window: &Window, key: &str| window.rt.find(&format!("map-stop-{key}"));
-        let ends = ["start/shop commands", "2/module/order", "3/module/store", "4/end/Does(Writes)"];
-        let ends = ends.map(|key| find(&window, key).unwrap_or_else(|| panic!("no {key}")));
-        assert!(ends.is_sorted_by(|a, b| a.0 < b.0), "from left to right: {ends:?}");
-        assert!(!window.shows("1 of 2 passes here."));
-        window.click("map-stop-3/module/store");
-        window.settle();
-        assert!(window.shows("1 of 2 passes here.") && window.rt.find("map-through-0").is_some());
-        window.click("map-zoom-in");
-        window.settle();
-        let start = find(&window, "start/shop commands");
-        assert!(start.is_none_or(|start| start != ends[0]), "it is larger, or out of view");
-        window.click("map-zoom-all");
-        window.settle();
-        window.click("map-stop-3/module/store");
-        window.settle();
-        assert!(window.rt.find("map-through-0").is_none(), "a second click leaves it");
-        window.click("map-list");
-        window.settle();
         assert!(window.shows("2 commands found.") && window.shows("Commands of shop"));
         assert!(window.shows("Takes an order."));
         window.click("map-way-0");
@@ -1456,7 +1435,39 @@ mod tests {
         window.settle();
         assert!(window.shows("No other function can run because of it, and 2 functions can lead to it."));
         assert!(window.shows("os.WriteFile("));
+        // From end to end at first. A click on a box marks what is on the way through it, and shows what is in there.
+        assert!(window.shows("Save begins with 1 command. In the end, it writes files."));
+        let ways = ["-1/shop buy", "-1/order.go", "middle", "1/Writes files"];
+        let ways = ways.map(|key| place(&window, &format!("map-stop-{key}")));
+        assert!(ways.is_sorted_by(|a, b| a.0 < b.0), "from left to right: {ways:?}");
+        window.click("map-stop--1/order.go");
+        window.settle();
+        assert!(window.shows("store.Save()") && !window.shows("os.WriteFile("));
+        window.click("map-zoom-in");
+        window.settle();
+        let middle = window.rt.find("map-stop-middle");
+        assert!(middle.is_none_or(|middle| middle != ways[2]), "it is larger, or out of view");
+        window.click("map-zoom-back");
+        window.settle();
+        assert_eq!(place(&window, "map-stop-middle"), ways[2]);
+        window.click("map-boxes-by-function");
+        window.settle();
+        assert!(window.rt.find("map-stop--1/order.go:Buy").is_some() && window.shows("os.WriteFile("));
+        window.click("map-stop--1/shop buy");
+        window.settle();
+        assert!(!window.shows("os.WriteFile("));
+        window.click("map-behind-0");
+        window.settle();
+        assert!(window.shows("3 steps through 3 of the 4 parts."), "a command leads to its flow");
+        window.click("map-trace");
+        window.settle();
+        window.click("map-stop--1/shop buy");
+        window.settle();
+
         // The caller, with what was shown before opened in there.
+        window.click("map-around");
+        window.settle();
+        assert!(window.shows("os.WriteFile("));
         window.click("map-caller-0");
         window.settle();
         assert!(window.shows("store.Save()") && window.shows("os.WriteFile("));

@@ -11,6 +11,8 @@ use code_metrics::{File, Links, Manifest};
 use crate::calls::{self, Calls, Flow, Way};
 use crate::facts::Facts;
 use crate::insights::{self, Code, Place, Sources};
+use crate::leads::Leads;
+use crate::river::River;
 
 /// More boxes than this are too many to take in.
 pub const MOST: usize = 30;
@@ -26,6 +28,7 @@ pub struct Map {
     links: Vec<Arrow>,
     /// Who calls whom, and what happens on a request or command.
     pub calls: Calls,
+    leads: Leads,
     /// By file, its module, by its place in the list.
     of_files: HashMap<String, usize>,
     /// Languages that don't say in a file what it uses from others, with their lines of code.
@@ -158,11 +161,12 @@ impl Module {
 /// Reads all code of the project and its history, so it takes a moment.
 pub fn read(facts: &Facts) -> Result<Map> {
     let (sources, calls) = thread::scope(|scope| {
-        let calls = scope.spawn(|| calls::read(facts));
+        let calls = scope.spawn(|| calls::read(facts).map(|calls| (Leads::new(&calls), calls)));
         (insights::sources(facts), calls.join().map_err(|_| anyhow!("following the calls crashed")))
     });
     let Sources { code: Code { files, manifests }, by_function, .. } = sources?;
-    Ok(Map { calls: calls??, ..Map::new(&facts.project.name, &files, &manifests, &by_function) })
+    let (leads, calls) = calls??;
+    Ok(Map { calls, leads, ..Map::new(&facts.project.name, &files, &manifests, &by_function) })
 }
 
 impl Map {
@@ -253,6 +257,12 @@ impl Map {
         let heats = part.modules.iter().map(|at| self.modules[*at].heat());
         let shade = |heat: usize| self.limits.iter().filter(|least| heat > 0 && heat >= **least).count();
         heats.map(shade).max().unwrap_or(0)
+    }
+
+    /// Everything that leads to a function, and all that it leads to. With `is_by_file`, the functions of a file share a
+    /// box. `groups` are requests and commands that belong together, each with a name.
+    pub fn river(&self, function: usize, groups: &[(String, Vec<usize>)], is_by_file: bool) -> River {
+        self.leads.river(&self.calls, function, groups, is_by_file)
     }
 
     /// What happens on a way through the code, and a picture of only the parts it passes. Each step visits one of
@@ -367,12 +377,6 @@ impl Map {
             }
             None => self.single(number - picture.parts.len()),
         }
-    }
-
-    /// Whether a picture has the module that a part or a file is in.
-    pub fn is_in(&self, part: &Part, picture: &Picture) -> bool {
-        let holds = |at: &usize| picture.parts.iter().any(|part| part.holds(*at, &self.modules[*at]));
-        part.modules.iter().any(holds)
     }
 
     /// Whether a picture has the module that a function is in.

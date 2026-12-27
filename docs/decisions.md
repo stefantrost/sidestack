@@ -591,25 +591,30 @@ the first 40 steps of the longest command here fit in a high window.
 - “Open all files” is there for those who want what decision 63 had. It isn't remembered for the next flow.
 - What is open stays when the code changes. A box goes by the first function in it, as its number changes with the code.
 
-## 65. All flows in one picture to zoom into (user asked to try it, agent chose how, 2026-12-27)
-The user asked for something like the visitor flows in Matomo and Google Analytics, that one can zoom into. For a single flow, the
-width of a band would mean nothing. For all of them together, it does: how many requests, commands and programs go that way. So the
-picture is what Flows starts with, and a click leads to a single one.
+## 65. A trace from end to end, drawn like the visitors of a website (user asked for it, agent chose how, 2026-12-27)
+The user wants to see a trace from end to end: what a function begins with, such as a request or a command, and what it does in the
+end, such as changing a table. For the diagram, they named the visitor flows in Matomo and Google Analytics, to zoom into. It is
+what Trace starts with now.
 
-- A column is how deep the calls are, as the first, second and third page are for visitors. On the left is where they begin, in groups
-  such as “shop commands”, as 60 single requests would be 60 thin bands.
-- What happens outside of the code has a box right after the part that does it: tables, files, programs, the network. With all of
-  them in one last column, most bands went across the boxes in between.
-- One request can go on to several parts, which no visitor does. So the bands to the right of a box would be wider together
-  than the box. They then begin narrower, and are as wide as their number where they arrive.
-- A box is never lower than its name needs. Its bands still are as wide as elsewhere, so that nothing looks like more than it is.
+- The function is in the middle. What it begins with is in the first column, and what happens outside of the code in the last one.
+- Each file on the way has a box at first. Half of the functions here have at most 14 boxes, and at most 6 to 10 in four other
+  projects. With a box for each function, it is 47 here and 11 to 18 there, so that is a choice.
+- A box is as far from the middle as the longest way to it. With the shortest way, there were fewer columns, but a quarter of the
+  calls here led back or sideways, and nearly a fifth of the boxes had nothing that led to them. Now only calls in a circle are
+  missing.
+- A band goes past the columns in between, and has room there. So none runs over a box.
+- A band is as wide as the number of places it leads to: where it begins on the left, and what it does in the end on the right. This
+  can be read from the code. How often something happens can't.
+- All commands of a program go through `main`, but not all of them come to each function. So each call has the requests and commands
+  that take it. Without that, a function that one command uses began with all 23.
+- A command that sends a request to the project itself leads on into the code for that request.
 - Zooming makes the picture larger, but not the text. Small boxes get room for their names, and the text stays sharp.
 - Two fingers move the picture, and the page once its edge is reached. Without that, one couldn't scroll past it.
-- A click marks all that passes a box, from start to end, and lists it below. Pointing does the same until one points elsewhere.
-- At most 24 boxes are in a column, those that most go through. The others share one. By file, the largest project here has 379.
+- The code stays: that of the function, or of the box that is chosen, is below the picture. “Around it” is as it was.
+- At most 24 boxes are in a column. The others share one, those that do nothing outside of the code first.
 
 Not chosen:
 
-- A width by how often something happens: Sidestack reads code, and doesn't know that. The text above the picture says what is counted.
+- The same picture for all requests and commands together, as the start of Flows. That was tried first, by mistake. The user wants
+  Flows as it was.
 - Rune's `NodeGraph`: its lines all have the same width. `El::scale`: it also makes the text larger.
-- The list from before as the start: it is still there with “List”, and when only one flow is left.

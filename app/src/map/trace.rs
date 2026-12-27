@@ -10,26 +10,42 @@ use sidestack_core::map::Map;
 use sidestack_core::trace::{self, Code, Node, Row};
 
 use super::listing::{Listing, Place};
-use super::sheet;
-use crate::state::{App, Direction, MapPage, TracePage};
+use super::{river, sheet};
+use crate::state::{App, Direction, InsightsPage, MapPage, TracePage};
 use crate::view::{paragraph, small};
 
 /// So many callers have a button.
 const CALLERS: usize = 12;
 /// How far the code of a function that is called is to the right.
 const INSET: f32 = 28.0;
+const DIRECTIONS: [(&str, Direction); 4] = [
+    ("End to end", Direction::Through),
+    ("Around it", Direction::Around),
+    ("Down to", Direction::Down),
+    ("Up to", Direction::Up),
+];
 
-pub fn page(page: &MapPage, trace: &TracePage, map: &Map, k: &Kit) -> El {
+pub fn page(insights: &InsightsPage, trace: &TracePage, map: &Map, k: &Kit) -> El {
+    let page = &insights.map;
+    let is_through = trace.direction == Direction::Through;
+    let far = words::reached(map.calls.code.reached(trace.start));
+    let far = if page.is_list || is_through { far } else { format!("{far} {}", words::DASHED) };
+    let head = col().w_full().gap(6.0).child(title(page, trace, k)).child(small(&far, k));
+    let body = col().w_full().gap(16.0).child(head).child(choice(trace, k));
+    match is_through {
+        true => body.children(river::page(insights, trace, map, k)),
+        false => along(body, page, trace, map, k),
+    }
+}
+
+/// Adds the code with what is next to it, or with the way to what is looked for.
+fn along(body: El, page: &MapPage, trace: &TracePage, map: &Map, k: &Kit) -> El {
     let code = &map.calls.code;
-    let far = words::reached(code.reached(trace.start));
-    let far = small(&if page.is_list { far } else { format!("{far} {}", words::DASHED) }, k);
-    let head = col().w_full().gap(6.0).child(title(page, trace, k)).child(far);
     let is_wide = super::room().is_some_and(|room| room >= sheet::WIDE);
     // The drawing has boxes for them when there is enough room.
     let callers =
         if trace.direction == Direction::Around { callers_of(trace.start, code) } else { Vec::new() };
     let (drawn, named) = if is_wide && !page.is_list { (callers, Vec::new()) } else { (Vec::new(), callers) };
-    let body = col().w_full().gap(16.0).child(head).child(choice(trace, k));
     let body = match trace.direction {
         Direction::Around => body.children(self::callers(&named, code, k)),
         direction if direction == Direction::Up || !trace.text.text.trim().is_empty() => {
@@ -41,8 +57,13 @@ pub fn page(page: &MapPage, trace: &TracePage, map: &Map, k: &Kit) -> El {
     if !page.is_list {
         return body.child(super::in_room(|room| sheet::drawing(trace, &drawn, code, room, k)));
     }
-    let cards = trace.found.roots.iter().enumerate();
-    body.children(cards.map(|(root, node)| card(node, &Place::root(root, trace.start, false), code, k)))
+    body.children(cards(trace, map, k))
+}
+
+/// Everything that is open, from top to bottom.
+pub fn cards(trace: &TracePage, map: &Map, k: &Kit) -> Vec<El> {
+    let card = |(root, node)| card(node, &Place::root(root, trace.start, false), &map.calls.code, k);
+    trace.found.roots.iter().enumerate().map(card).collect()
 }
 
 /// What calls a function, as many as have a place.
@@ -62,25 +83,27 @@ fn title(page: &MapPage, trace: &TracePage, k: &Kit) -> El {
     let back = (!trace.past.is_empty()).then(|| link("Back", "map-trace-back", MapPage::trace_back));
     let all = link("All functions", "map-trace-all", |page| page.trace = None);
     let ways = row().grow(1.0).items_center().gap(14.0).child(all).children(back);
-    row().w_full().items_center().gap(14.0).child(ways).child(super::ways_to_show(page, k))
+    let is_through = trace.direction == Direction::Through;
+    let show = if is_through { super::boxes(page, k) } else { super::ways_to_show(page, k) };
+    row().w_full().items_center().gap(14.0).child(ways).child(show)
 }
 
 /// Which way to look, and what for.
 fn choice(trace: &TracePage, k: &Kit) -> El {
-    const DIRECTIONS: [Direction; 3] = [Direction::Around, Direction::Down, Direction::Up];
-    let selected = DIRECTIONS.iter().position(|direction| *direction == trace.direction);
-    let choice = super::choice(&["Around it", "Down to", "Up to"], selected, k)
+    let selected = DIRECTIONS.iter().position(|(_, direction)| *direction == trace.direction);
+    let choice = super::choice(&DIRECTIONS.map(|(label, _)| label), selected, k)
         .label("Look along the calls")
         .key("map-directions")
-        .segment_key(0, "map-around")
-        .segment_key(1, "map-down")
-        .segment_key(2, "map-up")
+        .segment_key(0, "map-through")
+        .segment_key(1, "map-around")
+        .segment_key(2, "map-down")
+        .segment_key(3, "map-up")
         .on_pick(|s: &mut App, picked, _: &mut Tx| {
-            s.change_map(|page| page.change_trace(|trace| trace.direction = DIRECTIONS[picked]));
+            s.change_map(|page| page.change_trace(|trace| trace.direction = DIRECTIONS[picked].1));
         })
         .build(k);
     let hint = match trace.direction {
-        Direction::Around => return row().w_full().child(choice.shrink_by(0.0)),
+        Direction::Through | Direction::Around => return row().w_full().child(choice.shrink_by(0.0)),
         Direction::Down => "A function or any text, such as INSERT INTO",
         Direction::Up => "A function or any text. Empty: where it all begins",
     };

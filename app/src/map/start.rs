@@ -1,11 +1,10 @@
 //! Where a flow or a trace can start: the requests, commands and programs, and any function.
 
-use rune::{El, Tx, col, row};
+use rune::{El, Tx, col};
 use rune_kit::{Kit, TextInput};
 use sidestack_core::describe::flows as words;
 use sidestack_core::map::{Map, Module, Scope};
 
-use super::river;
 use crate::insights::{Entry, Open, entries};
 use crate::state::{App, InsightsPage, Lens, MapPage};
 use crate::view::{WIDTH, paragraph, section, small};
@@ -16,21 +15,17 @@ const RESULTS: usize = 12;
 pub fn page(code: &InsightsPage, map: &Map, k: &Kit) -> El {
     let page = &code.map;
     let is_trace = page.lens == Lens::Trace;
-    // One alone is no picture, and what a module has in it is shorter as a list.
-    let has_river = !is_trace && page.river.river.ways.len() > 1 && !matches!(page.scope, Scope::Module(_));
-    if has_river && !page.is_all_list && page.search.text.trim().is_empty() {
-        let about = paragraph(&words::river(&map.calls, &page.river.river), k.c.text_base, k);
-        let head = col().w_full().gap(16.0).child(about.key("map-about"));
-        let head = head.child(choices(page, true, k).key("map-choices"));
-        return head.children(river::page(code, map, k));
-    }
     let about = match is_trace {
-        true => "Shows a function with its code. A click on a call in there opens the code behind it.".into(),
+        true => {
+            "Shows a function from end to end: where it begins that it runs, what is in between, and what it does in the \
+             end. Also its code, and that of what is around it."
+                .into()
+        }
         false => words::ways(&map.calls),
     };
     let unclear = words::unclear(map.calls.code.calls).map(|note| small(&note, k));
     let head = col().w_full().gap(6.0).child(paragraph(&about, k.c.text_base, k)).children(unclear);
-    let body = col().w_full().max_w(WIDTH).gap(24.0).child(head).child(choices(page, has_river, k));
+    let body = col().w_full().max_w(WIDTH).gap(24.0).child(head).child(field(page, k));
     if !page.search.text.trim().is_empty() {
         return body.children(results(code, map, k));
     }
@@ -39,18 +34,6 @@ pub fn page(code: &InsightsPage, map: &Map, k: &Kit) -> El {
         None if is_trace => body.child(most_called(code, map, k)),
         None => body.children(ways(code, map, k)),
     }
-}
-
-/// What to look for, and how to show all flows, if there is a picture of them.
-fn choices(page: &MapPage, has_river: bool, k: &Kit) -> El {
-    let field = row().grow(1.0).min_w(k.text_size(200.0)).max_w(WIDTH).child(field(page, k));
-    let line = row().w_full().flex_wrap().items_center().gap(12.0).child(field);
-    if !has_river {
-        return line;
-    }
-    let divide = (!page.is_all_list).then(|| super::ways_to_divide(page, k));
-    let show = super::drawing_or_list(page.is_all_list, |page, is_list| page.is_all_list = is_list, k);
-    line.children(divide).child(show)
 }
 
 fn field(page: &MapPage, k: &Kit) -> El {
@@ -155,7 +138,7 @@ fn most_called(code: &InsightsPage, map: &Map, k: &Kit) -> El {
     section("Called from the most places", vec![self::entries("map-starts", entries, code, k)], k)
 }
 
-fn called(map: &Map, at: usize, k: &Kit) -> Entry {
+pub fn called(map: &Map, at: usize, k: &Kit) -> Entry {
     let callers = map.calls.code.callers(at).len();
     Entry { value: words::called(callers), ..function(map, at, None, k) }
 }

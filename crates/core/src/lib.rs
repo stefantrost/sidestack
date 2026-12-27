@@ -17,6 +17,7 @@ pub mod gate;
 pub mod git;
 pub mod hook;
 pub mod insights;
+mod leads;
 pub mod llm;
 pub mod map;
 mod markdown;
