@@ -6,6 +6,7 @@ use super::map::{capital, named};
 use super::{count, list};
 use crate::calls::{Calls, Effect, Flow, Outcome, Step, Way};
 use crate::map::{Map, Part, Picture, Scope};
+use crate::river::{End, Kind, River, Stop};
 use crate::trace::{Found, NEAREST};
 
 /// With so many calls in a hundred that aren't clear, one should know.
@@ -53,6 +54,25 @@ pub fn groups(calls: &Calls) -> Vec<(String, Vec<usize>)> {
     groups
 }
 
+/// The same with names that fit in a box.
+pub fn starts(calls: &Calls) -> Vec<(String, Vec<usize>)> {
+    let short = |way: &Way| {
+        let group = way.group.rsplit('/').next().unwrap_or_default();
+        match way.kind {
+            WayKind::Request if group.is_empty() => "Requests".into(),
+            WayKind::Request => format!("{group} requests"),
+            WayKind::Command => format!("{group} commands"),
+            WayKind::Program | WayKind::Function => "Programs".into(),
+        }
+    };
+    let groups = groups(calls);
+    let names: Vec<String> = groups.iter().map(|(_, ways)| short(&calls.flows.ways[ways[0]])).collect();
+    let is_clear = |name: &String| names.iter().filter(|other| *other == name).count() == 1;
+    let named = names.iter().zip(&groups);
+    let named = named.map(|(name, (title, _))| if is_clear(name) { name.clone() } else { title.clone() });
+    named.collect::<Vec<_>>().into_iter().zip(groups.into_iter().map(|(_, ways)| ways)).collect()
+}
+
 fn title(way: &Way) -> String {
     match way.kind {
         WayKind::Request if way.group.is_empty() => "Requests".into(),
@@ -64,20 +84,21 @@ fn title(way: &Way) -> String {
 
 /// What there is to follow.
 pub fn ways(calls: &Calls) -> String {
-    let of = |kind: WayKind| calls.flows.ways.iter().filter(|way| way.kind == kind).count();
+    if calls.flows.ways.is_empty() {
+        return "No requests, commands or programs were found here. Any function can be followed: type its name.".into();
+    }
+    format!(
+        "{} found. Choose one to see which parts of the code it passes, or type the name of any function.",
+        kinds(calls.flows.ways.iter())
+    )
+}
+
+/// How many there are of each kind, such as "2 requests and 1 program".
+fn kinds<'a>(ways: impl Iterator<Item = &'a Way> + Clone) -> String {
+    let of = |kind: WayKind| ways.clone().filter(|way| way.kind == kind).count();
     let kinds = [(WayKind::Request, "request"), (WayKind::Command, "command"), (WayKind::Program, "program")];
     let kinds = kinds.map(|(kind, name)| (of(kind), name)).into_iter().filter(|(n, _)| *n > 0);
-    let kinds: Vec<String> = kinds.map(|(n, name)| count(n, name)).collect();
-    match kinds.is_empty() {
-        true => {
-            "No requests, commands or programs were found here. Any function can be followed: type its name."
-                .into()
-        }
-        false => format!(
-            "{} found. Choose one to see which parts of the code it passes, or type the name of any function.",
-            list(&kinds)
-        ),
-    }
+    list(&kinds.map(|(n, name)| count(n, name)).collect::<Vec<_>>())
 }
 
 /// Those with all of these words in their name, or in what they do. By their places.
@@ -122,6 +143,50 @@ fn inner(flow: &Flow, what: &str) -> String {
         0_usize => String::new(),
         1 => format!(" 1 more call stays inside of a {what}."),
         n => format!(" {n} more calls stay inside of a {what}."),
+    }
+}
+
+/// What all flows together show, and how to read it.
+pub fn river(calls: &Calls, river: &River) -> String {
+    let kinds = kinds(river.ways.iter().map(|at| &calls.flows.ways[*at]));
+    format!(
+        "{kinds} in one picture, from where they begin on the left to what they do in the end. The wider a band, the more \
+         of them go that way. Click a box to see which ones pass it."
+    )
+}
+
+/// What a box in there is.
+pub fn stop(stop: &Stop) -> String {
+    let words = match stop.kind {
+        Kind::Start(_) | Kind::Part(_) => return stop.name.clone(),
+        Kind::Others => return format!("{} more", stop.things.len()),
+        Kind::End(End::Changes) => "Changes tables",
+        Kind::End(End::Reads) => "Reads tables",
+        Kind::End(End::Sends) => "Own API",
+        Kind::End(End::Does(effect)) => match effect {
+            Effect::Runs => "Runs programs",
+            Effect::Database => "Database",
+            Effect::Network => "Network",
+            Effect::Writes => "Writes files",
+            Effect::Reads => "Reads files",
+        },
+    };
+    words.into()
+}
+
+/// All that is known about it.
+pub fn stop_help(river: &River, stop: &Stop) -> String {
+    let things: Vec<&str> = stop.things.iter().map(String::as_str).collect();
+    let lines = [self::stop(stop), passes(river, stop), named("", things.into_iter())];
+    lines.into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// How many pass it.
+pub fn passes(river: &River, stop: &Stop) -> String {
+    match (stop.ways.len(), river.ways.len()) {
+        (n, all) if n == all => "All of them pass here.".into(),
+        (1, all) => format!("1 of {all} passes here."),
+        (n, all) => format!("{n} of {all} pass here."),
     }
 }
 

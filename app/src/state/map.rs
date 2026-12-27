@@ -5,11 +5,12 @@ use std::collections::HashSet;
 use anyhow::Result;
 use rune::TextEdit;
 use sidestack_core::calls::{Flow, Way};
-use sidestack_core::describe::flows::ways_with;
+use sidestack_core::describe::flows::{starts, ways_with};
 use sidestack_core::map::{Map, Picture, Scope};
 use sidestack_core::trace::{self, Call, Found, Node, Site};
 
 use super::page::Answer;
+use super::river::{RiverPage, Zoom};
 use super::{App, News};
 
 /// What there is to see of the code.
@@ -39,6 +40,9 @@ pub struct MapPage {
     pub is_list: bool,
     /// Whether a flow goes from file to file, and not from one part of [`MapPage::picture`] to the next.
     pub is_by_file: bool,
+    /// All flows together, and whether they are a list and not that picture.
+    pub river: RiverPage,
+    pub is_all_list: bool,
     /// The box that the pointer is on.
     pub pointed: Option<Scope>,
     /// What is typed to find something to start with, and what that finds.
@@ -202,6 +206,14 @@ impl MapPage {
             self.picture = map.picture(&self.scope);
             self.pointed = None;
             self.follow_again();
+            self.gather();
+        }
+    }
+
+    /// Puts all flows together that pass what is shown.
+    fn gather(&mut self) {
+        if let Some(Ok(map)) = &self.read {
+            self.river.take(map.river(&starts(&map.calls), &self.picture, self.is_by_file));
         }
     }
 
@@ -270,6 +282,8 @@ impl MapPage {
     pub fn go_by_file(&mut self, is_by_file: bool) {
         self.is_by_file = is_by_file;
         self.follow_again();
+        self.gather();
+        self.river.zoom = Zoom::default();
     }
 
     pub fn toggle_errors(&mut self) {

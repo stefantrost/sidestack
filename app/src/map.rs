@@ -5,6 +5,7 @@ mod flow;
 mod lanes;
 mod layout;
 mod listing;
+mod river;
 mod sheet;
 mod start;
 mod trace;
@@ -131,12 +132,16 @@ fn ways_to_divide(page: &MapPage, k: &Kit) -> El {
 
 /// Whether a flow or a trace is drawn, or written from top to bottom.
 fn ways_to_show(page: &MapPage, k: &Kit) -> El {
-    choice(&["Drawing", "List"], Some(usize::from(page.is_list)), k)
+    drawing_or_list(page.is_list, |page, is_list| page.is_list = is_list, k)
+}
+
+fn drawing_or_list(is_list: bool, pick: fn(&mut MapPage, bool), k: &Kit) -> El {
+    choice(&["Drawing", "List"], Some(usize::from(is_list)), k)
         .label("How to show it")
         .key("map-ways-to-show")
         .segment_key(0, "map-drawing")
         .segment_key(1, "map-list")
-        .on_pick(|s: &mut App, picked, _: &mut Tx| s.change_map(|page| page.is_list = picked == 1))
+        .on_pick(move |s: &mut App, picked, _: &mut Tx| s.change_map(|page| pick(page, picked == 1)))
         .build(k)
         .shrink_by(0.0)
 }

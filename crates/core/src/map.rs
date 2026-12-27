@@ -369,6 +369,12 @@ impl Map {
         }
     }
 
+    /// Whether a picture has the module that a part or a file is in.
+    pub fn is_in(&self, part: &Part, picture: &Picture) -> bool {
+        let holds = |at: &usize| picture.parts.iter().any(|part| part.holds(*at, &self.modules[*at]));
+        part.modules.iter().any(holds)
+    }
+
     /// Whether a picture has the module that a function is in.
     pub fn shows(&self, function: usize, picture: &Picture) -> bool {
         let module = self.of_files.get(self.calls.code.path_of(function));

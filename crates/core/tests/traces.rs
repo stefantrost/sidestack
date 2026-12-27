@@ -610,6 +610,25 @@ fn a_map_follows_a_command_through_its_parts() {
     assert_eq!(map.home_of(&files.parts[1], &picture), "order");
     assert_eq!(map.page_of(files.parts[1].scope.clone()), Scope::Module("src/order.rs".into()));
     assert_eq!(map.page_of(Scope::File("gone.rs".into())), Scope::All);
+    // Both commands together: they part in main, and only one of them writes something.
+    let river = map.river(&describe::flows::starts(&map.calls), &picture, false);
+    let stops: Vec<_> =
+        river.stops.iter().map(|stop| (stop.column, describe::flows::stop(stop), stop.ways.len())).collect();
+    let expected = [
+        (0, "shop commands", 2),
+        (1, "main.rs", 2),
+        (2, "order", 1),
+        (2, "store", 1),
+        (3, "store", 1),
+        (4, "Changes tables", 1),
+        (4, "Writes files", 1),
+    ];
+    assert_eq!(stops, expected.map(|(column, name, ways)| (column, name.to_owned(), ways)));
+    let streams: Vec<_> =
+        river.streams.iter().map(|stream| (stream.from, stream.to, stream.ways.len())).collect();
+    assert_eq!(streams, [(0, 1, 2), (1, 2, 1), (1, 3, 1), (2, 4, 1), (4, 5, 1), (4, 6, 1)]);
+    let help = describe::flows::stop_help(&river, &river.stops[5]);
+    assert_eq!(help, "Changes tables\n1 of 2 passes here.\norders");
     write("src/alone.rs", "fn f() {}\n");
     let map = world.sidestack.map(&world.facts("personal/app")).unwrap();
     let alone = map.picture(&Scope::Module("src/alone.rs".into()));

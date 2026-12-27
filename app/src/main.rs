@@ -1359,6 +1359,27 @@ mod tests {
 
         window.click("map-flows");
         window.settle();
+        // All of them together at first. A click on a box marks what passes it, and lists that.
+        assert!(window.shows("2 commands in one picture"));
+        let find = |window: &Window, key: &str| window.rt.find(&format!("map-stop-{key}"));
+        let ends = ["start/shop commands", "2/module/order", "3/module/store", "4/end/Does(Writes)"];
+        let ends = ends.map(|key| find(&window, key).unwrap_or_else(|| panic!("no {key}")));
+        assert!(ends.is_sorted_by(|a, b| a.0 < b.0), "from left to right: {ends:?}");
+        assert!(!window.shows("1 of 2 passes here."));
+        window.click("map-stop-3/module/store");
+        window.settle();
+        assert!(window.shows("1 of 2 passes here.") && window.rt.find("map-through-0").is_some());
+        window.click("map-zoom-in");
+        window.settle();
+        let start = find(&window, "start/shop commands");
+        assert!(start.is_none_or(|start| start != ends[0]), "it is larger, or out of view");
+        window.click("map-zoom-all");
+        window.settle();
+        window.click("map-stop-3/module/store");
+        window.settle();
+        assert!(window.rt.find("map-through-0").is_none(), "a second click leaves it");
+        window.click("map-list");
+        window.settle();
         assert!(window.shows("2 commands found.") && window.shows("Commands of shop"));
         assert!(window.shows("Takes an order."));
         window.click("map-way-0");

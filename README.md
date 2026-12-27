@@ -135,7 +135,11 @@ that is around it, its hotspots and its functions, which open in nvim.
   see all of its links
 - **A red frame** is around modules that need each other, a gray one around boxes with the same links
 - **Hotspots** colors the boxes where work on code that is hard to follow piles up
-- **Flows** lists the requests, commands and programs in the code. Choose one to see it step by step, from top to bottom, with the
+- **Flows** starts with all requests, commands and programs of the project in one picture, like the visitors of a website: from where
+  they begin on the left, through the parts of the code, to the tables, files and programs they use. The wider a band, the more of
+  them go that way. Zoom with a pinch or ⌘ and the wheel, and move with two fingers or by dragging. A click on a box marks all that
+  passes it, from start to end, and lists it below
+- **One of them** opens from there, or from “List”. It is shown step by step, from top to bottom, with the
   tables, files and programs it uses. “By part” has a column for each part of the code it passes, with boxes for the files in there.
   “By file” has more steps: each box is a file, and what it calls in other files is to the right. A click on a file opens it to show
   the functions in there that run, and ⌘-click opens it in nvim. Point at a step or a file to see how the code gets there. Any
@@ -143,7 +147,7 @@ that is around it, its hotspots and its functions, which open in nvim.
 - **Trace** shows a function with its code, and lines that lead from its calls to what is behind them. A click there opens that code
   as well. “Down to” finds the way to another function or any text, such as `INSERT INTO`, and “Up to” finds what leads to it
 
-Both can also be a list, which is easier to read when there is a lot, or in a small window.
+Each of these can also be a list, which is easier to read when there is a lot, or in a small window.
 
 Flows and Trace know Rust, Go, Python, TypeScript and JavaScript. They tell what can happen, read from the code, not what did. A call
 that could lead to several places is left out. Requests are found for Go's own router, Express, axum and Flask, and commands where a

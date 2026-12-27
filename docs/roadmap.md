@@ -38,7 +38,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Since 2026-12-26, a tab Map draws how the code is divided and where work piles up (decision 58, milestone 14). The user found the
   view of what a change reaches useless. In its place are Flows and Trace (decision 61). They wanted these more visual, so both are
   drawn now, and can still be a list (decision 62). They found the drawing of a flow confusing without files, so it shows
-  those since 2026-12-27 (decision 63), closed until a click, as the user asked (decision 64).
+  those since 2026-12-27 (decision 63), closed until a click, as the user asked (decision 64). Flows begins with all of them in one
+  picture to zoom into, as Matomo shows visitors (decision 65). The user asked to try that, and hasn't seen it yet.
 - Since 2026-12-26, git runs the gate before each commit in the user's projects (decision 60). It is on for the user, too. No agent
   has met it in real work yet: look whether they make the code simpler, or cut it in pieces that say nothing.
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
@@ -538,6 +539,7 @@ After this, the user sees at a glance what a project is made of, and how it work
 - [x] Trace: a function with its code, and in it the code of those it calls. Also the way to another function or a text
 - [x] Both as a drawing: lanes for a flow, and cards of code joined by lines for a trace
 - [x] A flow shows the files it goes through, or goes from file to file. A click on a file shows its functions
+- [x] All flows in one picture to zoom into, with bands as wide as the number of requests and commands that go that way
 - [ ] The user finds the pictures useful, and says what is missing
 
 Done when: the user understood a project from the picture without opening the code.
@@ -548,6 +550,8 @@ Pointers: `crates/core/src/map.rs` decides which boxes there are and which of th
 For Flows and Trace, `crates/flows` finds the calls. `crates/core/src/calls.rs` reads the code for it, `trace.rs` has the tree of
 functions that are open, and `describe/flows.rs` the words. In `app/src/map/`, `start.rs` is the list one starts with, `flow.rs`
 and `trace.rs` are the two pages with their lists, `lanes.rs` and `sheet.rs` draw them, and `listing.rs` has the code in colors.
+For the picture of all flows, `crates/core/src/river.rs` counts what goes from where to where, `app/src/map/river.rs` places and
+draws it, and `app/src/state/river.rs` has what is marked and how far it is zoomed.
 
 Found out (2026-12-26):
 
@@ -563,6 +567,12 @@ Found out (2026-12-26):
 - `sticky_top` also holds inside of something that only scrolls sideways. `Tx::scroll_into_view` moves both ways, and to something that
   the same click adds. So an empty element can tell how much should be in view.
 - In scripts for the window, `{"t": 3, "type": "type", "text": "..."}` types into the field that has the focus.
+- `--snap` only works in debug builds. Others open a real window. To time a drawing, build with optimization and these switched on:
+  `CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo build --release --target-dir /tmp/perf-target -p sidestack-app`.
+  The picture of all flows took 11 ms a frame that way (p95), with 379 boxes, while pointing and moving.
+- What a Rust module only hands on (`pub use`) was guessed by its name until 2026-12-27, and `code_metrics::links()` led to a method
+  in the app. It is followed to where it is written now: 29 certain links from the core to `crates/metrics` instead of 2.
+  `pub use a::*` isn't followed yet.
 - To render without touching the user's git config, give the app its own `HOME` with a `.config/sidestack/config.json`, too.
 
 ## Known problems

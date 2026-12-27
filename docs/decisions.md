@@ -590,3 +590,26 @@ the first 40 steps of the longest command here fit in a high window.
 - A click on the name opens and closes the file. nvim is behind ⌘-click now, and the help says so.
 - “Open all files” is there for those who want what decision 63 had. It isn't remembered for the next flow.
 - What is open stays when the code changes. A box goes by the first function in it, as its number changes with the code.
+
+## 65. All flows in one picture to zoom into (user asked to try it, agent chose how, 2026-12-27)
+The user asked for something like the visitor flows in Matomo and Google Analytics, that one can zoom into. For a single flow, the
+width of a band would mean nothing. For all of them together, it does: how many requests, commands and programs go that way. So the
+picture is what Flows starts with, and a click leads to a single one.
+
+- A column is how deep the calls are, as the first, second and third page are for visitors. On the left is where they begin, in groups
+  such as “shop commands”, as 60 single requests would be 60 thin bands.
+- What happens outside of the code has a box right after the part that does it: tables, files, programs, the network. With all of
+  them in one last column, most bands went across the boxes in between.
+- One request can go on to several parts, which no visitor does. So the bands to the right of a box would be wider together
+  than the box. They then begin narrower, and are as wide as their number where they arrive.
+- A box is never lower than its name needs. Its bands still are as wide as elsewhere, so that nothing looks like more than it is.
+- Zooming makes the picture larger, but not the text. Small boxes get room for their names, and the text stays sharp.
+- Two fingers move the picture, and the page once its edge is reached. Without that, one couldn't scroll past it.
+- A click marks all that passes a box, from start to end, and lists it below. Pointing does the same until one points elsewhere.
+- At most 24 boxes are in a column, those that most go through. The others share one. By file, the largest project here has 379.
+
+Not chosen:
+
+- A width by how often something happens: Sidestack reads code, and doesn't know that. The text above the picture says what is counted.
+- Rune's `NodeGraph`: its lines all have the same width. `El::scale`: it also makes the text larger.
+- The list from before as the start: it is still there with “List”, and when only one flow is left.

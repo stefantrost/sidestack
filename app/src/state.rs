@@ -8,6 +8,7 @@ mod news;
 mod page;
 mod projects;
 mod reminders;
+mod river;
 mod tabs;
 mod terminal;
 mod tickets;
@@ -49,6 +50,7 @@ pub use menus::Offers;
 pub use news::News;
 pub use page::{Details, InsightsPage, can_follow};
 pub use projects::{Naming, NewProject};
+pub use river::{RiverPage, Room, Zoom};
 pub use tabs::Tab;
 pub use tickets::Editing;
 

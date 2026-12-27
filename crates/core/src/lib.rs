@@ -26,6 +26,7 @@ pub mod project;
 mod readme;
 pub mod reminder;
 pub mod review;
+pub mod river;
 pub mod scope;
 pub mod sessions;
 pub mod store;
