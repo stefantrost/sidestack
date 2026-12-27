@@ -36,7 +36,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   change together (decision 56). `sidestack gate` also fails for more modules in loops and for broken rules. The user asked for
   exactly these parts, but hasn't seen them yet.
 - Since 2026-12-26, a tab Map draws how the code is divided and where work piles up (decision 58, milestone 14). The user found the
-  view of what a change reaches useless. In its place are Flows and Trace (decision 61), which they haven't seen yet.
+  view of what a change reaches useless. In its place are Flows and Trace (decision 61). They wanted these more visual, so both are
+  drawn now, and can still be a list (decision 62). They haven't seen the drawings yet.
 - Since 2026-12-26, git runs the gate before each commit in the user's projects (decision 60). It is on for the user, too. No agent
   has met it in real work yet: look whether they make the code simpler, or cut it in pieces that say nothing.
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
@@ -534,6 +535,7 @@ After this, the user sees at a glance what a project is made of, and how it work
 - [x] Colors for hotspots
 - [x] Flows: what happens on a request or command, by the parts it passes and step by step
 - [x] Trace: a function with its code, and in it the code of those it calls. Also the way to another function or a text
+- [x] Both as a drawing: lanes for a flow, and cards of code joined by lines for a trace
 - [ ] The user finds the pictures useful, and says what is missing
 
 Done when: the user understood a project from the picture without opening the code.
@@ -543,7 +545,7 @@ Pointers: `crates/core/src/map.rs` decides which boxes there are and which of th
 `crates/metrics/src/about.rs` finds what a file says about itself.
 For Flows and Trace, `crates/flows` finds the calls. `crates/core/src/calls.rs` reads the code for it, `trace.rs` has the tree of
 functions that are open, and `describe/flows.rs` the words. In `app/src/map/`, `start.rs` is the list one starts with, `flow.rs`
-and `trace.rs` are the two pages.
+and `trace.rs` are the two pages with their lists, `lanes.rs` and `sheet.rs` draw them, and `listing.rs` has the code in colors.
 
 Found out (2026-12-26):
 
@@ -556,6 +558,8 @@ Found out (2026-12-26):
   added or took away here were looked at. `sidestack list` had 97 steps, like each other command, and has 10 since.
 - In Rust, calls on what a closure gets are the most that is missing, as its type isn't known. They are only counted as unclear when
   no library has a method with that name, or `map` and `iter` alone would be a quarter of all calls here.
+- `sticky_top` also holds inside of something that only scrolls sideways. `Tx::scroll_into_view` moves both ways, and to something that
+  the same click adds. So an empty element can tell how much should be in view.
 - In scripts for the window, `{"t": 3, "type": "type", "text": "..."}` types into the field that has the focus.
 - To render without touching the user's git config, give the app its own `HOME` with a `.config/sidestack/config.json`, too.
 

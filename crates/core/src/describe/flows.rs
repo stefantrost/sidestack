@@ -12,7 +12,12 @@ use crate::trace::{Found, NEAREST};
 const UNCLEAR: usize = 5;
 
 /// What some steps do outside of the code, such as "changes issue, runs git". Empty when it is nothing.
-pub fn outcome(Outcome { writes, reads, programs, effects }: &Outcome) -> String {
+pub fn outcome(outcome: &Outcome) -> String {
+    effects(outcome).join(", ")
+}
+
+/// The same one by one.
+pub fn effects(Outcome { writes, reads, programs, effects }: &Outcome) -> Vec<String> {
     let some = |names: &[String]| named("", names.iter().map(String::as_str));
     let tables = [("changes", writes), ("reads", reads)].into_iter();
     let tables = tables.filter(|(_, names)| !names.is_empty());
@@ -25,7 +30,7 @@ pub fn outcome(Outcome { writes, reads, programs, effects }: &Outcome) -> String
         Effect::Writes => "writes files".into(),
         Effect::Reads => "reads files".into(),
     });
-    tables.chain(effects).collect::<Vec<String>>().join(", ")
+    tables.chain(effects).collect()
 }
 
 /// The part of it that tells one way from others: what it changes and what it runs.
@@ -130,6 +135,18 @@ pub fn numbers(steps: &[(usize, &Step)]) -> String {
 
 /// What one has to know about a step besides its name.
 pub fn step(map: &Map, step: &Step) -> String {
+    let outcome = outcome(&done(map, step));
+    let words = [inside(step), outcome].into_iter().filter(|words| !words.is_empty());
+    words.collect::<Vec<_>>().join(" · ")
+}
+
+/// What a step does outside of the code.
+pub fn done(map: &Map, step: &Step) -> Outcome {
+    Outcome::new(&map.calls.flows, std::iter::once(step))
+}
+
+/// How much a step stands for: how often it is called, and what it runs through.
+pub fn inside(step: &Step) -> String {
     let inside = match step.inner.len() {
         _ if step.same.is_some() => String::new(),
         0 => String::new(),
@@ -137,10 +154,13 @@ pub fn step(map: &Map, step: &Step) -> String {
     };
     let same = step.same.map(|same| format!("like step {}", same + 1)).unwrap_or_default();
     let times = if step.times > 1 { format!("{}×", step.times) } else { String::new() };
-    let outcome = outcome(&Outcome::new(&map.calls.flows, std::iter::once(step)));
-    let words = [times, inside, same, outcome];
+    let words = [times, inside, same];
     words.into_iter().filter(|words| !words.is_empty()).collect::<Vec<_>>().join(" · ")
 }
+
+/// What the dashed lines of a drawing are.
+pub const DASHED: &str = "A dashed line isn't certain: a function is handed over to be called later, is one of several, or was found by its \
+     name only.";
 
 /// Why it isn't certain that a call leads there. Empty when it is.
 pub fn doubt(kind: LinkKind) -> &'static str {

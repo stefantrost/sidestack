@@ -135,11 +135,13 @@ that is around it, its hotspots and its functions, which open in nvim.
   see all of its links
 - **A red frame** is around modules that need each other, a gray one around boxes with the same links
 - **Hotspots** colors the boxes where work on code that is hard to follow piles up
-- **Flows** lists the requests, commands and programs in the code. Choose one to see which boxes it passes, and below them each step
-  with the tables, files and programs it uses. Any function can be followed, too: type its name. You can also look for what
-  happens, such as “runs git”
-- **Trace** shows a function with its code. A click on a call opens the code behind it right below. “Down to” finds the way from there
-  to another function or any text, such as `INSERT INTO`, and “Up to” finds what leads to it
+- **Flows** lists the requests, commands and programs in the code. Choose one to see it step by step, from top to bottom, with a lane
+  for each part it passes and the tables, files and programs it uses. Point at a step to see how the code gets there. Any
+  function can be followed, too: type its name. You can also look for what happens, such as “runs git”
+- **Trace** shows a function with its code, and lines that lead from its calls to what is behind them. A click there opens that code
+  as well. “Down to” finds the way to another function or any text, such as `INSERT INTO`, and “Up to” finds what leads to it
+
+Both can also be a list, which is easier to read when there is a lot, or in a small window.
 
 Flows and Trace know Rust, Go, Python, TypeScript and JavaScript. They tell what can happen, read from the code, not what did. A call
 that could lead to several places is left out. Requests are found for Go's own router, Express, axum and Flask, and commands where a

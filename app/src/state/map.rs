@@ -33,6 +33,8 @@ pub struct MapPage {
     /// What there is to see of it.
     pub picture: Picture,
     pub lens: Lens,
+    /// Whether a flow or a trace is written as a list, and not drawn.
+    pub is_list: bool,
     /// The box that the pointer is on.
     pub pointed: Option<Scope>,
     /// What is typed to find something to start with, and what that finds.
@@ -62,6 +64,25 @@ pub struct FlowPage {
     pub about: Vec<String>,
     /// Whether it also has what only happens after an error.
     pub errors: bool,
+    /// The step that the pointer is on.
+    pub pointed: Option<usize>,
+}
+
+impl FlowPage {
+    /// Whether a step leads to the one pointed at, or is called by it.
+    pub fn is_near(&self, step: usize) -> bool {
+        let Some(pointed) = self.pointed else { return true };
+        let from = |step: usize| self.flow.steps.get(step).and_then(|step| step.from);
+        from(step) == Some(pointed)
+            || std::iter::successors(Some(pointed), |step| from(*step)).any(|at| at == step)
+    }
+
+    pub fn point(&mut self, step: usize, is_on: bool) {
+        // Another one may have come first.
+        if is_on || self.pointed == Some(step) {
+            self.pointed = is_on.then_some(step);
+        }
+    }
 }
 
 /// Which functions a trace is about.
@@ -178,7 +199,7 @@ impl MapPage {
     fn follow_way(&mut self, way: impl FnOnce(&Map) -> Option<Way>) {
         if let Some(way) = self.map().and_then(way) {
             let (flow, picture, about) = Default::default();
-            self.flow = Some(FlowPage { way, flow, picture, about, errors: false });
+            self.flow = Some(FlowPage { way, flow, picture, about, errors: false, pointed: None });
             self.follow_again();
         }
     }
@@ -187,6 +208,7 @@ impl MapPage {
     fn follow_again(&mut self) {
         if let (Some(Ok(map)), Some(page)) = (&self.read, &mut self.flow) {
             (page.flow, page.picture) = map.follow(&page.way, &self.picture, page.errors);
+            page.pointed = None;
             page.about = page.flow.steps.iter().map(|step| map.calls.code.about(step.function)).collect();
         }
     }

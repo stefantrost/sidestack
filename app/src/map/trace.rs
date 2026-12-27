@@ -1,54 +1,68 @@
-//! A function with its code. A click on a call opens the code behind it right below, so that one reads along the calls.
+//! A function with its code. A click on a call opens the code behind it: next to it in the drawing, and right below in
+//! the list, so that one reads along the calls.
 
-use std::ops::Range;
 use std::rc::Rc;
 
-use rune::{El, Link as Spot, LinkPaint, Span, Tx, col, row, text};
-use rune_kit::syntax::{Highlight, Highlighter, SyntaxTheme, lang_for_path};
+use rune::{El, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, TextInput, glyphs};
 use sidestack_core::describe::flows as words;
 use sidestack_core::map::Map;
-use sidestack_core::trace::{self, Call, Code, Node, Row, Site};
+use sidestack_core::trace::{self, Code, Node, Row};
 
+use super::listing::{Listing, Place};
+use super::sheet;
 use crate::state::{App, Direction, MapPage, TracePage};
 use crate::view::{paragraph, small};
 
 /// So many callers have a button.
 const CALLERS: usize = 12;
-/// Spaces for a tab.
-const TAB: &str = "    ";
 /// How far the code of a function that is called is to the right.
 const INSET: f32 = 28.0;
 
-pub fn page(trace: &TracePage, map: &Map, k: &Kit) -> El {
+pub fn page(page: &MapPage, trace: &TracePage, map: &Map, k: &Kit) -> El {
     let code = &map.calls.code;
-    let far = small(&words::reached(code.reached(trace.start)), k);
-    let head = col().w_full().gap(6.0).child(title(trace, k)).child(far);
+    let far = words::reached(code.reached(trace.start));
+    let far = small(&if page.is_list { far } else { format!("{far} {}", words::DASHED) }, k);
+    let head = col().w_full().gap(6.0).child(title(page, trace, k)).child(far);
+    let is_wide = super::room().is_some_and(|room| room >= sheet::WIDE);
+    // The drawing has boxes for them when there is enough room.
+    let callers =
+        if trace.direction == Direction::Around { callers_of(trace.start, code) } else { Vec::new() };
+    let (drawn, named) = if is_wide && !page.is_list { (callers, Vec::new()) } else { (Vec::new(), callers) };
     let body = col().w_full().gap(16.0).child(head).child(choice(trace, k));
     let body = match trace.direction {
-        Direction::Around => body.children(callers(trace, code, k)),
+        Direction::Around => body.children(self::callers(&named, code, k)),
         direction if direction == Direction::Up || !trace.text.text.trim().is_empty() => {
             let found = words::found(&trace.found, &trace.text.text, direction == Direction::Down);
             body.child(paragraph(&found, k.c.text_base, k).key("map-found"))
         }
         _ => body.child(paragraph("Type what to look for on the way down.", k.c.text_muted, k)),
     };
-    let cards = trace.found.roots.iter().enumerate().map(|(root, node)| {
-        let place = Place { root, way: Vec::new(), start: trace.start };
-        card(node, &place, code, k)
-    });
-    body.children(cards)
+    if !page.is_list {
+        return body.child(super::in_room(|room| sheet::drawing(trace, &drawn, code, room, k)));
+    }
+    let cards = trace.found.roots.iter().enumerate();
+    body.children(cards.map(|(root, node)| card(node, &Place::root(root, trace.start, false), code, k)))
 }
 
-/// The way back.
-fn title(trace: &TracePage, k: &Kit) -> El {
+/// What calls a function, as many as have a place.
+fn callers_of(function: usize, code: &Code) -> Vec<usize> {
+    let mut callers: Vec<usize> = code.callers(function).iter().map(|link| link.from).collect();
+    callers.retain(|caller| *caller != function);
+    callers.dedup();
+    callers
+}
+
+/// The way back, and how to show it.
+fn title(page: &MapPage, trace: &TracePage, k: &Kit) -> El {
     let link = |label: &str, key: &str, go: fn(&mut MapPage)| {
         let link = Link::new(label).variant(LinkVariant::Muted).leading_icon(&glyphs::CHEVRON_LEFT);
         link.on_press(move |s: &mut App| s.change_map(go)).build(k).key(key).shrink_by(0.0)
     };
     let back = (!trace.past.is_empty()).then(|| link("Back", "map-trace-back", MapPage::trace_back));
     let all = link("All functions", "map-trace-all", |page| page.trace = None);
-    row().w_full().items_center().gap(14.0).child(all).children(back)
+    let ways = row().grow(1.0).items_center().gap(14.0).child(all).children(back);
+    row().w_full().items_center().gap(14.0).child(ways).child(super::ways_to_show(page, k))
 }
 
 /// Which way to look, and what for.
@@ -83,10 +97,7 @@ fn choice(trace: &TracePage, k: &Kit) -> El {
 }
 
 /// What calls the function shown. A click starts there, with this call opened.
-fn callers(trace: &TracePage, code: &Code, k: &Kit) -> Option<El> {
-    let mut callers: Vec<usize> = code.callers(trace.start).iter().map(|link| link.from).collect();
-    callers.retain(|caller| *caller != trace.start);
-    callers.dedup();
+fn callers(callers: &[usize], code: &Code, k: &Kit) -> Option<El> {
     let buttons = callers.iter().take(CALLERS).enumerate().map(|(at, caller)| {
         let caller = *caller;
         let button = Button::new(code.symbols[caller].label()).variant(ButtonVariant::Outline);
@@ -100,47 +111,15 @@ fn callers(trace: &TracePage, code: &Code, k: &Kit) -> Option<El> {
     (!callers.is_empty()).then(|| line.children(buttons).children(more).key("map-callers"))
 }
 
-/// Where a function is in a trace.
-#[derive(Clone)]
-struct Place {
-    root: usize,
-    /// The calls that lead there from the root.
-    way: Vec<Call>,
-    /// The function that the trace is about.
-    start: usize,
-}
-
-impl Place {
-    fn below(&self, call: Call) -> Place {
-        Place { way: [&self.way[..], &[call]].concat(), ..self.clone() }
-    }
-
-    fn key(&self, what: &str) -> String {
-        let way: Vec<String> = self.way.iter().map(|(line, to)| format!("{line}.{to}")).collect();
-        format!("map-{what}-{}-{}", self.root, way.join("-"))
-    }
-
-    fn change(&self, s: &mut App, change: impl FnOnce(&mut Node)) {
-        s.change_map(|page| page.change_node(self.root, &self.way, change));
-    }
-}
-
 /// A function with its code, and in it those that are open.
 fn card(node: &Node, place: &Place, code: &Code, k: &Kit) -> El {
     let listing = Listing::new(code, node.symbol, k);
     let sites = trace::sites(code, node.symbol);
-    let rows = node.rows(code).into_iter().flat_map(|row| match row {
-        Row::More(lines) => vec![more(&lines, place, k)],
-        Row::Line(line) => {
-            let sites: Vec<&Site> = sites.iter().filter(|site| site.line == line).collect();
-            let shown = listing.line(line, &sites, node, place, code, k);
-            let open = node.open.iter().filter(|((at, _), _)| *at == line);
-            let open = open.map(|(call, node)| {
-                let inner = card(node, &place.below(*call), code, k);
-                inset(inner, k)
-            });
-            std::iter::once(shown).chain(open).collect()
-        }
+    let rows = node.rows(code).into_iter().flat_map(|row| {
+        let shown = listing.row(&row, &sites, node, place, code, k);
+        let open = node.open.iter().filter(|((at, _), _)| row == Row::Line(*at));
+        let open = open.map(|(call, node)| inset(card(node, &place.below(*call), code, k), k));
+        std::iter::once(shown).chain(open).collect::<Vec<El>>()
     });
     let rows = col().w_full().py(6.0).children(rows);
     let border = if node.symbol == place.start { k.c.icon_accent } else { k.c.border_base };
@@ -172,127 +151,4 @@ fn header(node: &Node, place: &Place, code: &Code, k: &Kit) -> El {
     let words = words.child(name.max_w_full().shrink_by(0.0)).child(at.min_w(0.0).shrink());
     let line = row().w_full().items_center().gap(6.0).pl(12.0).pr(6.0).py(4.0).fill(k.c.hover);
     line.child(words).children(start).child(nvim)
-}
-
-/// Lines that are left out, until a click.
-fn more(lines: &Range<usize>, place: &Place, k: &Kit) -> El {
-    let own = place.clone();
-    let words = small(&format!("{} more lines", lines.len()), k).single_line();
-    row()
-        .key(format!("{}-{}", place.key("more"), lines.start))
-        .w_full()
-        .pl(k.text_size(52.0))
-        .py(2.0)
-        .hover_fill(k.c.hover)
-        .cursor(rune::Cursor::Pointer)
-        .role("button")
-        .on_press(move |s: &mut App| own.change(s, |node| node.is_whole = true))
-        .child(words)
-}
-
-/// The code of a function in colors.
-struct Listing<'a> {
-    /// Its first line in the file.
-    first: usize,
-    /// As they are in the file.
-    raw: Vec<&'a str>,
-    /// Without the indentation that all of them have, and with spaces for tabs.
-    lines: Vec<String>,
-    /// Where each line begins in the text that has the colors.
-    begins: Vec<usize>,
-    indent: usize,
-    colors: Rc<[Highlight]>,
-    theme: SyntaxTheme,
-}
-
-impl Listing<'_> {
-    fn new<'a>(code: &'a Code, symbol: usize, k: &Kit) -> Listing<'a> {
-        let (path, symbol) = (code.path_of(symbol), &code.symbols[symbol]);
-        let raw = code.files[symbol.file].text.split('\n').skip(symbol.start);
-        let raw: Vec<&str> = raw.take(symbol.end - symbol.start + 1).collect();
-        let mut lines: Vec<String> = raw.iter().map(|line| line.replace('\t', TAB)).collect();
-        let text = lines.join("\n");
-        let begins = lines.iter().scan(0, |next, line| {
-            let begins = *next;
-            *next += line.len() + 1;
-            Some(begins)
-        });
-        let begins = begins.collect();
-        let filled = lines.iter().filter(|line| !line.trim().is_empty());
-        let indent = filled.map(|line| line.len() - line.trim_start().len()).min().unwrap_or(0);
-        for line in &mut lines {
-            *line = line.get(indent..).unwrap_or_default().to_owned();
-        }
-        let colors = Highlighter::builtin().highlight(lang_for_path(path), &text);
-        let theme = SyntaxTheme::from_kit(k);
-        Listing { first: symbol.start, raw, lines, begins, indent, colors, theme }
-    }
-
-    /// Where a name is in the line as it is shown here.
-    fn shown(&self, at: usize, name: &Range<usize>) -> Range<usize> {
-        let tabs = self.raw[at][..name.start].matches('\t').count();
-        let start = (name.start + tabs * (TAB.len() - 1)).saturating_sub(self.indent);
-        start..start + name.len()
-    }
-
-    /// The colors of a line, by the bytes in there. Names that lead on are underlined.
-    fn spans(&self, at: usize, names: &[(Range<usize>, bool)], k: &Kit) -> Vec<Span> {
-        let begins = self.begins[at] + self.indent;
-        let ends = begins + self.lines[at].len();
-        let first = self.colors.partition_point(|(range, _)| range.end <= begins);
-        let own = self.colors[first..].iter().take_while(|(range, _)| range.start < ends);
-        let mut spans: Vec<Span> = own
-            .map(|(range, paint)| {
-                let range = range.start.max(begins) - begins..range.end.min(ends) - begins;
-                Span::new(range.start, range.end).color(self.theme.paint(*paint))
-            })
-            .filter(|span| {
-                !names
-                    .iter()
-                    .any(|(name, _)| (span.start as usize) < name.end && name.start < span.end as usize)
-            })
-            .collect();
-        spans.extend(names.iter().map(|(name, is_open)| Span {
-            color: Some(k.c.text_accent),
-            underline: Some(k.c.icon_accent.alpha(0.6)),
-            bg: is_open.then(|| k.c.icon_accent.alpha(0.18)),
-            ..Span::new(name.start, name.end)
-        }));
-        spans.sort_by_key(|span| span.start);
-        spans
-    }
-
-    fn line(&self, line: usize, sites: &[&Site], node: &Node, place: &Place, code: &Code, k: &Kit) -> El {
-        let at = line - self.first;
-        let is_open = |site: &Site| site.to.iter().any(|to| node.open.contains_key(&(line, *to)));
-        let names: Vec<_> = sites.iter().map(|site| (self.shown(at, &site.name), is_open(site))).collect();
-        let mut words = text(self.lines[at].clone()).font(k.ty.mono).color(k.c.text_base).truncate();
-        words = words.spans(self.spans(at, &names, k)).min_w(0.0);
-        for (site, (name, _)) in sites.iter().zip(names) {
-            let id = format!("{}-{line}-{}", place.key("call"), site.name.start);
-            let paint = LinkPaint::new().bg(k.c.icon_accent.alpha(0.18));
-            words = words.link(Spot::new(name, id).hover(paint).role("button").help(behind(site, code)));
-        }
-        let (own, all): (Place, Vec<Site>) =
-            (place.clone(), sites.iter().map(|site| (*site).clone()).collect());
-        let words = words.on_link(move |s: &mut App, id: &str, _: &mut Tx| {
-            let site = all.iter().find(|site| id.ends_with(&format!("-{line}-{}", site.name.start)));
-            site.into_iter().for_each(|site| own.change(s, |node| node.toggle(site)));
-        });
-        let number = text((line + 1).to_string()).font(k.ty.mono).color(k.c.text_faint).single_line();
-        let number = row().w(k.text_size(40.0)).shrink_by(0.0).justify_end().child(number);
-        let row = row().w_full().h(k.text_size(18.0)).items_center().gap(12.0).pr(8.0);
-        let row = if node.marks.contains(&line) { row.fill(k.c.warning.icon.alpha(0.12)) } else { row };
-        row.child(number).child(words)
-    }
-}
-
-/// What a click on a name opens.
-fn behind(site: &Site, code: &Code) -> String {
-    let places = site.to.iter().map(|to| {
-        let symbol = &code.symbols[*to];
-        format!("{}\n{}, line {}", symbol.label(), code.path_of(*to), symbol.start + 1)
-    });
-    let doubt = Some(words::doubt(site.kind).to_owned()).filter(|doubt| !doubt.is_empty());
-    places.chain(doubt).collect::<Vec<_>>().join("\n")
 }

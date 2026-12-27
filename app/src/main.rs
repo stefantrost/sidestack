@@ -1364,6 +1364,21 @@ mod tests {
         window.click("map-way-0");
         window.settle();
         assert!(window.shows("3 steps through 3 of the 4 parts. 1 more call stays inside of a part."));
+        // Each step is further down, and in the lane of its part.
+        let place = |window: &Window, key: &str| window.rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+        let steps = [0, 1, 2].map(|step| place(&window, &format!("map-card-{step}")));
+        assert!(steps.is_sorted_by(|a, b| a.0 < b.0 && a.1 < b.1), "{steps:?}");
+        for (lane, step) in steps.iter().enumerate() {
+            assert!((place(&window, &format!("map-lane-{lane}")).0 - step.0).abs() < 1.0);
+        }
+        assert!(place(&window, "map-outside-2").0 >= steps[2].0 && window.rt.find("map-outside-1").is_none());
+        window.click("map-card-2");
+        window.settle();
+        assert!(window.shows("os.WriteFile("), "a click on a step shows its code");
+        window.click("map-flows");
+        window.settle();
+        window.click("map-list");
+        window.settle();
         assert!(window.shows("Save · writes files") && window.shows("+1 inside"));
         let opened = window.opens("a step", |window| window.scroll_and_click("map-step-row-2"));
         assert_eq!(opened.1, Some("nvim +3 -- 'store/store.go'".into()));
@@ -1375,6 +1390,8 @@ mod tests {
         assert!(window.shows("Commands of shop"));
 
         window.click("map-trace");
+        window.settle();
+        window.click("map-trace-all");
         window.settle();
         assert!(window.shows("Called from the most places"));
         window.click("map-search");
@@ -1403,8 +1420,36 @@ mod tests {
         window.settle();
         assert!(window.shows("There are no functions with “nowhere” that lead to it."));
 
-        // It stays when the code changes, also in another place of the file.
+        // Next to each other: a click on a box opens the code in it, with boxes for what that calls.
         window.click("map-around");
+        window.settle();
+        window.click("map-caller-0");
+        window.settle();
+        window.click("map-caller-0");
+        window.settle();
+        window.click("map-drawing");
+        window.settle();
+        let map = window.rt.state.insights.as_ref().unwrap().map.read.as_ref().unwrap().as_ref().unwrap();
+        let symbol =
+            |name: &str| map.calls.code.symbols.iter().position(|symbol| symbol.name == name).unwrap();
+        let (buy, save, check) = (symbol("Buy"), symbol("Save"), symbol("check"));
+        let (shown, below) =
+            (format!("0-7.{buy}"), |line: usize, to: usize| format!("0-7.{buy}-{line}.{to}"));
+        let card = place(&window, &format!("map-card-{shown}"));
+        let (first, second) = (format!("map-box-{}", below(7, check)), format!("map-box-{}", below(8, save)));
+        let boxes = [place(&window, &first), place(&window, &second)];
+        assert!(place(&window, "map-card-0-").0 < card.0 && card.0 < boxes[0].0, "from left to right");
+        assert!(boxes[0].0 == boxes[1].0 && boxes[0].1 < boxes[1].1, "in the order of the code");
+        window.scroll_and_click(&second);
+        assert!(window.rt.find(&second).is_none() && window.shows("os.WriteFile("));
+        window.scroll_and_click(&format!("map-close-{shown}"));
+        assert!(window.rt.find(&format!("map-box-{shown}")).is_some() && !window.shows("os.WriteFile("));
+        for _ in 0..2 {
+            window.click("map-trace-back");
+            window.settle();
+        }
+
+        // It stays when the code changes, also in another place of the file.
         write(
             "store/store.go",
             "package store\n\n// New.\nfunc First() {}\n\nfunc Save() {\n\tremove()\n}\n",

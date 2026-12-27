@@ -531,6 +531,7 @@ become a library later, not `code-viz` as a dependency.
   often passes 6, and those were a thousand points down the page.
 - In Trace, a call opens the code behind it right below its line. `code-viz` had boxes side by side on a sheet to move and zoom. That
   needs more width than the window has, and here the text stays readable. On the way to something, only the lines that lead on are shown.
+  (Changed by decision 62: this is the list now, next to a drawing.)
 - What a list says behind a request or command is what it changes and runs. Nearly all of them read tables and use the network.
 - A call that could lead to several places is left out, as in `code-viz`, and the page says so when it is more than 5 % of all. A wrong
   step is worse than a missing one.
@@ -541,3 +542,23 @@ Not chosen:
 - Lists of tables and types, the page Things: only 2 of the 11 projects tried have tables.
 - Keeping Changes, by functions instead of modules. That is about one commit, so it belongs on its page in History, and is a ticket.
 - `serde` and `rayon`, which `code-viz` has: nothing here writes JSON, and threads of the standard library are enough.
+
+## 62. Flows and Trace are drawn, and can be a list (user asked for it, agent chose how, 2026-12-27)
+The user wanted a more visual form of both, next to what was there. The model is again `code-viz`, whose Trace they liked most. The
+drawing comes first, and a switch leads to the list from decision 61.
+
+- A flow has a lane for each part, in the order it gets there. Each step has a row of its own, so that lines only cross empty lanes. A
+  line that would pass behind a step of its own lane goes around it, or it would seem to come from there.
+- What a step does outside of the code has a lane, too. When the window has no room for that, it is at the end of the step's card. So
+  the drawing of a request with six parts still shows which tables it changes.
+- The names of the lanes stay in view, as a flow is often longer than the window.
+- In Trace, a function that isn't open is a small box. With all calls of all functions open, the code one reads would be lost. A click
+  opens it and moves the drawing so far that its own calls are in view.
+- Those that call a function only have boxes with at least 960 points of room. With less, they are buttons above the drawing, because
+  what it calls would be out of view.
+- Both drawings are as high as they need and only move sideways on their own. The page does the rest, as everywhere else.
+
+Not chosen:
+
+- A sheet to move and zoom, as in `code-viz`: two ways to scroll on one page, and small text can't be read.
+- Only names in Trace, as a graph: it shows less than the list, and the code is what tells why something is called.

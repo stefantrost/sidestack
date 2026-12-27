@@ -145,7 +145,8 @@ Only the user can do these.
 - [ ] The tabs of a project, above all Plan: is anything missing or in the way?
 - [ ] The Insights tab: which parts tell you something, and which can go?
 - [ ] The Map tab: can you tell from it what a project is made of? What is missing?
-- [ ] Flows and Trace in the Map tab, best in a project that you haven't touched for a while: do they tell you how it works?
+- [ ] Flows and Trace in the Map tab, best in a project that you haven't touched for a while: do they tell you how it works? Do you use
+      the drawing or the list?
 - [ ] The top bar: are the icons clear without pointing at them?
 - [ ] The Project menu in the menu bar and its keys: ⌘↩, ⌘E, ⌘T and ⇧⌘R. Also with the window closed, which should come back
 - [ ] The terminal with a real agent for a day, and through an update of Sidestack

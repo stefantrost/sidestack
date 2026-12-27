@@ -2,7 +2,10 @@
 //! work piles up, or which boxes a request or command passes. See decisions 58 and 61.
 
 mod flow;
+mod lanes;
 mod layout;
+mod listing;
+mod sheet;
 mod start;
 mod trace;
 
@@ -24,6 +27,10 @@ use layout::{Frame, Layout, layout};
 const BOX: [f32; 2] = [200.0, 72.0];
 /// Key of what tells how much room there is.
 const ROOM: &str = "map-room";
+/// How wide the edge of a drawing fades when it goes on behind it.
+const FADE: f32 = 28.0;
+/// How far in front of its end a line stops, to make room for its tip.
+const TIP: f32 = 5.0;
 
 pub fn page(s: &App, k: &Kit) -> El {
     let Some(code) = &s.insights else { return col() };
@@ -37,27 +44,37 @@ fn all(code: &InsightsPage, map: &Map, k: &Kit) -> El {
     }
     let body = col().w_full().gap(20.0).child(top(page, k));
     match (page.lens, &page.flow, &page.trace) {
-        (Lens::Trace, _, Some(trace)) => body.child(trace::page(trace, map, k)),
+        (Lens::Trace, _, Some(trace)) => body.child(trace::page(page, trace, map, k)),
         (Lens::Trace, ..) | (Lens::Flows, None, _) => body.child(start::page(code, map, k)),
-        (Lens::Flows, flow, _) => body.children(picture(page, map, flow.as_ref(), k)).children(
-            flow.as_ref().map(|flow| col().w_full().pt(8.0).child(flow::steps(code, flow, map, k))),
-        ),
+        (Lens::Flows, Some(flow), _) if page.is_list => {
+            let steps = col().w_full().pt(8.0).child(flow::steps(code, flow, map, k));
+            body.children(picture(page, map, Some(flow), k)).child(steps)
+        }
+        (Lens::Flows, Some(flow), _) => body.children(flow::drawing(code, flow, map, k)),
         (Lens::Parts | Lens::Hotspots, ..) => {
             body.children(picture(page, map, None, k)).children(inside(code, map, k))
         }
     }
 }
 
+/// How wide the page is. Known only once it was laid out.
+fn room() -> Option<f32> {
+    rune::memo::layout_size(ROOM).map(|[width, _]| width)
+}
+
+/// Something that depends on how wide the page is.
+fn in_room(draw: impl FnOnce(f32) -> El) -> El {
+    el().key(ROOM).w_full().children(room().map(draw))
+}
+
 /// What there is to see, and the boxes with what is around them.
 fn picture(page: &MapPage, map: &Map, flow: Option<&FlowPage>, k: &Kit) -> Vec<El> {
     let one = BOX.map(|points| k.text_size(points));
-    // Known only once it was laid out.
-    let width = rune::memo::layout_size(ROOM).map(|[width, _]| width);
     let shown = flow.map_or(&page.picture, |flow| &flow.picture);
-    let layout = width.map(|width| layout(shown, one, width));
+    let layout = room().map(|width| layout(shown, one, width));
 
     let about = match flow {
-        Some(flow) => flow::about(flow, map, &page.picture, layout.as_ref(), k),
+        Some(flow) => flow::about(page, flow, map, layout.as_ref(), k),
         None => about(page, map, layout.as_ref(), k),
     };
     let about = col().w_full().gap(6.0).children(about);
@@ -98,6 +115,18 @@ fn choice(labels: &[&str], selected: Option<usize>, k: &Kit) -> SegmentedControl
     let widths = labels.iter().map(|label| rune::text::measure(label, &[], k.ty.ui, None).0 + padding);
     let width = labels.len() as f32 * widths.fold(0.0, f32::max);
     SegmentedControl::new(labels, selected).width(Some(width))
+}
+
+/// Whether a flow or a trace is drawn, or written from top to bottom.
+fn ways_to_show(page: &MapPage, k: &Kit) -> El {
+    choice(&["Drawing", "List"], Some(usize::from(page.is_list)), k)
+        .label("How to show it")
+        .key("map-ways-to-show")
+        .segment_key(0, "map-drawing")
+        .segment_key(1, "map-list")
+        .on_pick(|s: &mut App, picked, _: &mut Tx| s.change_map(|page| page.is_list = picked == 1))
+        .build(k)
+        .shrink_by(0.0)
 }
 
 fn lenses(page: &MapPage, k: &Kit) -> El {
@@ -324,8 +353,6 @@ impl Near<'_> {
 
 /// The straightest line from one box to another one: where it goes, where it ends, and in which direction.
 fn between(from: [f32; 2], to: [f32; 2], [width, height]: [f32; 2]) -> (Path, [f32; 2], [f32; 2]) {
-    /// Room for the tip.
-    const TIP: f32 = 5.0;
     let middle = |[x, y]: [f32; 2]| [x + width / 2.0, y + height / 2.0];
     let ([x1, y1], [x2, y2]) = (middle(from), middle(to));
     if (y1 - y2).abs() < height {

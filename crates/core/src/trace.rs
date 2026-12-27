@@ -80,6 +80,20 @@ impl Node {
         }
     }
 
+    /// The same for a single function, wherever it is called from here.
+    pub fn switch(&mut self, call: Call) {
+        let open: Vec<Call> = self.open.keys().filter(|(_, to)| *to == call.1).copied().collect();
+        open.iter().for_each(|call| drop(self.open.remove(call)));
+        if open.is_empty() {
+            self.open.insert(call, Node::new(call.1));
+        }
+    }
+
+    /// Whether it only shows what leads to something that was looked for.
+    pub fn is_on_way(&self) -> bool {
+        self.leads.is_some() && !self.is_whole
+    }
+
     /// Opens the calls of a way, and returns the function where it ends.
     fn follow(&mut self, code: &Code, way: &[Link]) -> &mut Node {
         way.iter().fold(self, |node, link| {
@@ -300,6 +314,23 @@ mod tests {
         assert_eq!(shown(&code, &node)[3..6], ["6", "> 9", "> 10"]);
         node.toggle(site);
         assert_eq!(shown(&code, &node), ["3", "4", "5", "6", "7"]);
+    }
+
+    #[test]
+    fn a_function_is_open_once_when_it_is_next_to_the_one_that_calls_it() {
+        let code = read(SHOP);
+        let mut node = Node::new(at(&code, "main"));
+        let log = at(&code, "log");
+        node.switch((3, log));
+        assert_eq!(node.open.keys().collect::<Vec<_>>(), [&(3, log)]);
+        // From another line, it is the same one.
+        node.switch((4, log));
+        assert!(node.open.is_empty());
+        assert!(!node.is_on_way());
+        let mut way = down(&code, node.symbol, "insert").roots.remove(0);
+        assert!(way.is_on_way());
+        way.is_whole = true;
+        assert!(!way.is_on_way(), "then it shows all it calls");
     }
 
     #[test]
