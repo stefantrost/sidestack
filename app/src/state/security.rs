@@ -9,6 +9,7 @@ use rune::TextEdit;
 use serde_json::json;
 use sidestack_core::git::Commit;
 use sidestack_core::security::packages::{Ecosystem, Use};
+use sidestack_core::security::requests::Requests;
 use sidestack_core::security::secrets::Secrets;
 use sidestack_core::security::updates::Updates;
 
@@ -27,7 +28,9 @@ pub struct SecurityPage {
     pub updates: Option<Result<Updates, String>>,
     /// Why the lists of known holes can't be downloaded.
     pub problem: Option<String>,
-    /// Updates whose holes are listed, by the keys of their lines.
+    /// The requests of the project, by what runs before them.
+    pub requests: Option<Result<Requests, String>>,
+    /// Lines whose list was opened, or closed if it is open at first. By their keys.
     pub open: HashSet<String>,
     pub shows_all_updates: bool,
     /// The name of a package to look for in all projects.
@@ -43,6 +46,7 @@ pub enum Finding {
     /// By the number of the request, like the next one.
     Secrets(u32, Result<Secrets>),
     Updates(u32, Result<Updates>),
+    Requests(u32, Result<Requests>),
     /// Whether the lists of known holes were downloaded.
     Lists(Result<()>),
     /// The projects that are built from a package, by its name.
@@ -61,7 +65,9 @@ impl App {
         self.requests += 1;
         let request = self.requests;
         self.security.get_or_insert_default().request = request;
+        let (other, code) = (sidestack.clone(), facts.clone());
         self.find("look for secrets", move || Finding::Secrets(request, sidestack.secrets(&facts)));
+        self.find("read the requests", move || Finding::Requests(request, other.requests(&code)));
         self.read_updates();
     }
 
@@ -90,6 +96,11 @@ impl App {
                 if let Some(page) = page.filter(of(request)) {
                     page.updates = Some(read.map_err(|e| format!("{e:#}")));
                     self.keep_lists_fresh();
+                }
+            }
+            Finding::Requests(request, read) => {
+                if let Some(page) = page.filter(of(request)) {
+                    page.requests = Some(read.map_err(|e| format!("{e:#}")));
                 }
             }
             Finding::Lists(result) => self.take_lists(result),
@@ -179,8 +190,8 @@ impl App {
         self.show_commit(commit, FROM.into());
     }
 
-    /// Lists the holes that an update closes, or hides them again.
-    pub fn toggle_update(&mut self, key: &str) {
+    /// Lists what is below a line, such as the holes that an update closes, or hides it again.
+    pub fn toggle_list(&mut self, key: &str) {
         if let Some(page) = &mut self.security
             && !page.open.remove(key)
         {

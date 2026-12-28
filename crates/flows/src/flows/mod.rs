@@ -12,6 +12,7 @@
 //! What reaches outside is found from a list of library functions, like `os.ReadFile` or `subprocess.run`. The name of a
 //! program is followed through variables, constants and helper functions.
 
+mod around;
 mod branches;
 mod cobra;
 mod commands;
@@ -42,6 +43,8 @@ use outside::Contacts;
 pub struct Flows {
     /// Requests, commands and programs one can start.
     pub ways: Vec<Way>,
+    /// Names of what runs before many requests at once, such as middleware. Which requests that are isn't known.
+    pub shared: Vec<String>,
     /// Requests the code itself sends, to one of the ways.
     pub sends: Vec<SentRequest>,
     /// Where a function reaches outside of the code.
@@ -92,6 +95,8 @@ pub struct Way {
     pub skip: Vec<Stretch>,
     /// Functions that this way calls and others do not.
     pub own: Vec<usize>,
+    /// Names of what else runs before the last function of a request, such as decorators. It can be in a library.
+    pub around: Vec<String>,
 }
 
 impl Way {
@@ -105,6 +110,7 @@ impl Way {
             chain: vec![Stretch::whole(function)],
             skip: Vec::new(),
             own: Vec::new(),
+            around: Vec::new(),
         }
     }
 }
@@ -213,6 +219,7 @@ impl Flows {
             sends_of: places_by_function(code, sends.iter().map(|send| send.from)),
             outside_of: places_by_function(code, outside.iter().map(|touch| touch.from)),
             tables: Tables::new(code),
+            shared: finder.shared(&requests),
             ways,
             sends,
             outside,

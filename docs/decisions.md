@@ -690,3 +690,17 @@ The user asked about CVEs and SBOMs. Both are in the tab, but not as lists of th
 Whether the project calls the code with the hole isn't known, and the page doesn't say that it does. `govulncheck` can tell for Go.
 
 Not chosen: `osv-scanner`, which would have to be installed, and a grade such as “B”, which doesn't tell what to do.
+
+## 70. Requests are grouped by what runs before them, without a verdict (user agreed, 2026-12-28)
+Among many requests, the one that skips the check for the login is hard to see. In groups by what runs before them, it is.
+
+- The page doesn't say “login checked” or “open to all”. In a trial on three projects, a function called `gate` checked the role of a
+  database, and nothing was named after a login where there was a check. So it has the names, and what each function says about itself.
+- What runs before all requests is told once, so that the groups only have what differs. The one with the least comes first, and in a
+  group those that change a table.
+- What counts: functions around the handler in Go, handlers before the last one in Express, decorators below the route in Python, and
+  what FastAPI is told with `Depends`. A decorator above the route has no effect in Flask, so it isn't named.
+- Middleware for many requests at once, such as `app.use(auth)`, is only named: for which requests it runs depends on paths and order.
+- A request without anything before it isn't marked as a problem: a login page has to be like that, and a function can check on its own.
+
+Not chosen: asking an LLM whether a check is one. What Sidestack says about a project comes from code.

@@ -295,5 +295,6 @@ pub(super) fn command(
     chain: Vec<Stretch>,
     skip: Vec<Stretch>,
 ) -> Way {
-    Way { kind: WayKind::Command, name, about, group: group.to_owned(), chain, skip, own: Vec::new() }
+    let (own, around) = (Vec::new(), Vec::new());
+    Way { kind: WayKind::Command, name, about, group: group.to_owned(), chain, skip, own, around }
 }

@@ -111,7 +111,7 @@ fn list(page: &SecurityPage, read: &Updates, k: &Kit) -> Vec<El> {
 fn update(update: &Update, key: &str, k: &Kit) -> Entry {
     let words = [words::update(update), words::named_in(&update.package), words::holes(update)];
     let (share, color) = weight(update.urgency(), k);
-    let entry = entry(words, Open::Update(key.into()), color);
+    let entry = entry(words, Open::List(key.into()), color);
     let left = match (&update.to, update.left) {
         (Some(_), left) if left > 0 => format!("\nThat version has {}.", count(left, "known hole")),
         _ => String::new(),

@@ -44,8 +44,9 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   haven't seen that yet.
 - Since 2026-12-26, git runs the gate before each commit in the user's projects (decision 60). It is on for the user, too. No agent
   has met it in real work yet: look whether they make the code simpler, or cut it in pieces that say nothing.
-- Since 2026-12-28, a tab Security shows keys and tokens that are where they don't belong (decision 67, milestone 15). The user hasn't
-  seen it yet.
+- Since 2026-12-28, a tab Security shows keys and tokens that are where they don't belong (decision 67, milestone 15), updates that
+  close known holes (decision 69), and requests by what runs before them (decision 70). The gate refuses new keys (decision 68). The
+  user agreed to all of it, but hasn't seen it yet, nor clicked "Download the lists".
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
   user asked for the map first.
 - Since 2026-12-26, no modules in `app` or `crates/core` need each other anymore (decision 57). Only two in `crates/metrics` do.
@@ -591,7 +592,7 @@ After this, the user knows what in a project could do harm, and what to do about
 - [x] Files such as `.env` that git doesn't ignore
 - [x] The check of commits refuses new keys and tokens
 - [x] Updates that close known holes, the ones that are used by attackers first, and a search for a package in all projects
-- [ ] Requests, by what runs before them, such as a check for the login
+- [x] Requests, by what runs before them, such as a check for the login
 - [ ] Workflows on GitHub without set permissions, agents that may do too much, and an icon in the top bar for what can't wait
 - [ ] The user finds the tab useful, and says what is missing
 
@@ -599,6 +600,7 @@ Done when: the user has fixed something because of this tab.
 
 Pointers: `crates/core/src/security/patterns.rs` knows what keys look like, `secrets.rs` beside it where to look. `packages.rs` reads
 lockfiles, `download.rs` gets the lists of known holes, `lists.rs` keeps them in `known-holes.db`, and `updates.rs` compares both.
+`requests.rs` groups requests. What runs before them is found in `crates/flows/src/flows/`, `requests.rs` and `around.rs`.
 `crates/core/src/describe/security.rs` has the words, `app/src/security.rs` draws the page, `app/src/state/security.rs` keeps it.
 
 Found out (2026-12-28):

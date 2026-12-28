@@ -3,6 +3,7 @@
 use super::insights::{date, day, files, number};
 use super::{count, list};
 use crate::security::packages::{Ecosystem, GO_ITSELF, Package};
+use crate::security::requests::{Before, Group, Requests};
 use crate::security::secrets::{Leak, Open, Place, Searched, Secrets, Why};
 use crate::security::updates::{Hole, Update, Updates, Urgency};
 use crate::text::clean;
@@ -80,6 +81,65 @@ pub fn leak(leak: &Leak, most: usize) -> String {
     let more = leak.places.len() - places.len();
     let more = if more > 0 { format!(" and {}", count(more, "more place")) } else { String::new() };
     format!("{}: {}{more}", leak.kind, places.join(", "))
+}
+
+/// What runs before the requests of a project.
+pub fn requests(read: &Requests) -> String {
+    let all: usize = read.groups.iter().map(|group| group.requests.len()).sum();
+    let names = |all: &[Before]| list(&all.iter().map(|before| before.name.clone()).collect::<Vec<_>>());
+    if !read.common.is_empty() {
+        let (names, run) = (names(&read.common), if read.common.len() == 1 { "runs" } else { "run" });
+        let more = if read.groups.len() > 1 { " What comes after that differs." } else { "" };
+        return match all {
+            1 => format!("{names} {run} before the only request.{more}"),
+            n => format!("{names} {run} before all of the {} requests.{more}", number(n)),
+        };
+    }
+    let open = read.groups.iter().find(|group| group.before.is_empty());
+    match open.map_or(0, |group| group.requests.len()) {
+        0 => format!("Something runs before each of the {} requests, but not the same.", number(all)),
+        1 if all == 1 => "Nothing was found that runs before the only request.".into(),
+        n if n == all => format!("Nothing was found that runs before the {} requests.", number(all)),
+        n => format!("Nothing was found that runs before {} of the {} requests.", number(n), number(all)),
+    }
+}
+
+/// What a group of requests has before it, besides what all have. With the file where another group has the same names.
+pub fn before(group: &Group, read: &Requests) -> String {
+    let names =
+        |group: &Group| -> Vec<String> { group.before.iter().map(|before| before.name.clone()).collect() };
+    let own = names(group);
+    if own.is_empty() {
+        let nothing = if read.common.is_empty() { "Nothing before" } else { "Nothing else before" };
+        return nothing.into();
+    }
+    let is_clear = read.groups.iter().filter(|other| names(other) == own).count() == 1;
+    let place = group.before.iter().rev().find_map(|before| before.place.as_ref());
+    match place.filter(|_| !is_clear) {
+        Some((path, _)) => format!("{} in {path}", own.join(" → ")),
+        None => own.join(" → "),
+    }
+}
+
+/// How many requests a group has, and how many of those change a table.
+pub fn group(group: &Group) -> String {
+    let requests = count(group.requests.len(), "request");
+    match group.requests.iter().filter(|request| request.changes_data()).count() {
+        0 => requests,
+        1 => format!("{requests} · 1 changes data"),
+        n => format!("{requests} · {} change data", number(n)),
+    }
+}
+
+/// What the names don't tell.
+pub const REQUESTS: &str = "A name doesn't tell whether the login is checked there, and a check can also be in the \
+                            function of the request itself.";
+
+/// Middleware that can run before some of the requests, too. `None` without any.
+pub fn shared(names: &[String]) -> Option<String> {
+    let has = if names.len() == 1 { "is" } else { "are" };
+    (!names.is_empty())
+        .then(|| format!("{} {has} set for many at once. For which ones isn't known here.", list(names)))
 }
 
 /// What the updates come to, what can't wait first. Says nothing about lists that aren't there.

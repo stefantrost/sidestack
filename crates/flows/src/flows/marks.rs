@@ -1,5 +1,6 @@
 //! What the syntax tree says about ways into the code, before we know which names are functions.
 
+use super::around::Around;
 use crate::syntax::{Lines, Node};
 use crate::text::{last_name, regex};
 
@@ -13,6 +14,7 @@ pub(super) struct Marks {
     pub(super) made: Vec<(usize, Variant)>,
     /// Lines that only run after an error.
     pub(super) failed: Vec<Lines>,
+    pub(super) around: Around,
 }
 
 /// A text next to a function that is handed over. Parts that are not in quotes stay as `\0name\0`.
@@ -206,6 +208,7 @@ impl Marks {
             marks.add_made(root);
         }
         marks.failed.extend(root.find_all(&["except_clause", "catch_clause"]).into_iter().map(Node::rows));
+        marks.around = Around::read(root);
         marks
     }
 

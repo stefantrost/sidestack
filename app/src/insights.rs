@@ -455,8 +455,8 @@ pub enum Open {
     /// In the History tab, like the next one. By one of its transcripts.
     Session(PathBuf),
     Commit(Commit),
-    /// The holes that an update closes, below its line with this key.
-    Update(String),
+    /// In the Security tab, what is below the line with this key.
+    List(String),
     /// In the browser.
     Page(String),
     /// Another project, by its key.
@@ -471,7 +471,7 @@ impl Open {
             Open::Start(function) => s.change_map(|page| page.start_at(*function)),
             Open::Session(source) => s.open_session(source.clone()),
             Open::Commit(commit) => s.open_commit(commit.clone()),
-            Open::Update(key) => s.toggle_update(key),
+            Open::List(key) => s.toggle_list(key),
             Open::Page(address) => s.browse_to(address.clone()),
             Open::Project(key) => s.select(key.clone()),
         }

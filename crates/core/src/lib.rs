@@ -61,6 +61,7 @@ pub use project::{Places, Project};
 use review::Review;
 use security::download::Sources;
 use security::packages::{self, Ecosystem, Use};
+use security::requests::{self, Requests};
 use security::secrets::{self, Secrets};
 use security::updates::{self, Updates};
 use sessions::Session;
@@ -240,6 +241,11 @@ impl Sidestack {
     pub fn refresh_lists(&self, ecosystems: &[Ecosystem]) -> Result<()> {
         ensure!(self.config.known_holes, "the user hasn't allowed to download the lists of known holes");
         updates::refresh(&self.data, &self.sources, ecosystems)
+    }
+
+    /// The requests that a project takes, by what runs before their functions.
+    pub fn requests(&self, facts: &Facts) -> Result<Requests> {
+        Ok(requests::group(&calls::read(facts)?))
     }
 
     /// The projects that are built from a package, with each version of it.

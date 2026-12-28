@@ -217,6 +217,10 @@ For this, Sidestack downloads public lists once you allow it: [OSV](https://osv.
 npm, 39 for Python, 13 for Go, 4 for Rust and 5 for the other two, and later what has changed, once a day at most. It tells which
 languages your projects are in, but none of your packages. A switch in the settings turns it off.
 
+**Requests by what runs before them** make the one stand out that skips a check the others have. Sidestack finds functions around a
+handler in Go, handlers before it in Express, and decorators and `Depends` in Python. It names them with what they say about themselves,
+but doesn't judge: whether one checks the login is for you to see.
+
 **Find a package** tells which of your projects are built from one, for when it turns out to be an attack.
 
 `sidestack security` prints the same for agents, and `sidestack security uses axios` finds a package.

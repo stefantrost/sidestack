@@ -152,7 +152,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [x] Security: have the check of commits refuse new keys and tokens
 - [x] Security: list the updates that close known holes
       From the public lists OSV, KEV and EPSS, downloaded for the languages in use. Also `sidestack security uses PACKAGE` for all projects.
-- [ ] Security: group requests by what runs before them
+- [x] Security: group requests by what runs before them
 - [ ] Security: loose ends
       Workflows on GitHub without set permissions, agents that may do too much, and an icon in the top bar for what can't wait.
 - [ ] Give the field in the Map tab its keys while the terminal is beside it

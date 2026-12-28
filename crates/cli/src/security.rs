@@ -5,8 +5,9 @@ use std::path::Path;
 
 use anyhow::Result;
 use sidestack_core::describe::insights::{date, day};
-use sidestack_core::describe::{count, security as words};
+use sidestack_core::describe::{count, flows, security as words};
 use sidestack_core::security::packages::{Package, Use};
+use sidestack_core::security::requests::{Before, Request, Requests};
 use sidestack_core::security::secrets::{HARMLESS, Leak, Open, Secrets};
 use sidestack_core::security::updates::{Update, Updates};
 use sidestack_core::{Facts, Sidestack, text};
@@ -16,12 +17,16 @@ use crate::render::{Part, Style, heading, list_most};
 /// Lines of each list, and places of a secret.
 const MOST: usize = 30;
 const PLACES: usize = 5;
+/// Requests of a group.
+const REQUESTS: usize = 10;
 
 /// About the project that the folder `here` is in.
 pub fn run(sidestack: &Sidestack, here: &Path, style: &Style) -> Result<String> {
     let facts = sidestack.facts_with_sessions_at(here)?;
     let mut out = style.bold(&text::clean(&facts.project.key())) + "\n";
-    for part in secrets(&sidestack.secrets(&facts)?).into_iter().chain([updates(sidestack, &facts)?]) {
+    let requests = requests(&sidestack.requests(&facts)?);
+    let parts = secrets(&sidestack.secrets(&facts)?).into_iter().chain([updates(sidestack, &facts)?]);
+    for part in parts.chain(requests) {
         heading(&mut out, part.name, style);
         list_most(&mut out, &part, MOST, "");
     }
@@ -79,6 +84,37 @@ fn updates(sidestack: &Sidestack, facts: &Facts) -> Result<Part> {
         conclusion += " The percentage is how likely attackers use the worst hole in the next 30 days.";
     }
     Ok(part(conclusion, read.all.iter().map(update).collect()))
+}
+
+/// What runs before the requests, if the project takes any.
+fn requests(read: &Requests) -> Option<Part> {
+    let mut conclusion = format!("{} {}", words::requests(read), words::REQUESTS);
+    conclusion.extend(words::shared(&read.shared).map(|note| format!(" {note}")));
+    let before = read.common.iter().chain(read.groups.iter().flat_map(|group| &group.before));
+    let mut lines: Vec<String> = Vec::new();
+    for line in before.filter_map(function) {
+        if !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    lines.extend(read.groups.iter().map(|group| {
+        let names = |request: &Request| match flows::changes(&request.outcome) {
+            changes if changes.is_empty() => request.name.clone(),
+            changes => format!("{} ({changes})", request.name),
+        };
+        let mut all: Vec<String> = group.requests.iter().take(REQUESTS).map(names).collect();
+        let more = group.requests.len().saturating_sub(REQUESTS);
+        all.extend((more > 0).then(|| format!("and {more} more")));
+        format!("{}: {}: {}", words::before(group, read), words::group(group), all.join(", "))
+    }));
+    (!read.groups.is_empty()).then_some(Part { name: "requests", conclusion, lines })
+}
+
+/// Where the code of something is that runs before a request, and what it says about itself.
+fn function(Before { name, about, place }: &Before) -> Option<String> {
+    let (path, line) = place.as_ref()?;
+    let about = if about.is_empty() { String::new() } else { format!(": {about}") };
+    Some(format!("{name} is in {path}:{line}{about}"))
 }
 
 fn update(update: &Update) -> String {

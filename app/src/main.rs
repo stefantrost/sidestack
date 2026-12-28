@@ -1335,6 +1335,20 @@ mod tests {
         assert!(window.shows("can't get the known holes of Python packages"));
         assert_eq!(saved(&window)["known_holes"], true);
 
+        // Requests are in groups, and one without anything before it is open at once.
+        assert!(window.rt.find("requests-0").is_none());
+        let shop =
+            "@app.get('/a')\ndef a(): ...\n\n@app.post('/b')\n@check\ndef b(): ...\n\ndef check(f): ...\n";
+        fs::write(alpha.join("shop.py"), shop).unwrap();
+        window.rt.state.scan();
+        window.wait("the requests", |w| w.rt.find("requests-0-0").is_some());
+        assert!(window.shows("Nothing was found that runs before 1 of the 2 requests."));
+        assert!(window.rt.find("requests-1-0").is_none());
+        window.scroll_and_click("requests-1");
+        assert!(window.rt.find("requests-1-before-0").is_some() && window.rt.find("requests-1-0").is_some());
+        window.scroll_and_click("requests-0");
+        assert!(window.rt.find("requests-0-0").is_none());
+
         // The field keeps its keys, and leads to the other project.
         let zeta = window.home.path().join("Projects/personal/zeta");
         fs::write(zeta.join("requirements.txt"), "Django==5.1\n").unwrap();

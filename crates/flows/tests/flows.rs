@@ -231,6 +231,66 @@ fn flask_express_and_axum_requests() {
 }
 
 #[test]
+fn what_runs_before_a_request_is_known_by_name() {
+    let around = |files: &[(&str, &str)]| -> (Vec<(String, String)>, String) {
+        let (_, flows) = open(files);
+        let ways = flows.ways.iter().map(|way| (way.name.clone(), way.around.join(" "))).collect();
+        (ways, flows.shared.join(" "))
+    };
+    let fastapi = r#"
+app = FastAPI(dependencies=[Depends(deps.count)])
+app.add_middleware(CORSMiddleware, allow_origins=["*"])
+
+@app.middleware("http")
+async def timed(request, call_next): ...
+
+@app.get("/open")
+def show(q: str = Query(None)): ...
+
+@app.get("/me")
+def me(user: Annotated[User, Depends(signed_in)], db=Depends(get_db)): ...
+
+@app.delete("/users/{id}", dependencies=[Security(auth.is_admin)])
+def remove(id: int, user: CurrentUser): ...
+"#;
+    let types = "CurrentUser = Annotated[User, Depends(current_user)]\nName = Annotated[str, Query()]\n";
+    let expected =
+        [("GET /open", ""), ("GET /me", "signed_in get_db"), ("DELETE /users/{id}", "is_admin current_user")];
+    assert_eq!(
+        around(&[("app.py", fastapi), ("types.py", types)]),
+        (pairs(&expected), "CORSMiddleware count timed".into())
+    );
+
+    let flask = r#"
+@bp.route("/a")
+@bp.route("/b")
+@login_required
+@cache.cached(timeout=5)
+def both(): ...
+
+@login_required
+@bp.route("/c")
+def looks_safe(): ...
+
+@bp.before_request
+def note(): ...
+"#;
+    let expected = [("/a", "login_required cached"), ("/b", "login_required cached"), ("/c", "")];
+    assert_eq!(around(&[("views.py", flask)]), (pairs(&expected), "note".into()));
+
+    let express = "import i18n from 'i18n';\ni18n.use(german);\napp.use(helmet());\napp.use('/api', signedIn, router);\napp.use(require('./more'));\nrouter.get('/x', isAdmin, show);\nfunction isAdmin() {}\nfunction show() {}\n";
+    let (code, flows) = open(&[("app.js", express)]);
+    let chain = |at: usize| code.symbols[flows.ways[0].chain[at].function].name.as_str();
+    assert_eq!((chain(0), chain(1), flows.shared.join(" ")), ("isAdmin", "show", "helmet signedIn".into()));
+
+    let axum = "fn router() -> Router {\n    Router::new().route(\"/users\", get(list)).layer(middleware::from_fn(auth)).layer(TraceLayer::new_for_http())\n}\nasync fn list() {}\nasync fn auth() {}\n";
+    assert_eq!(around(&[("src/lib.rs", axum)]).1, "TraceLayer auth");
+
+    let chi = "package web\n\nfunc Run() {\n\tr := chi.NewRouter()\n\tr.Use(middleware.Logger, auth(db))\n\tr.Get(\"/x\", show)\n}\n\nfunc show() {}\n";
+    assert_eq!(around(&[("web.go", chi)]).1, "Logger auth");
+}
+
+#[test]
 fn python_commands_from_a_table_and_a_parser() {
     let text = r#"import subprocess, sys
 

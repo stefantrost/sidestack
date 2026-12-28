@@ -13,9 +13,9 @@ use crate::text::{folder, has_word, last_name, pattern, regex};
 pub(super) struct Request<'a> {
     pub(super) way: Way,
     /// The one that hands over the last function.
-    hand: &'a Hand,
+    pub(super) hand: &'a Hand,
     /// The function with the route in it.
-    table: usize,
+    pub(super) table: usize,
 }
 
 /// Takes a path for all methods.
@@ -88,12 +88,13 @@ impl<'a> Finder<'a> {
             chain,
             skip: Vec::new(),
             own: vec![last.function],
+            around: Vec::new(),
         };
         Some(Request { way, hand, table: self.at(file, hand.line)? })
     }
 
     /// `GET /users`, put together from the words next to a function. Nothing if they are no route.
-    fn route_name(&self, file: usize, hand: &Hand) -> Option<String> {
+    pub(super) fn route_name(&self, file: usize, hand: &Hand) -> Option<String> {
         let spelled = |w: &Word| fill(&w.text, |name| self.constant(file, name)).trim().to_owned();
         let words: Vec<(usize, String)> = hand.words.iter().map(|w| (w.at, spelled(w))).collect();
         if let Some(whole) = words.iter().find_map(|(_, text)| whole_route(text)) {
@@ -154,6 +155,7 @@ impl<'a> Finder<'a> {
         for request in requests {
             keys.entry(request.table).or_default().extend(request.hand.key.as_deref());
         }
+        let types = self.needed_by_type();
         let ways = routes.iter().map(|i| {
             let Request { way, hand, table } = &requests[*i];
             let others: Vec<&str> =
@@ -164,7 +166,8 @@ impl<'a> Finder<'a> {
                 .map(Stretch::whole)
                 .chain(way.chain.iter().copied())
                 .collect();
-            Way { chain, ..way.clone() }
+            let around = self.around(self.code.symbols[*table].file, hand, &types);
+            Way { chain, around, ..way.clone() }
         });
         ways.collect()
     }

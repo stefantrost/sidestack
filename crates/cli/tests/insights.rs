@@ -104,6 +104,17 @@ fn secrets_are_named_by_kind_and_place_but_never_printed() {
     let uses = |package: &str| run(home, "", &["security", "uses", package]).unwrap();
     assert_eq!(uses("django"), "code/other has django 5.2.8 (Python) in requirements.txt\n");
     assert_eq!(uses("flask"), "No lockfile of your projects names flask.\n");
+    assert!(!out.contains("REQUESTS"), "{out}");
+
+    let shop = "@app.get('/orders')\ndef show(): ...\n\n@app.post('/orders')\n@signed_in\ndef create(): ...\n\n# Lets only \
+                users in.\ndef signed_in(f): ...\n";
+    write(home, "code/other/shop.py", shop);
+    let out = security("code/other");
+    let requests = "REQUESTS\nNothing was found that runs before 1 of the 2 requests. A name doesn't tell whether the login \
+                    is checked there, and a check can also be in the function of the request itself.\n- signed_in is in \
+                    shop.py:9: Lets only users in.\n- Nothing before: 1 request: GET /orders\n- signed_in: 1 request: POST \
+                    /orders\n";
+    assert!(out.ends_with(requests), "{out}");
 }
 
 #[test]

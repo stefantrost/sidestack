@@ -22,6 +22,7 @@ use sidestack_core::reminder::{self, Log};
 use sidestack_core::review::{Left, Review};
 use sidestack_core::river::{Kind, River};
 use sidestack_core::security::download::Sources;
+use sidestack_core::security::requests::{Before, Group, Requests};
 use sidestack_core::security::secrets::{Leak, Open, Place, Secrets, Why};
 use sidestack_core::security::updates::Updates;
 use sidestack_core::sessions::Session;
@@ -404,6 +405,86 @@ fn updates_that_close_known_holes_are_listed_the_most_urgent_first() {
     let why = world.sidestack.refresh_lists(&updates.ecosystems).unwrap_err().to_string();
     assert_eq!(why, "can't get the known holes of Python packages");
     assert_eq!(names(&read(&world)).len(), 5);
+}
+
+#[test]
+fn requests_are_told_apart_by_what_runs_before_them() {
+    let world = World::new();
+    world.write("Projects/personal/app/go.mod", "module example.org/app\n");
+    let go = r#"package app
+
+func Run() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /login", login)
+	mux.Handle("GET /orders", signedIn(http.HandlerFunc(list)))
+	mux.Handle("POST /orders", signedIn(http.HandlerFunc(create)))
+	mux.HandleFunc("DELETE /orders", remove)
+	http.ListenAndServe(":80", logged(mux))
+}
+
+// logged writes a line for each request.
+func logged(next http.Handler) http.Handler { return next }
+
+func signedIn(next http.Handler) http.Handler { return next }
+
+func login(w http.ResponseWriter, r *http.Request)  {}
+func list(w http.ResponseWriter, r *http.Request)   { db.Query("SELECT * FROM orders") }
+func create(w http.ResponseWriter, r *http.Request) { db.Exec("INSERT INTO orders (id) VALUES (1)") }
+func remove(w http.ResponseWriter, r *http.Request) { db.Exec("DELETE FROM orders") }
+"#;
+    world.write("Projects/personal/app/app.go", go);
+    world.write("Projects/personal/app/schema.sql", "CREATE TABLE orders (id int);\n");
+    let read = world.sidestack.requests(&world.facts("personal/app")).unwrap();
+    let logged = Before {
+        name: "logged".into(),
+        about: "Writes a line for each request.".into(),
+        place: Some(("app.go".into(), 13)),
+    };
+    assert_eq!(read.common, [logged]);
+    let words = |read: &Requests| -> Vec<String> {
+        let names =
+            |group: &Group| group.requests.iter().map(|one| one.name.as_str()).collect::<Vec<_>>().join(", ");
+        let about = |group: &Group| {
+            [describe::security::before(group, read), describe::security::group(group)].join(", ")
+        };
+        read.groups.iter().map(|group| format!("{}: {}", about(group), names(group))).collect()
+    };
+    let expected = [
+        "Nothing else before, 2 requests · 1 changes data: DELETE /orders, GET /login",
+        "signedIn, 2 requests · 1 changes data: POST /orders, GET /orders",
+    ];
+    assert_eq!(words(&read), expected);
+    assert_eq!(read.groups[0].requests[0].place, ("app.go".into(), 20));
+    let all = "logged runs before all of the 4 requests. What comes after that differs.";
+    assert_eq!(describe::security::requests(&read), all);
+
+    // Two files with a check of the same name, and one check from a library.
+    let python = "@app.get('/a')\n@check\ndef a(): ...\n\n@app.get('/b')\ndef b(): ...\n\ndef check(f):\n    return f\n";
+    world.write("Projects/playground/tool/one.py", python);
+    world.write(
+        "Projects/playground/tool/two.py",
+        "@app.get('/c')\n@check\ndef c(): ...\n\n@app.get('/d')\n@other\ndef d(): ...\n",
+    );
+    world.write("Projects/playground/tool/check.py", "def check(f):\n    return f\n");
+    world.write("Projects/playground/tool/main.py", "app.add_middleware(CORSMiddleware)\n");
+    let read = world.sidestack.requests(&world.facts("playground/tool")).unwrap();
+    let expected = [
+        "Nothing before, 1 request: GET /b",
+        "check in one.py, 1 request: GET /a",
+        "check in check.py, 1 request: GET /c",
+        "other, 1 request: GET /d",
+    ];
+    assert_eq!(words(&read), expected);
+    assert_eq!(read.groups[3].before[0].place, None);
+    let all = "Nothing was found that runs before 1 of the 4 requests.";
+    assert_eq!(describe::security::requests(&read), all);
+    assert_eq!(read.shared, ["CORSMiddleware"]);
+
+    // A project without any.
+    world.write("Projects/playground/tool/one.py", "");
+    world.write("Projects/playground/tool/two.py", "");
+    let read = world.sidestack.requests(&world.facts("playground/tool")).unwrap();
+    assert!(read.groups.is_empty() && read.shared.is_empty());
 }
 
 #[test]
