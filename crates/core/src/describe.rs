@@ -139,6 +139,8 @@ pub enum Topic {
     NoRemote,
     NoGit,
     Problem,
+    /// Something in the Security tab that can't wait.
+    Security,
 }
 
 /// The project's repository first, then only what there is to tell about it.

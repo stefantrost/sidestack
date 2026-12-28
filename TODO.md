@@ -153,7 +153,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [x] Security: list the updates that close known holes
       From the public lists OSV, KEV and EPSS, downloaded for the languages in use. Also `sidestack security uses PACKAGE` for all projects.
 - [x] Security: group requests by what runs before them
-- [ ] Security: loose ends
+- [x] Security: loose ends
       Workflows on GitHub without set permissions, agents that may do too much, and an icon in the top bar for what can't wait.
 - [ ] Give the field in the Map tab its keys while the terminal is beside it
       `map-search` in `app/src/map/start.rs` isn't in `keys_are_taken` in `app/src/state/terminal.rs`, so the terminal should get what is typed

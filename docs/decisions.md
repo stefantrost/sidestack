@@ -704,3 +704,15 @@ Among many requests, the one that skips the check for the login is hard to see. 
 - A request without anything before it isn't marked as a problem: a login page has to be like that, and a function can check on its own.
 
 Not chosen: asking an LLM whether a check is one. What Sidestack says about a project comes from code.
+
+## 71. A sign for what can't wait, and a short list of what runs without asking (user agreed, 2026-12-28)
+- A red sign beside the icons for the project counts secrets that leaked, packages that are an attack and holes that attackers are known
+  to use. Nothing else: with every hole, it would be there all the time, and one stops looking.
+- For it, a project is searched when it is selected, at most once an hour. That took up to 1.2 s in the background in the projects tried.
+  What was found is only kept while the app runs. The lists of known holes are also renewed then, no longer only while the tab is used.
+- The menu of the icon in the system's top bar doesn't have it, as that would mean to search all projects.
+- A workflow is listed when neither it nor each of its jobs has `permissions`, because the settings of a repository aren't in its files.
+- For agents, only rules with an open end count, such as `Bash(python3:*)`. `Bash(python3 check.py:*)` is fine. The settings that the user
+  has for all projects aren't read: they are outside of the folders that Sidestack may open.
+
+Not looked at: actions that aren't pinned to a commit, and MCP servers. Both would be on the list in nearly every project that has them.

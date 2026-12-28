@@ -8,6 +8,7 @@ use sidestack_core::describe::insights::{date, day};
 use sidestack_core::describe::{count, flows, security as words};
 use sidestack_core::security::packages::{Package, Use};
 use sidestack_core::security::requests::{Before, Request, Requests};
+use sidestack_core::security::rights::Right;
 use sidestack_core::security::secrets::{HARMLESS, Leak, Open, Secrets};
 use sidestack_core::security::updates::{Update, Updates};
 use sidestack_core::{Facts, Sidestack, text};
@@ -26,7 +27,7 @@ pub fn run(sidestack: &Sidestack, here: &Path, style: &Style) -> Result<String> 
     let mut out = style.bold(&text::clean(&facts.project.key())) + "\n";
     let requests = requests(&sidestack.requests(&facts)?);
     let parts = secrets(&sidestack.secrets(&facts)?).into_iter().chain([updates(sidestack, &facts)?]);
-    for part in parts.chain(requests) {
+    for part in parts.chain(requests).chain(rights(&sidestack.rights(&facts)?)) {
         heading(&mut out, part.name, style);
         list_most(&mut out, &part, MOST, "");
     }
@@ -108,6 +109,12 @@ fn requests(read: &Requests) -> Option<Part> {
         format!("{}: {}: {}", words::before(group, read), words::group(group), all.join(", "))
     }));
     (!read.groups.is_empty()).then_some(Part { name: "requests", conclusion, lines })
+}
+
+fn rights(all: &[Right]) -> Option<Part> {
+    let conclusion = format!("{} {}", words::rights(all)?, words::about_rights(all));
+    let line = |right: &Right| format!("{}:{}: {}", right.path, right.line, words::right(right));
+    Some(Part { name: "rights", conclusion, lines: all.iter().map(line).collect() })
 }
 
 /// Where the code of something is that runs before a request, and what it says about itself.

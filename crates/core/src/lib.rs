@@ -62,6 +62,7 @@ use review::Review;
 use security::download::Sources;
 use security::packages::{self, Ecosystem, Use};
 use security::requests::{self, Requests};
+use security::rights::{self, Right};
 use security::secrets::{self, Secrets};
 use security::updates::{self, Updates};
 use sessions::Session;
@@ -246,6 +247,11 @@ impl Sidestack {
     /// The requests that a project takes, by what runs before their functions.
     pub fn requests(&self, facts: &Facts) -> Result<Requests> {
         Ok(requests::group(&calls::read(facts)?))
+    }
+
+    /// What a project's workflows and agents may do without asking, where that is more than most need.
+    pub fn rights(&self, facts: &Facts) -> Result<Vec<Right>> {
+        rights::read(facts)
     }
 
     /// The projects that are built from a package, with each version of it.

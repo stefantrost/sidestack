@@ -319,6 +319,7 @@ impl App {
         }
         self.read_details();
         self.read_code();
+        self.look_for_harm();
     }
 }
 

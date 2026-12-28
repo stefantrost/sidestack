@@ -23,6 +23,7 @@ use sidestack_core::review::{Left, Review};
 use sidestack_core::river::{Kind, River};
 use sidestack_core::security::download::Sources;
 use sidestack_core::security::requests::{Before, Group, Requests};
+use sidestack_core::security::rights::Right;
 use sidestack_core::security::secrets::{Leak, Open, Place, Secrets, Why};
 use sidestack_core::security::updates::Updates;
 use sidestack_core::sessions::Session;
@@ -377,6 +378,13 @@ fn updates_that_close_known_holes_are_listed_the_most_urgent_first() {
                     known to use a hole in 1 package: begin with that one.";
     assert_eq!(words, expected);
 
+    let sign = describe::security::urgent(&Secrets::default(), Some(&updates)).unwrap();
+    assert_eq!(
+        (sign.count, &*sign.words),
+        (2, "1 package is an attack.\nAttackers use a hole in 1 package.")
+    );
+    assert_eq!(describe::security::urgent(&Secrets::default(), Some(&before)), None);
+
     // On the same day, the lists are good enough.
     world.sidestack.refresh_lists(&updates.ecosystems).unwrap();
     assert!(holes.take_asked().is_empty());
@@ -405,6 +413,44 @@ fn updates_that_close_known_holes_are_listed_the_most_urgent_first() {
     let why = world.sidestack.refresh_lists(&updates.ecosystems).unwrap_err().to_string();
     assert_eq!(why, "can't get the known holes of Python packages");
     assert_eq!(names(&read(&world)).len(), 5);
+}
+
+#[test]
+fn workflows_and_agents_that_may_do_a_lot_are_listed() {
+    let world = World::new();
+    let rights = || -> (Option<String>, Vec<String>) {
+        let read = world.sidestack.rights(&world.facts("personal/app")).unwrap();
+        let line =
+            |right: &Right| format!("{}:{}: {}", right.path, right.line, describe::security::right(right));
+        (describe::security::rights(&read), read.iter().map(line).collect())
+    };
+    let open = "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n";
+    // GitHub only looks at the top.
+    world.write("Projects/personal/app/web/.github/workflows/test.yml", open);
+    world.write("Projects/personal/app/.github/dependabot.yml", open);
+    world.write("Projects/personal/app/.github/workflows/safe.yml", &format!("permissions: {{}}\n{open}"));
+    world.write("other.json", r#"{"permissions": {"allow": ["Bash"]}}"#);
+    fs::create_dir_all(world.dir.path().join("Projects/personal/app/.claude")).unwrap();
+    let link = world.dir.path().join("Projects/personal/app/.claude/settings.json");
+    std::os::unix::fs::symlink(world.dir.path().join("other.json"), link).unwrap();
+    assert_eq!(rights(), (None, vec![]));
+
+    world.write("Projects/personal/app/.github/workflows/test.yaml", open);
+    world
+        .write("Projects/personal/app/.github/workflows/all.yml", &format!("permissions: write-all\n{open}"));
+    let settings = "{\"permissions\": {\"allow\": [\n  \"Bash(git status)\",\n  \"Bash(python3:*)\",\n  \"Bash(rm *)\"\n]}}";
+    world.write("Projects/personal/app/.claude/settings.local.json", settings);
+    let (words, lines) = rights();
+    let expected = "1 workflow doesn't say what it may do. 1 workflow may change everything in the repository. 2 rules let \
+                    agents do a lot without asking.";
+    assert_eq!(words.as_deref(), Some(expected));
+    let expected = [
+        ".github/workflows/all.yml:1: may change everything in the repository",
+        ".github/workflows/test.yaml:3: doesn't say what it may do",
+        ".claude/settings.local.json:3: Bash(python3:*): any code",
+        ".claude/settings.local.json:4: Bash(rm *): any file, to delete it",
+    ];
+    assert_eq!(lines, expected);
 }
 
 #[test]

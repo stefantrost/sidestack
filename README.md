@@ -221,6 +221,12 @@ languages your projects are in, but none of your packages. A switch in the setti
 handler in Go, handlers before it in Express, and decorators and `Depends` in Python. It names them with what they say about themselves,
 but doesn't judge: whether one checks the login is for you to see.
 
+**What runs without asking** lists workflows on GitHub that don't say what they may do, and rules in a project's settings that let
+agents run nearly anything, such as `Bash(python3:*)`.
+
+A red sign in the top bar of the window tells when something can't wait: a secret that leaked, a package that is an attack, or a hole
+that attackers are known to use. For that, a project is searched when you select it, at most once an hour.
+
 **Find a package** tells which of your projects are built from one, for when it turns out to be an attack.
 
 `sidestack security` prints the same for agents, and `sidestack security uses axios` finds a package.

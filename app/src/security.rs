@@ -8,6 +8,7 @@ use rune::{Color, El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use sidestack_core::describe::security::{self as words, Where};
 use sidestack_core::describe::{count, insights::number};
+use sidestack_core::security::rights::Right;
 use sidestack_core::security::secrets::{HARMLESS, Leak, Open as OpenFile, Place, Secrets, Why};
 
 use crate::insights::{Entry, Open, part};
@@ -25,6 +26,7 @@ pub fn page(s: &App, k: &Kit) -> El {
             open_files(&read.open, k),
             Some(packages::updates(s, page, k)),
             requests::requests(page, k),
+            rights(&page.rights, k),
             Some(packages::uses(page, k)),
         ];
         col().w_full().gap(36.0).children(parts.into_iter().flatten())
@@ -113,6 +115,18 @@ fn entry([name, place, value]: [String; 3], open: Open, color: Color) -> Entry {
     let about: Vec<&str> = about.into_iter().filter(|words| !words.is_empty()).collect();
     let about = about.join("\n");
     Entry { name, place, code: None, value, share: 0.0, color, about, chart: None, open }
+}
+
+/// What workflows and agents may do without asking, if that is a lot.
+fn rights(all: &[Right], k: &Kit) -> Option<El> {
+    let conclusion = words::rights(all)?;
+    let row = |(i, right): (usize, &Right)| {
+        let words = [right.path.clone(), words::right(right), String::new()];
+        let open = Open::Function(right.path.clone(), right.line);
+        entry(words, open, k.c.icon_muted).build(format!("right-{i}"), k)
+    };
+    let list = col().w_full().gap(2.0).children(all.iter().enumerate().map(row));
+    Some(part("What runs without asking", &conclusion, &words::about_rights(all), [list], k))
 }
 
 /// Files made for secrets that could get into a commit, if there are any.

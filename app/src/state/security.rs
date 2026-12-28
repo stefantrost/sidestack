@@ -4,12 +4,15 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use anyhow::Result;
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rune::TextEdit;
 use serde_json::json;
+use sidestack_core::describe::Sign;
+use sidestack_core::describe::security::urgent;
 use sidestack_core::git::Commit;
 use sidestack_core::security::packages::{Ecosystem, Use};
 use sidestack_core::security::requests::Requests;
+use sidestack_core::security::rights::Right;
 use sidestack_core::security::secrets::Secrets;
 use sidestack_core::security::updates::Updates;
 
@@ -30,6 +33,8 @@ pub struct SecurityPage {
     pub problem: Option<String>,
     /// The requests of the project, by what runs before them.
     pub requests: Option<Result<Requests, String>>,
+    /// What may do a lot without asking.
+    pub rights: Vec<Right>,
     /// Lines whose list was opened, or closed if it is open at first. By their keys.
     pub open: HashSet<String>,
     pub shows_all_updates: bool,
@@ -47,6 +52,7 @@ pub enum Finding {
     Secrets(u32, Result<Secrets>),
     Updates(u32, Result<Updates>),
     Requests(u32, Result<Requests>),
+    Rights(u32, Result<Vec<Right>>),
     /// Whether the lists of known holes were downloaded.
     Lists(Result<()>),
     /// The projects that are built from a package, by its name.
@@ -55,20 +61,64 @@ pub enum Finding {
 
 /// Where the way back from a session or commit leads. It isn't in the list that comes after.
 const FROM: &str = "security";
+/// How long it is fine not to look again for what can't wait.
+const FRESH: SignedDuration = SignedDuration::from_hours(1);
+
+/// With the reason in words when it failed.
+fn shown<T>(read: Result<T>) -> Result<T, String> {
+    read.map_err(|e| format!("{e:#}"))
+}
 
 impl App {
     /// Searches the project shown. Until that is done, the page stays as it is.
     pub(super) fn read_security(&mut self) {
+        self.read_harm();
+        let (Some(sidestack), Some(facts)) = (self.sidestack.clone(), self.project().cloned()) else {
+            return;
+        };
+        let request = self.requests;
+        let (other, code) = (sidestack.clone(), facts.clone());
+        self.find("read the requests", move || Finding::Requests(request, other.requests(&code)));
+        self.find("read the workflows", move || Finding::Rights(request, sidestack.rights(&facts)));
+    }
+
+    /// The part of it that can't wait at times.
+    fn read_harm(&mut self) {
         let (Some(sidestack), Some(facts)) = (self.sidestack.clone(), self.project().cloned()) else {
             return;
         };
         self.requests += 1;
         let request = self.requests;
         self.security.get_or_insert_default().request = request;
-        let (other, code) = (sidestack.clone(), facts.clone());
+        self.alarms.entry(facts.project.key()).or_default().0 = Timestamp::now();
         self.find("look for secrets", move || Finding::Secrets(request, sidestack.secrets(&facts)));
-        self.find("read the requests", move || Finding::Requests(request, other.requests(&code)));
         self.read_updates();
+    }
+
+    /// Looks for something that can't wait in the project shown, unless that was done lately.
+    pub(super) fn look_for_harm(&mut self) {
+        let Some(facts) = self.project().filter(|_| self.tab != Tab::Security) else { return };
+        let known = self.alarms.get(&facts.project.key());
+        if known.is_none_or(|(time, _)| Timestamp::now().duration_since(*time) > FRESH) {
+            self.read_harm();
+        }
+    }
+
+    /// What can't wait in the project shown.
+    pub fn alarm(&self) -> Option<&Sign> {
+        self.alarms.get(self.selected.as_ref()?)?.1.as_ref()
+    }
+
+    /// Notes what can't wait, once that is known.
+    fn note_alarm(&mut self) {
+        let Some(page) = &self.security else { return };
+        let (Some(Ok(secrets)), Some(updates), Some(key)) = (&page.secrets, &page.updates, &self.selected)
+        else {
+            return;
+        };
+        if let Some((_, alarm)) = self.alarms.get_mut(key) {
+            *alarm = urgent(secrets, updates.as_ref().ok());
+        }
     }
 
     fn read_updates(&mut self) {
@@ -84,32 +134,29 @@ impl App {
     }
 
     pub(super) fn take_finding(&mut self, finding: Finding) {
-        let page = self.security.as_mut();
-        let of = |request: u32| move |page: &&mut SecurityPage| page.request == request;
-        match finding {
-            Finding::Secrets(request, read) => {
-                if let Some(page) = page.filter(of(request)) {
-                    page.secrets = Some(read.map_err(|e| format!("{e:#}")));
-                }
+        let request = match &finding {
+            Finding::Secrets(request, _)
+            | Finding::Updates(request, _)
+            | Finding::Requests(request, _)
+            | Finding::Rights(request, _) => Some(*request),
+            Finding::Lists(_) | Finding::Uses(..) => None,
+        };
+        let is_awaited = |page: &&mut SecurityPage| request.is_none_or(|request| page.request == request);
+        let page = self.security.as_mut().filter(is_awaited);
+        match (finding, page) {
+            (Finding::Lists(result), _) => self.take_lists(result),
+            (_, None) => {}
+            (Finding::Secrets(_, read), Some(page)) => page.secrets = Some(shown(read)),
+            (Finding::Updates(_, read), Some(page)) => {
+                page.updates = Some(shown(read));
+                self.keep_lists_fresh();
             }
-            Finding::Updates(request, read) => {
-                if let Some(page) = page.filter(of(request)) {
-                    page.updates = Some(read.map_err(|e| format!("{e:#}")));
-                    self.keep_lists_fresh();
-                }
-            }
-            Finding::Requests(request, read) => {
-                if let Some(page) = page.filter(of(request)) {
-                    page.requests = Some(read.map_err(|e| format!("{e:#}")));
-                }
-            }
-            Finding::Lists(result) => self.take_lists(result),
-            Finding::Uses(package, found) => {
-                if let Some(page) = page {
-                    page.uses = Some((package, found.map_err(|e| format!("{e:#}"))));
-                }
-            }
+            (Finding::Requests(_, read), Some(page)) => page.requests = Some(shown(read)),
+            // The other parts say it when the project can't be read.
+            (Finding::Rights(_, read), Some(page)) => page.rights = read.unwrap_or_default(),
+            (Finding::Uses(package, found), Some(page)) => page.uses = Some((package, shown(found))),
         }
+        self.note_alarm();
     }
 
     /// Downloads the lists that the project shown needs, when they are missing or old and the user has allowed it.

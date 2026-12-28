@@ -1,9 +1,10 @@
 //! What the parts of the Security tab come to, in a sentence, and their places in words.
 
 use super::insights::{date, day, files, number};
-use super::{count, list};
+use super::{Sign, Topic, count, list};
 use crate::security::packages::{Ecosystem, GO_ITSELF, Package};
 use crate::security::requests::{Before, Group, Requests};
+use crate::security::rights::{Reach, Right, What};
 use crate::security::secrets::{Leak, Open, Place, Searched, Secrets, Why};
 use crate::security::updates::{Hole, Update, Updates, Urgency};
 use crate::text::clean;
@@ -140,6 +141,76 @@ pub fn shared(names: &[String]) -> Option<String> {
     let has = if names.len() == 1 { "is" } else { "are" };
     (!names.is_empty())
         .then(|| format!("{} {has} set for many at once. For which ones isn't known here.", list(names)))
+}
+
+/// What workflows and agents may do. `None` when that isn't more than most need.
+pub fn rights(all: &[Right]) -> Option<String> {
+    let many = |wanted: fn(&What) -> bool| all.iter().filter(|right| wanted(&right.what)).count();
+    let unsaid = match many(|what| *what == What::Unsaid) {
+        0 => None,
+        1 => Some("1 workflow doesn't say what it may do.".into()),
+        n => Some(format!("{n} workflows don't say what they may do.")),
+    };
+    let whole = match many(|what| *what == What::All) {
+        0 => None,
+        1 => Some("1 workflow may change everything in the repository.".into()),
+        n => Some(format!("{n} workflows may change everything in the repository.")),
+    };
+    let unasked = (many(|what| *what == What::Unasked) > 0).then(|| "An agent never asks here.".into());
+    let rules = match many(|what| matches!(what, What::Rule(..))) {
+        0 => None,
+        1 => Some("1 rule lets agents do a lot without asking.".into()),
+        n => Some(format!("{n} rules let agents do a lot without asking.")),
+    };
+    let words: Vec<String> = [unsaid, whole, unasked, rules].into_iter().flatten().collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// Why these matter, and what to do about them.
+pub fn about_rights(all: &[Right]) -> String {
+    let is_workflow = |right: &Right| matches!(right.what, What::Unsaid | What::All);
+    let workflows = "Without “permissions” in a workflow, the repository's settings decide, and those can allow it to \
+                     change the code. For most, “permissions: contents: read” is enough.";
+    let agents = "What an agent reads, such as a web page, can try to lead it astray. What it may do without asking is \
+                  how far that gets.";
+    let has = [(all.iter().any(is_workflow), workflows), (!all.iter().all(is_workflow), agents)];
+    has.into_iter().filter(|(has, _)| *has).map(|(_, words)| words).collect::<Vec<_>>().join(" ")
+}
+
+pub fn right(right: &Right) -> String {
+    let (rule, reach) = match &right.what {
+        What::Unsaid => return "doesn't say what it may do".into(),
+        What::All => return "may change everything in the repository".into(),
+        What::Unasked => return "never asks".into(),
+        What::Rule(rule, reach) => (rule, reach),
+    };
+    let reach = match reach {
+        Reach::Command => "any command",
+        Reach::Code => "any code",
+        Reach::Administrator => "commands as administrator",
+        Reach::Network => "any address on the network",
+        Reach::Files => "any file, to delete it",
+        Reach::Computer => "the whole computer, by a container",
+        Reach::Remote => "changes on the remote",
+    };
+    format!("{rule}: {reach}")
+}
+
+/// What of all this can't wait: a secret that leaked, a package that is an attack, and a hole that attackers use.
+pub fn urgent(secrets: &Secrets, updates: Option<&Updates>) -> Option<Sign> {
+    let all = updates.map_or(&[][..], |updates| &updates.all);
+    let many = |urgency: Urgency| all.iter().filter(|update| update.urgency() == urgency).count();
+    let (attacks, exploited) = (many(Urgency::Malicious), many(Urgency::Exploited));
+    let words = [
+        (secrets.leaks.len(), "1 secret is where it doesn't belong.", "secrets are where they don't belong."),
+        (attacks, "1 package is an attack.", "packages are attacks."),
+        (exploited, "Attackers use a hole in 1 package.", "packages have holes that attackers use."),
+    ];
+    let words = words.into_iter().filter(|(n, ..)| *n > 0);
+    let words = words.map(|(n, one, more)| if n == 1 { one.into() } else { format!("{} {more}", number(n)) });
+    let words: Vec<String> = words.collect();
+    let count = secrets.leaks.len() + attacks + exploited;
+    (count > 0).then(|| Sign { about: Topic::Security, count, words: words.join("\n") })
 }
 
 /// What the updates come to, what can't wait first. Says nothing about lists that aren't there.

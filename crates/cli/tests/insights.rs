@@ -115,6 +115,14 @@ fn secrets_are_named_by_kind_and_place_but_never_printed() {
                     shop.py:9: Lets only users in.\n- Nothing before: 1 request: GET /orders\n- signed_in: 1 request: POST \
                     /orders\n";
     assert!(out.ends_with(requests), "{out}");
+
+    write(home, "code/other/.claude/settings.json", r#"{"permissions": {"allow": ["Bash(curl:*)"]}}"#);
+    let out = security("code/other");
+    let rights = "\n- .claude/settings.json:1: Bash(curl:*): any address on the network\n";
+    assert!(
+        out.contains("\nRIGHTS\n1 rule lets agents do a lot without asking.") && out.ends_with(rights),
+        "{out}"
+    );
 }
 
 #[test]

@@ -1312,6 +1312,26 @@ mod tests {
         window.wait("both again", |w| w.shows("2 secrets are where they don't belong."));
         window.click("ideas");
         assert_eq!(window.offers("security"), None);
+        assert!(window.rt.find("security-sign").is_none());
+
+        // In another project, a sign tells without the tab, and leads there.
+        let zeta = window.home.path().join("Projects/personal/zeta");
+        fs::write(zeta.join("c.sh"), format!("TOKEN={}\n", token("ghp"))).unwrap();
+        window.rt.state.scan();
+        window.click("personal/zeta");
+        window.wait("the sign", |w| w.rt.find("security-sign").is_some());
+        assert!(window.rt.state.tab != Tab::Security && window.rt.find("security").is_none());
+        window.click("security-sign");
+        window.wait("the token", |w| w.shows("1 secret is where it doesn't belong."));
+
+        // What was found stays known, and is gone with the token.
+        window.click("playground/alpha");
+        assert!(window.rt.find("security-sign").is_some());
+        window.click("personal/zeta");
+        window.click("tab-security");
+        fs::remove_file(zeta.join("c.sh")).unwrap();
+        window.rt.state.scan();
+        window.wait("no sign", |w| w.rt.find("security-sign").is_none());
     }
 
     #[test]
@@ -1348,6 +1368,14 @@ mod tests {
         assert!(window.rt.find("requests-1-before-0").is_some() && window.rt.find("requests-1-0").is_some());
         window.scroll_and_click("requests-0");
         assert!(window.rt.find("requests-0-0").is_none());
+
+        assert!(window.rt.find("right-0").is_none());
+        fs::create_dir_all(alpha.join(".github/workflows")).unwrap();
+        fs::write(alpha.join(".github/workflows/test.yml"), "on: push\njobs:\n  test:\n    steps: []\n")
+            .unwrap();
+        window.rt.state.scan();
+        window.wait("the workflow", |w| w.rt.find("right-0").is_some());
+        assert!(window.shows("1 workflow doesn't say what it may do."));
 
         // The field keeps its keys, and leads to the other project.
         let zeta = window.home.path().join("Projects/personal/zeta");

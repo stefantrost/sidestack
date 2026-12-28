@@ -29,6 +29,7 @@ use rune_kit::shell::PaneState;
 use rune_notify::Permission;
 use serde_json::Value;
 use sidestack_core::config::Provider;
+use sidestack_core::describe::Sign;
 use sidestack_core::reminder::Log;
 use sidestack_core::todo::{self, Ticket};
 use sidestack_core::tools::Tool;
@@ -92,6 +93,8 @@ pub struct App {
     pub insights: Option<InsightsPage>,
     /// What was found in the project, since the Security tab was first opened.
     pub security: Option<SecurityPage>,
+    /// By the keys of projects, when it was last looked for something that can't wait, and what there is.
+    alarms: HashMap<String, (Timestamp, Option<Sign>)>,
     /// Whether the lists of known holes are being downloaded.
     pub is_downloading: bool,
     /// How often a session or the code was read.
@@ -345,6 +348,7 @@ impl App {
         self.selected = Some(key);
         self.fill_split();
         self.look();
+        self.look_for_harm();
     }
 
     fn select_first(&mut self) {

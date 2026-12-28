@@ -1,13 +1,13 @@
 //! The bar at the top of the window: what is shown, the project's tabs, and icons for where it stands.
 
-use rune::{El, Icon, icon, row, text};
+use rune::{Cursor, El, Icon, icon, row, text};
 use rune_kit::shell::{INSPECTOR, Toolbar};
 use rune_kit::{ControlSize, CopyButton, IconButton, IconButtonVariant, Kit, glyphs};
 use sidestack_core::describe::{Sign, Topic, ago, folder, running, signs};
 use sidestack_core::{Facts, Status};
 
 use crate::split::Side;
-use crate::state::App;
+use crate::state::{App, Tab};
 use crate::{sidebar, tabs};
 
 /// Room for a project's name. A longer one is cut.
@@ -51,6 +51,11 @@ static NO_REMOTE: Icon = Icon {
     view: 16.0,
     body: r#"<path d="M4.5 12.5C2.75 12.5 1.5 11.25 1.5 9.75C1.5 8.25 2.75 7 4.25 7C4.5 5 6 3.5 8 3.5C10 3.5 11.5 5 11.75 7C13.25 7 14.5 8.25 14.5 9.75C14.5 11.25 13.25 12.5 11.5 12.5H4.5ZM6.5 7.5L9.5 10.5M9.5 7.5L6.5 10.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
 };
+static SHIELD: Icon = Icon {
+    name: "shield",
+    view: 16.0,
+    body: r#"<path d="M8 1.75L13 3.5V7.5C13 10.75 10.9 13.1 8 14.25C5.1 13.1 3 10.75 3 7.5V3.5L8 1.75Z" stroke="currentColor" stroke-linejoin="round" fill="none"/><path d="M8 5V8.5M8 10.5V10.75" stroke="currentColor" stroke-linecap="round" fill="none"/>"#,
+};
 /// In the style of the marks for agents.
 static RESUME: Icon = Icon {
     name: "resume",
@@ -77,6 +82,11 @@ pub fn view(s: &App, k: &Kit) -> Toolbar {
     }
     let signs = signs(facts).into_iter().map(|about| sign(about, k));
     let mut standing = row().key("standing").items_center().gap(2.0).child(path(s, facts, k)).children(signs);
+    standing = standing.children(s.alarm().map(|alarm| {
+        let help = format!("{}\nClick to see where.", alarm.words);
+        let sign = sign(alarm.clone(), k).radius(k.radius.sm).hover_fill(k.c.hover).cursor(Cursor::Pointer);
+        sign.role("button").help(help).on_press(|s: &mut App| s.show_tab(Tab::Security))
+    }));
     if facts.status != Status::Gone {
         standing = standing.children(agent(s, facts, k));
     }
@@ -107,8 +117,9 @@ fn path(s: &App, facts: &Facts, k: &Kit) -> El {
     button.build(k).key("path")
 }
 
-fn sign(sign: Sign, k: &Kit) -> El {
-    let (shape, key) = match sign.about {
+/// Its icon and key.
+fn shape(about: Topic) -> (&'static Icon, &'static str) {
+    match about {
         Topic::Repository => (&BRANCH, "repository"),
         Topic::Changed => (&CHANGED, "changed"),
         Topic::Stashed => (&STASHED, "stashed"),
@@ -117,11 +128,19 @@ fn sign(sign: Sign, k: &Kit) -> El {
         Topic::NoRemote => (&NO_REMOTE, "no-remote"),
         Topic::NoGit => (&NO_GIT, "no-git"),
         Topic::Problem => (&glyphs::WARNING, "problem"),
-    };
+        Topic::Security => (&SHIELD, "security-sign"),
+    }
+}
+
+fn sign(sign: Sign, k: &Kit) -> El {
+    let (shape, key) = shape(sign.about);
     // What the menu of the icon in the system's top bar lists: work that is only on this computer.
     let at_risk = matches!(sign.about, Topic::Unpushed | Topic::NoRemote | Topic::NoGit | Topic::Problem);
-    let (color, ink) =
-        if at_risk { (k.c.warning.icon, k.c.warning.fg) } else { (k.c.icon_muted, k.c.text_muted) };
+    let (color, ink) = match sign.about {
+        Topic::Security => (k.c.danger.icon, k.c.danger.fg),
+        _ if at_risk => (k.c.warning.icon, k.c.warning.fg),
+        _ => (k.c.icon_muted, k.c.text_muted),
+    };
     let count = (sign.count > 0).then(|| text(sign.count.to_string()).font(k.ty.small).color(ink));
     row()
         .key(key)
