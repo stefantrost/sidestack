@@ -1,10 +1,12 @@
-//! Where a flow or a trace can start: the requests, commands and programs, and any function.
+//! Where a flow or a trace can start: the requests, commands and programs, and any function. A trace is chosen from a
+//! picture of the whole project.
 
-use rune::{El, Tx, col};
+use rune::{El, Tx, col, row};
 use rune_kit::{Kit, TextInput};
 use sidestack_core::describe::flows as words;
 use sidestack_core::map::{Map, Module, Scope};
 
+use super::river;
 use crate::insights::{Entry, Open, entries};
 use crate::state::{App, InsightsPage, Lens, MapPage};
 use crate::view::{WIDTH, paragraph, section, small};
@@ -15,7 +17,27 @@ const RESULTS: usize = 12;
 pub fn page(code: &InsightsPage, map: &Map, k: &Kit) -> El {
     let page = &code.map;
     let is_trace = page.lens == Lens::Trace;
+    let has_picture = is_trace && !page.whole.river.stops.is_empty() && page.search.text.trim().is_empty();
+    let (picture, chosen) = has_picture.then(|| river::whole(code, map, k)).unzip();
+    let body = col().key("map-start-page").w_full().gap(24.0).child(about(map, is_trace, has_picture, k));
+    let field = row().grow(1.0).min_w(k.text_size(200.0)).max_w(WIDTH).child(field(page, k));
+    let line = row().w_full().flex_wrap().items_center().gap(12.0).child(field);
+    let line = line.children(has_picture.then(|| super::ways_to_divide(page, k)));
+    let lists = match (map.module(&page.scope), chosen.flatten()) {
+        _ if !page.search.text.trim().is_empty() => results(code, map, k),
+        (_, Some(chosen)) => vec![chosen],
+        (Some(module), _) => functions(code, map, module, k).into_iter().collect(),
+        (None, _) if is_trace => vec![begin(code, map, k)],
+        (None, _) => ways(code, map, k),
+    };
+    let lists = col().w_full().max_w(WIDTH).gap(24.0).children(lists);
+    body.child(line).children(picture).child(lists)
+}
+
+/// What there is to choose from, and what is missing.
+fn about(map: &Map, is_trace: bool, has_picture: bool, k: &Kit) -> El {
     let about = match is_trace {
+        true if has_picture => words::whole(&map.calls),
         true => {
             "Shows a function from end to end: where it begins that it runs, what is in between, and what it does in the \
              end. Also its code, and that of what is around it."
@@ -23,17 +45,11 @@ pub fn page(code: &InsightsPage, map: &Map, k: &Kit) -> El {
         }
         false => words::ways(&map.calls),
     };
-    let unclear = words::unclear(map.calls.code.calls).map(|note| small(&note, k));
-    let head = col().w_full().gap(6.0).child(paragraph(&about, k.c.text_base, k)).children(unclear);
-    let body = col().w_full().max_w(WIDTH).gap(24.0).child(head).child(field(page, k));
-    if !page.search.text.trim().is_empty() {
-        return body.children(results(code, map, k));
-    }
-    match map.module(&page.scope) {
-        Some(module) => body.children(functions(code, map, module, k)),
-        None if is_trace => body.child(most_called(code, map, k)),
-        None => body.children(ways(code, map, k)),
-    }
+    let beside = words::beside(map).filter(|_| has_picture);
+    let notes = [beside, words::unclear(map.calls.code.calls)].into_iter().flatten().collect::<Vec<_>>();
+    let notes = (!notes.is_empty()).then(|| small(&notes.join(" "), k));
+    let about = paragraph(&about, k.c.text_base, k).key("map-about");
+    col().w_full().max_w(WIDTH).gap(6.0).child(about).children(notes)
 }
 
 fn field(page: &MapPage, k: &Kit) -> El {
@@ -129,13 +145,18 @@ fn functions(code: &InsightsPage, map: &Map, module: &Module, k: &Kit) -> Option
 }
 
 /// Functions that many others call are good places to begin.
-fn most_called(code: &InsightsPage, map: &Map, k: &Kit) -> El {
+fn begin(code: &InsightsPage, map: &Map, k: &Kit) -> El {
     let paths = code.map.picture.parts.iter().flat_map(|part| &part.modules);
     let functions = paths.flat_map(|at| &map.modules[*at].functions);
-    let mut functions: Vec<usize> = functions.filter_map(|(place, _)| map.function(place)).collect();
+    let functions = functions.filter_map(|(place, _)| map.function(place)).collect();
+    let entries = entries("map-starts", most_called(map, functions, RESULTS, k), code, k);
+    section("Called from the most places", vec![entries], k)
+}
+
+/// The functions that are called in the most places first.
+pub fn most_called(map: &Map, mut functions: Vec<usize>, most: usize, k: &Kit) -> Vec<Entry> {
     functions.sort_by_key(|at| std::cmp::Reverse(map.calls.code.callers(*at).len()));
-    let entries = functions.into_iter().take(RESULTS).map(|at| called(map, at, k)).collect();
-    section("Called from the most places", vec![self::entries("map-starts", entries, code, k)], k)
+    functions.into_iter().take(most).map(|at| called(map, at, k)).collect()
 }
 
 pub fn called(map: &Map, at: usize, k: &Kit) -> Entry {

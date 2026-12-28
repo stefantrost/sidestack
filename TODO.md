@@ -141,6 +141,10 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       Trace does this already, see `with_sent` in `crates/core/src/leads.rs`. Two of five projects send some.
 - [ ] Follow `pub use a::*` in Rust to where a name is written
       `handed_on` in `crates/flows/src/resolve/index.rs` knows only names that are written out.
+- [ ] Flows and Trace: know the pages of a web app as programs
+      `main.tsx` isn't one, so the picture that Trace starts with has only 9 % of the functions of one project. `program_in` in
+      `crates/flows/src/flows/programs.rs` knows Go, Rust and Python. The script is named in `index.html`, and the way from there leads
+      over values (`import { router }`) and `<Page />`, not over calls.
 
 ## To try
 

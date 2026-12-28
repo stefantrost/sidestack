@@ -81,7 +81,7 @@ fn title(page: &MapPage, trace: &TracePage, k: &Kit) -> El {
         link.on_press(move |s: &mut App| s.change_map(go)).build(k).key(key).shrink_by(0.0)
     };
     let back = (!trace.past.is_empty()).then(|| link("Back", "map-trace-back", MapPage::trace_back));
-    let all = link("All functions", "map-trace-all", |page| page.trace = None);
+    let all = link("Overview", "map-trace-all", |page| page.trace = None);
     let ways = row().grow(1.0).items_center().gap(14.0).child(all).children(back);
     let is_through = trace.direction == Direction::Through;
     let show = if is_through { super::boxes(page, k) } else { super::ways_to_show(page, k) };

@@ -9,7 +9,7 @@ use crate::insights;
 use crate::parallel;
 use crate::scope;
 
-pub use code_flows::{Code, Effect, Flow, Flows, Step, Touch, Way};
+pub use code_flows::{Code, Effect, Flow, Flows, Step, SymbolKind, Touch, Way};
 
 #[derive(Debug, Default)]
 pub struct Calls {

@@ -616,5 +616,24 @@ what Trace starts with now.
 Not chosen:
 
 - The same picture for all requests and commands together, as the start of Flows. That was tried first, by mistake. The user wants
-  Flows as it was.
+  Flows as it was. Trace starts with it since decision 66.
 - Rune's `NodeGraph`: its lines all have the same width. `El::scale`: it also makes the text larger.
+
+## 66. Trace starts with the whole project (user asked for it, agent chose how, 2026-12-28)
+The user likes the picture of a function from end to end, and wants one of everything to start with. So all requests, commands and
+programs are in the same kind of picture, before a function is chosen.
+
+- In seven of eight projects, 85 to 100 % of the functions are in it. The other one is a web app, whose pages aren't known as a
+  program. How many functions are missing stands above the picture, as “everything” would be wrong otherwise.
+- The parts of the Map are the boxes at first: 9 to 49 boxes in the eight projects. With files, there are up to 150 in 34 columns
+  here, so that is a choice, the same one as for a flow.
+- A band is as wide as the number of requests, commands and programs that go that way. Around a function, it counts where things
+  begin and end, because there is only one thing to pass.
+- A click on a box marks only those that pass it, with their share of each band. Without that, one command would mark all that the
+  others do, too, as they share `main` and the core.
+- Each table and program has a box of its own, so that one can ask what changes a table. The 23 that the most lead to are shown, and
+  the others share one.
+- A request that the project sends to itself ends at “Calls its own API” here. Going on would put all requests behind the commands
+  that send some, though most come from elsewhere. The trace of a function does go on.
+- All of it is in view at first, as long as the names have room. Otherwise, it begins at the left in its usual size.
+- Only the whole project has this picture. A package or folder still starts with the list of its functions.

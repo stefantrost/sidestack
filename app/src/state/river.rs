@@ -1,7 +1,7 @@
-//! A trace from end to end in the Map tab: which box is chosen, and what of the picture is in view.
+//! A trace from end to end in the Map tab, or the whole project: which box is chosen, and what of the picture is in view.
 
 use sidestack_core::describe::flows as words;
-use sidestack_core::map::Map;
+use sidestack_core::map::{Map, Picture};
 use sidestack_core::river::{Kind, Passing, River, Stop};
 
 #[derive(Default)]
@@ -10,7 +10,8 @@ pub struct RiverPage {
     /// By stop, a name that no other one has, and what is written in its box. The name stays when the code changes.
     keys: Vec<String>,
     pub names: Vec<[String; 2]>,
-    /// `None` until it was moved or zoomed. The function is in the middle then.
+    /// `None` until it was moved or zoomed. Then a function is in the middle, or as much as possible of the whole project
+    /// is in view.
     pub zoom: Option<Zoom>,
     /// The box that was clicked, and the one that the pointer is on, by their keys.
     chosen: Option<String>,
@@ -20,14 +21,26 @@ pub struct RiverPage {
 impl RiverPage {
     /// Shows a function as it is by now. What is gone isn't chosen anymore.
     pub(super) fn take(&mut self, map: &Map, function: usize, is_by_function: bool) {
-        self.river = map.river(function, &words::short_groups(&map.calls), !is_by_function);
-        self.names = words::stops(map, &self.river);
-        let middle = self.river.stops[0].column;
+        self.show(map, map.river(function, &words::short_groups(&map.calls), !is_by_function));
+    }
+
+    /// Shows all requests, commands and programs as they are by now, with the parts of `picture` or with files.
+    pub(super) fn take_whole(&mut self, map: &Map, picture: Option<&Picture>) {
+        self.show(map, map.whole(&words::short_groups(&map.calls), picture));
+    }
+
+    fn show(&mut self, map: &Map, river: River) {
+        self.names = words::stops(map, &river);
+        let has_middle = river.middle.is_some();
+        // Without one, a name is only once in the picture.
+        let middle = river.middle.map_or(0, |at| river.stops[at].column);
+        self.river = river;
         let key = |(stop, name): (&Stop, &[String; 2])| match stop.kind {
+            Kind::Others(_) => format!("{}/more", stop.column as isize - middle as isize),
+            _ if !has_middle => format!("0/{}", name[0]),
             // The names of functions aren't clear without their file, which is the second line.
             Kind::Function(_) if stop.column == middle => "middle".into(),
             Kind::Function(_) => format!("{}/{}:{}", stop.column.cmp(&middle) as i8, name[1], name[0]),
-            Kind::Others(_) => format!("{}/more", stop.column as isize - middle as isize),
             _ => format!("{}/{}", stop.column.cmp(&middle) as i8, name[0]),
         };
         let mut keys: Vec<String> = Vec::with_capacity(self.names.len());

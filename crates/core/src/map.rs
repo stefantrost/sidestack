@@ -8,11 +8,11 @@ use std::thread;
 use anyhow::{Result, anyhow};
 use code_metrics::{File, Links, Manifest};
 
-use crate::calls::{self, Calls, Flow, Way};
+use crate::calls::{self, Calls, Flow, SymbolKind, Way};
 use crate::facts::Facts;
 use crate::insights::{self, Code, Place, Sources};
 use crate::leads::Leads;
-use crate::river::River;
+use crate::river::{Kind, River};
 
 /// More boxes than this are too many to take in.
 pub const MOST: usize = 30;
@@ -263,6 +263,27 @@ impl Map {
     /// box. `groups` are requests and commands that belong together, each with a name.
     pub fn river(&self, function: usize, groups: &[(String, Vec<usize>)], is_by_file: bool) -> River {
         self.leads.river(&self.calls, function, groups, is_by_file)
+    }
+
+    /// All requests, commands and programs, and all that they lead to. The functions of a part of `picture` share a box, or
+    /// without a picture, those of a file.
+    pub fn whole(&self, groups: &[(String, Vec<usize>)], picture: Option<&Picture>) -> River {
+        let Some(picture) = picture else {
+            return self.leads.whole(groups, |at| Kind::File(self.calls.code.symbols[at].file));
+        };
+        let numbers = self.numbers(picture);
+        let parts: Vec<usize> = numbers.iter().copied().collect::<BTreeSet<_>>().into_iter().collect();
+        let names = self.passed(picture, &parts).into_iter().map(|part| part.name);
+        let names: HashMap<usize, String> = parts.iter().copied().zip(names).collect();
+        self.leads.whole(groups, |at| Kind::Part(names[&numbers[at]].clone()))
+    }
+
+    /// How many functions no request, command or program leads to, as far as that is known, and how many there are.
+    pub fn beside(&self) -> [usize; 2] {
+        let code = &self.calls.code;
+        let is_function = |at: &usize| code.symbols[*at].kind == SymbolKind::Function && !code.is_test(*at);
+        let all = (0..code.symbols.len()).filter(is_function).count();
+        [all.saturating_sub(self.leads.functions()), all]
     }
 
     /// What happens on a way through the code, and a picture of only the parts it passes. Each step visits one of

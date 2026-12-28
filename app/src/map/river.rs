@@ -1,5 +1,6 @@
 //! A trace from end to end, as tools for websites draw where visitors go: where it begins on the left, the function in
-//! the middle, and what it does in the end on the right. Each band is a call, or several to the same box.
+//! the middle, and what it does in the end on the right. Each band is a call, or several to the same box. The whole project
+//! looks the same, with all requests, commands and programs.
 
 use std::collections::HashMap;
 
@@ -35,6 +36,8 @@ const WINDOW: std::ops::Range<f32> = 220.0..380.0;
 const SHARE: f32 = 0.62;
 /// How much a click on a button zooms.
 const STEP: f32 = 1.5;
+/// When it is smaller than this, the smallest boxes have no room for their names.
+const READABLE: f32 = NAME / LEAST[1];
 
 /// The picture, and below it what is behind the box that is chosen.
 pub fn page(code: &InsightsPage, trace: &TracePage, map: &Map, k: &Kit) -> Vec<El> {
@@ -56,17 +59,39 @@ fn behind(code: &InsightsPage, trace: &TracePage, map: &Map, k: &Kit) -> El {
     section(&page.names[at][0], vec![list], k).key("map-behind-box")
 }
 
+/// The whole project, and below it what goes through the box that is chosen, if there is one.
+pub fn whole(code: &InsightsPage, map: &Map, k: &Kit) -> (El, Option<El>) {
+    let page = &code.map.whole;
+    let picture = super::in_room(|room| drawing(page, room, k));
+    (picture, page.chosen_at().map(|at| through(code, at, map, k)))
+}
+
+fn through(code: &InsightsPage, at: usize, map: &Map, k: &Kit) -> El {
+    let page = &code.map.whole;
+    let (stop, [name, second]) = (&page.river.stops[at], &page.names[at]);
+    let title = match stop.kind {
+        Kind::Way(_) => second.clone(),
+        Kind::Ways(..) => name.clone(),
+        _ => format!("{name}: {}", words::share(&page.river, stop)),
+    };
+    let ways = stop.ways.iter().map(|way| start::way(map, way, k)).collect();
+    let ways = section(&title, vec![entries("map-behind", ways, code, k)], k).key("map-behind-box");
+    let functions = start::most_called(map, stop.functions.clone(), usize::MAX, k);
+    let title = if let Kind::End(_) = stop.kind { "Functions that do it" } else { "Functions on the way" };
+    let functions = (!functions.is_empty())
+        .then(|| section(title, vec![entries("map-inside", functions, code, k)], k).key("map-inside-box"));
+    col().w_full().gap(24.0).child(ways).children(functions)
+}
+
 fn drawing(page: &RiverPage, room: f32, k: &Kit) -> El {
     let most = rune::memo::layout_size("tab").map_or(0.0, |[_, height]| height * SHARE).max(WINDOW.end);
     let layout = Layout::new(&page.river, room, WINDOW.start..most);
     let height = layout.size[1].min(most);
     let space = Room { picture: layout.size, window: [room, height] };
-    let [x, y, wide, high] = layout.boxes[0];
-    let zoom = page.zoom.unwrap_or_else(|| Zoom::around([x + wide / 2.0, y + high / 2.0], space));
-    let zoom = zoom.within(space);
+    let zoom = page.zoom.unwrap_or_else(|| at_first(&page.river, &layout, space)).within(space);
     let view = View {
         page,
-        chosen: page.chosen_at().unwrap_or(0),
+        chosen: page.chosen_at().or(page.river.middle),
         marked: page.marked(),
         layout: &layout,
         zoom,
@@ -77,18 +102,27 @@ fn drawing(page: &RiverPage, room: f32, k: &Kit) -> El {
     let window = window.fill(k.c.text_base.alpha(0.02)).border(1.0, k.c.border_base);
     let window = moving(window, zoom, space);
     let window = window.child(view.bands()).children(view.boxes());
-    let note = col().grow(1.0).min_w(0.0).child(small(words::RIVER, k));
-    let below = row().w_full().items_center().gap(12.0).child(note).child(buttons(zoom, space, k));
+    let has_middle = page.river.middle.is_some();
+    let note = small(if has_middle { words::RIVER } else { words::WHOLE }, k);
+    let note = col().grow(1.0).min_w(0.0).child(note);
+    let below =
+        row().w_full().items_center().gap(12.0).child(note).child(buttons(zoom, space, has_middle, k));
     col().w_full().gap(6.0).child(window).child(below)
 }
 
-/// Changes the picture of the trace shown.
+/// A function is in the middle. Of the whole project, everything is in view, or where it begins if that is too small.
+fn at_first(river: &River, layout: &Layout, room: Room) -> Zoom {
+    let whole = Zoom::whole(room);
+    match river.middle.map(|at| layout.boxes[at]) {
+        Some([x, y, wide, high]) => Zoom::around([x + wide / 2.0, y + high / 2.0], room),
+        None if whole.scale >= READABLE => whole,
+        None => Zoom::around([0.0, layout.size[1] / 2.0], room),
+    }
+}
+
+/// Changes the picture that is shown.
 fn change(s: &mut App, change: impl FnOnce(&mut RiverPage)) {
-    s.change_map(|page| {
-        if let Some(trace) = &mut page.trace {
-            change(&mut trace.river);
-        }
-    });
+    s.change_map(|page| change(page.river()));
 }
 
 /// Two fingers move and zoom the picture, and so do dragging it and the wheel with ⌘.
@@ -116,7 +150,7 @@ fn moving(window: El, zoom: Zoom, room: Room) -> El {
     })
 }
 
-fn buttons(zoom: Zoom, room: Room, k: &Kit) -> El {
+fn buttons(zoom: Zoom, room: Room, has_middle: bool, k: &Kit) -> El {
     let middle = room.window.map(|side| side / 2.0);
     let button = |label: &str, key: &str, help: &str, zoom: Option<Zoom>| {
         let button = Button::new(label).variant(ButtonVariant::Outline).control_size(ControlSize::Small);
@@ -126,8 +160,9 @@ fn buttons(zoom: Zoom, room: Room, k: &Kit) -> El {
     let smaller = button("−", "map-zoom-out", "Zoom out", Some(zoom.by(1.0 / STEP, middle, room)));
     let larger = button("+", "map-zoom-in", "Zoom in", Some(zoom.by(STEP, middle, room)));
     let whole = button("Show all", "map-zoom-all", "All of the picture", Some(Zoom::whole(room)));
-    let back = button("Center", "map-zoom-back", "The function in the middle, as at first", None);
-    row().key("map-zoom").shrink_by(0.0).gap(4.0).child(smaller).child(larger).child(whole).child(back)
+    let back = || button("Center", "map-zoom-back", "The function in the middle, as at first", None);
+    let buttons = row().key("map-zoom").shrink_by(0.0).gap(4.0).child(smaller).child(larger).child(whole);
+    buttons.children(has_middle.then(back))
 }
 
 /// Where everything is before it is zoomed.
@@ -142,15 +177,15 @@ struct Layout {
 impl Layout {
     /// As high as it needs to be, within `heights` if that is possible.
     fn new(river: &River, width: f32, heights: std::ops::Range<f32>) -> Layout {
-        let [least, good] = COLUMN;
-        let whole = width / (river.columns as f32 - BANDS).max(1.0);
-        let column = if whole >= least { whole } else { good };
-        let wide = column * (1.0 - BANDS);
         let columns: Vec<Vec<usize>> = (0..river.columns)
             .map(|column| (0..river.stops.len()).filter(|at| river.stops[*at].column == column).collect())
             .collect();
         let [each, least, needed] = scale(river, &columns, heights.end);
         let height = needed.max(heights.start);
+        // The whole project is made smaller until its height fits, and still is as wide as the window then.
+        let larger = if river.middle.is_none() { (height / heights.end).max(1.0) } else { 1.0 };
+        let column = column(river.columns, width) * larger;
+        let wide = column * (1.0 - BANDS);
         let box_of = |stop: &Stop| [stop.column as f32 * column, 0.0, wide, high(stop, each, least)];
         let boxes = river.stops.iter().map(box_of).collect();
         let size = [column * river.columns as f32 - column * BANDS, height];
@@ -227,6 +262,13 @@ impl Layout {
     }
 }
 
+/// How far it is from one column to the next.
+fn column(columns: usize, width: f32) -> f32 {
+    let [least, good] = COLUMN;
+    let whole = width / (columns as f32 - BANDS).max(1.0);
+    if whole >= least { whole } else { good }
+}
+
 /// How high a box is for each place that it leads to, and at least, so that the fullest column just fits into `most`. Also
 /// how high that column is then.
 fn scale(river: &River, columns: &[Vec<usize>], most: f32) -> [f32; 3] {
@@ -258,7 +300,7 @@ fn gap(stop: &Stop) -> f32 {
 
 struct View<'a> {
     page: &'a RiverPage,
-    chosen: usize,
+    chosen: Option<usize>,
     marked: Option<Passing>,
     layout: &'a Layout,
     zoom: Zoom,
@@ -272,14 +314,19 @@ impl View<'_> {
         [x * scale + at[0], y * scale + at[1]]
     }
 
-    /// Those on the way through the box that is marked are in another color, and paler what isn't certain.
-    fn color(&self, is_marked: Option<bool>, is_sure: bool) -> Color {
-        let color = match is_marked {
-            Some(true) => self.k.c.icon_accent.alpha(0.5),
-            Some(false) => self.k.c.icon_muted.alpha(0.1),
-            None => self.k.c.icon_muted.alpha(0.26),
+    /// What to fill, as shares of the whole width: of those on the way through the box that is marked, `marked` are here.
+    /// They are in another color, and paler what isn't certain.
+    fn layers(&self, marked: Option<f32>, is_sure: bool) -> impl Iterator<Item = (f32, Color)> {
+        let c = &self.k.c;
+        let layers = match marked {
+            None => [None, Some((1.0, c.icon_muted.alpha(0.26)))],
+            Some(share) => [
+                (share < 1.0).then_some((1.0, c.icon_muted.alpha(0.1))),
+                (share > 0.0).then_some((share, c.icon_accent.alpha(0.5))),
+            ],
         };
-        if is_sure { color } else { color.alpha(color.a * 0.5) }
+        let pale = if is_sure { 1.0 } else { 0.5 };
+        layers.into_iter().flatten().map(move |(share, color)| (share, color.alpha(color.a * pale)))
     }
 
     fn bands(&self) -> El {
@@ -289,13 +336,13 @@ impl View<'_> {
             let begin = self.point([from[0] + from[2], ends[0][0]]);
             let end = self.point([to[0], ends[1][0]]);
             // One of many can still be seen.
-            let wide = ends.map(|[_, wide]| (wide * self.zoom.scale).max(1.0));
-            let is_marked = self.marked.as_ref().map(|marked| marked.streams[at]);
-            let [top, bottom] = [begin[1].min(end[1]), (begin[1] + wide[0]).max(end[1] + wide[1])];
-            match self.sees([begin[0], top], [end[0], bottom]) {
-                true => shape.fill(ribbon([begin, end], wide), self.color(is_marked, stream.is_sure)),
-                false => shape,
+            let wide = |share: f32| ends.map(|[_, wide]| (wide * share * self.zoom.scale).max(1.0));
+            let [top, bottom] = [begin[1].min(end[1]), (begin[1] + wide(1.0)[0]).max(end[1] + wide(1.0)[1])];
+            if !self.sees([begin[0], top], [end[0], bottom]) {
+                return shape;
             }
+            let layers = self.layers(self.marked.as_ref().map(|marked| marked.streams[at]), stream.is_sure);
+            layers.fold(shape, |shape, (share, color)| shape.fill(ribbon([begin, end], wide(share)), color))
         });
         let shape = self.past().into_iter().fold(shape, |shape, (points, color)| shape.fill(points, color));
         canvas(shape).key("map-bands").absolute(0.0, 0.0).size(self.window[0], self.window[1])
@@ -308,13 +355,16 @@ impl View<'_> {
         let band = |(at, _): (usize, &Stop)| {
             let [x, y, wide, high] = self.layout.boxes[at];
             let ([x1, y1], [x2, _]) = (self.point([x, y]), self.point([x + wide, y]));
-            let y2 = y1 + (high * self.zoom.scale).max(1.0);
             let is_sure = river.beside(at)[1].iter().any(|i| river.streams[*i].is_sure);
-            let is_marked = self.marked.as_ref().map(|marked| marked.stops[at]);
-            let color = self.color(is_marked, is_sure);
-            self.sees([x1, y1], [x2, y2]).then(|| (vec![[x1, y1], [x2, y1], [x2, y2], [x1, y2]], color))
+            let layers = self.layers(self.marked.as_ref().map(|marked| marked.stops[at]), is_sure);
+            let layers = layers.map(move |(share, color)| {
+                let y2 = y1 + (high * share * self.zoom.scale).max(1.0);
+                ([x1, y1], [x2, y2], color)
+            });
+            let seen = layers.filter(|(from, to, _)| self.sees(*from, *to));
+            seen.map(|([x1, y1], [x2, y2], color)| (vec![[x1, y1], [x2, y1], [x2, y2], [x1, y2]], color))
         };
-        past.filter_map(band).collect()
+        past.flat_map(band).collect()
     }
 
     /// Whether something between these corners is in view.
@@ -338,8 +388,9 @@ impl View<'_> {
     fn stop(&self, at: usize, stop: &Stop, [x, y]: [f32; 2], [wide, high]: [f32; 2]) -> El {
         let k = self.k;
         let (key, names) = (self.page.key(at).to_owned(), &self.page.names[at]);
-        let color = if at == 0 { k.c.icon_accent } else { color(&stop.kind, k) };
-        let border = if at == self.chosen { k.c.icon_accent } else { color.alpha(0.35) };
+        let is_middle = self.page.river.middle == Some(at);
+        let color = if is_middle { k.c.icon_accent } else { color(&stop.kind, k) };
+        let border = if self.chosen == Some(at) { k.c.icon_accent } else { color.alpha(0.35) };
         let face = el().key(format!("map-stop-{key}")).absolute(x, y).size(wide, high);
         let round = k.radius.sm.min(high / 3.0);
         let face = face.radius(round).clip_rounded(round).fill(k.c.bg_base).border(1.0, border);
@@ -352,22 +403,27 @@ impl View<'_> {
             change(s, |page| page.point(&point, is_on));
         });
         let filled = el().absolute(0.0, 0.0).size(wide, high).fill(color.alpha(0.12));
-        let face = face.child(filled).children(self.name(names, [wide, high]));
-        let is_beside = self.marked.as_ref().is_some_and(|marked| !marked.stops[at]);
+        let face = face.child(filled).children(self.name(stop, names, [wide, high]));
+        let is_beside = self.marked.as_ref().is_some_and(|marked| marked.stops[at] == 0.0);
         if is_beside { face.dim(0.4) } else { face }
     }
 
     /// As much as there is room for. The words are as large as elsewhere, so a small box has its name once it is larger.
-    fn name(&self, [name, second]: &[String; 2], [wide, high]: [f32; 2]) -> Option<El> {
+    fn name(&self, stop: &Stop, [name, second]: &[String; 2], [wide, high]: [f32; 2]) -> Option<El> {
         let k = self.k;
         let line = |words: &str, color: Color| {
             let line = text(words.to_owned()).font(k.ty.small).color(color);
             // Of a path, the end tells more.
             if words.contains('/') && !words.contains(' ') { line.truncate_head() } else { line.truncate() }
         };
-        let name = line(name, k.c.text_base).max_w_full();
         let second = (high >= TWO && !second.is_empty()).then(|| line(second, k.c.text_muted).max_w_full());
-        let names = col().absolute(0.0, 0.0).size(wide, high).px(6.0).justify_center().child(name);
+        // With a single line, how many pass there is behind the name.
+        let is_counted = self.page.river.middle.is_none() && !matches!(stop.kind, Kind::Way(_));
+        let count = (is_counted && second.is_none() && wide >= 80.0)
+            .then(|| line(&stop.count.to_string(), k.c.text_muted).shrink_by(0.0));
+        let name = col().grow(1.0).min_w(0.0).child(line(name, k.c.text_base).max_w_full());
+        let first = row().w_full().gap(6.0).child(name).children(count);
+        let names = col().absolute(0.0, 0.0).size(wide, high).px(6.0).justify_center().child(first);
         (high >= NAME && wide >= 40.0).then(|| names.children(second))
     }
 }
@@ -407,22 +463,24 @@ fn color(kind: &Kind, k: &Kit) -> Color {
         Kind::Way(_) | Kind::Ways(..) => k.c.icon_accent,
         Kind::End(end) if end.is_change() => k.c.warning.icon,
         Kind::End(_) => k.c.success.icon,
-        Kind::Function(_) | Kind::File(_) | Kind::Others(_) | Kind::Past => k.c.text_muted,
+        Kind::Function(_) | Kind::File(_) | Kind::Part(_) | Kind::Others(_) | Kind::Past => k.c.text_muted,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use sidestack_core::river::{End, Stream};
+    use sidestack_core::river::{End, Set, Stream};
 
     use super::*;
 
     /// 20 commands lead to the function, one of them over a file of its own, and it changes two tables.
     fn river() -> River {
-        let stop = |column, kind, count| Stop { column, kind, functions: Vec::new(), count };
-        let stream = |from, to, count| Stream { from, to, count, is_sure: true };
+        let stop =
+            |column, kind, count| Stop { column, kind, functions: Vec::new(), count, ways: Set::default() };
+        let stream = |from, to, count| Stream { from, to, count, is_sure: true, ways: Set::default() };
         let table = |name: &str| Kind::End(End::Changes(name.into()));
         River::new(
+            Some(0),
             vec![
                 stop(2, Kind::Function(0), 20),
                 stop(0, Kind::Ways("shop".into(), Vec::new()), 20),
@@ -466,6 +524,22 @@ mod tests {
                 assert!(*y >= top - 0.1 && y + wide <= top + high + 0.1);
             }
         }
+    }
+
+    #[test]
+    fn the_whole_project_fills_its_window_when_all_of_it_is_in_view() {
+        let River { stops, streams, .. } = river();
+        let whole = River::new(None, stops, streams);
+        // Too high for the window: it is as much wider, and smaller at first.
+        let layout = Layout::new(&whole, 900.0, 40.0..60.0);
+        let room = Room { picture: layout.size, window: [900.0, 60.0] };
+        let zoom = at_first(&whole, &layout, room);
+        assert!(layout.size[1] > 60.0 && (READABLE..1.0).contains(&zoom.scale), "{zoom:?}");
+        assert!((layout.size[0] * zoom.scale - 900.0).abs() < 0.1);
+        // If the names would be gone then, it begins on the left, as large as usual.
+        let layout = Layout::new(&whole, 900.0, 30.0..40.0);
+        let zoom = at_first(&whole, &layout, Room { picture: layout.size, window: [900.0, 40.0] });
+        assert_eq!((zoom.scale, zoom.at[0]), (1.0, 0.0));
     }
 
     #[test]

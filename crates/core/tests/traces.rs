@@ -619,17 +619,23 @@ fn a_map_follows_a_command_through_its_parts() {
     assert_eq!(far, "2 steps through 0 of the 1 part and 2 outside of it.");
 }
 
-/// By column, the boxes of a function from end to end, each with its second line.
+/// A function from end to end, and by column its boxes.
 fn from_end_to_end(map: &Map, name: &str, is_by_file: bool) -> (River, Vec<String>) {
     let function = map.calls.code.symbols.iter().position(|symbol| symbol.label() == name).unwrap();
     let river = map.river(function, &describe::flows::short_groups(&map.calls), is_by_file);
+    let names = by_column(map, &river);
+    (river, names)
+}
+
+/// The boxes of each column, each with its second line.
+fn by_column(map: &Map, river: &River) -> Vec<String> {
     let mut names = vec![Vec::new(); river.columns];
-    for (stop, [name, second]) in river.stops.iter().zip(describe::flows::stops(map, &river)) {
+    for (stop, [name, second]) in river.stops.iter().zip(describe::flows::stops(map, river)) {
         let name = if stop.kind == Kind::Past { "past".into() } else { format!("{name} ({second})") };
         names[stop.column].push(name);
     }
     names.iter_mut().for_each(|names| names.sort_unstable());
-    (river, names.into_iter().map(|names| names.join(", ")).collect())
+    names.into_iter().map(|names| names.join(", ")).collect()
 }
 
 #[test]
@@ -694,7 +700,7 @@ fn a_function_is_traced_from_where_it_begins_to_what_it_does_in_the_end() {
     };
     // What leads to the store and on from there, but not what is beside it.
     let passing = river.passing(place("store.go"));
-    let marked = |name: &str| passing.stops[place(name)];
+    let marked = |name: &str| passing.stops[place(name)] > 0.0;
     assert!(marked("shop buy") && marked("server.go") && marked("Changes orders"));
     assert!(!marked("client.go") && !marked("Writes files"));
 
@@ -702,6 +708,34 @@ fn a_function_is_traced_from_where_it_begins_to_what_it_does_in_the_end() {
     assert_eq!(names, ["Run (server.go)", "server.go (logged)"]);
     let words = describe::flows::river(&map.calls, &river);
     assert_eq!(words, "Nothing else calls Run, so it begins here. It does nothing outside of the code.");
+
+    // All of them together, with how many go where. The request that a command sends has a way of its own.
+    let groups = describe::flows::short_groups(&map.calls);
+    let river = map.whole(&groups, None);
+    let names = by_column(&map, &river);
+    let begin = "GET /orders/{id} (Request), POST /orders (Request), shop buy (Command), shop show (Command)";
+    let end =
+        "Calls its own API (2 of 4), Changes orders (1 of 4), Reads orders (1 of 4), Writes files (2 of 4)";
+    let expected =
+        [begin, "main.go (2 of 4), server.go (2 of 4)", "client.go (2 of 4), past, store.go (1 of 4)", end];
+    assert_eq!(names, expected);
+    let by_part = map.whole(&groups, Some(&map.picture(&Scope::All)));
+    let expected = [begin, "server (2 of 4), shop (2 of 4)", "client (2 of 4), past, past", end];
+    assert_eq!(by_column(&map, &by_part), expected);
+    let words = describe::flows::whole(&map.calls);
+    assert_eq!(
+        words,
+        "2 requests and 2 commands, from where they begin on the left to what they do on the right."
+    );
+    let beside = describe::flows::beside(&map).unwrap();
+    assert_eq!(beside, "1 of 12 functions isn't in it: nothing that leads to it was found.", "Run");
+    // Only one of the requests changes something, though both go through the same file.
+    let names = describe::flows::stops(&map, &river);
+    let place = |name: &str| names.iter().position(|[own, _]| own == name).unwrap();
+    let passing = river.passing(place("Changes orders"));
+    let share = |name: &str| passing.stops[place(name)];
+    assert_eq!([share("POST /orders"), share("server.go"), share("store.go")], [1.0, 0.5, 1.0]);
+    assert_eq!([share("GET /orders/{id}"), share("Reads orders"), share("shop buy")], [0.0; 3]);
 }
 
 #[test]

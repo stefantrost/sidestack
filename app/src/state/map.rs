@@ -38,7 +38,8 @@ pub struct MapPage {
     pub lens: Lens,
     /// Whether a flow or a trace is written as a list, and not drawn.
     pub is_list: bool,
-    /// Whether a flow goes from file to file, and not from one part of [`MapPage::picture`] to the next.
+    /// Whether a flow goes from file to file, and not from one part of [`MapPage::picture`] to the next. The same for
+    /// all of them in [`MapPage::whole`].
     pub is_by_file: bool,
     /// The box that the pointer is on.
     pub pointed: Option<Scope>,
@@ -49,6 +50,9 @@ pub struct MapPage {
     pub flow: Option<FlowPage>,
     /// The same for a function.
     pub trace: Option<TracePage>,
+    /// What a trace is chosen from: all requests, commands and programs with what they lead to. Empty when there are
+    /// none, or when only a part of the project is shown.
+    pub whole: RiverPage,
     /// Whether each function has a box in a trace from end to end, and not each file.
     pub is_by_function: bool,
 }
@@ -226,6 +230,17 @@ impl MapPage {
             self.picture = map.picture(&self.scope);
             self.pointed = None;
             self.follow_again();
+            self.gather();
+        }
+    }
+
+    /// Puts all requests, commands and programs in one picture.
+    fn gather(&mut self) {
+        match &self.read {
+            Some(Ok(map)) if self.scope == Scope::All => {
+                self.whole.take_whole(map, (!self.is_by_file).then_some(&self.picture));
+            }
+            _ => self.whole = RiverPage::default(),
         }
     }
 
@@ -298,6 +313,8 @@ impl MapPage {
     pub fn go_by_file(&mut self, is_by_file: bool) {
         self.is_by_file = is_by_file;
         self.follow_again();
+        self.whole = RiverPage::default();
+        self.gather();
     }
 
     pub fn toggle_errors(&mut self) {
@@ -315,9 +332,15 @@ impl MapPage {
         }
     }
 
+    /// The picture that is shown: of the function traced, or else of the whole project.
+    pub fn river(&mut self) -> &mut RiverPage {
+        self.trace.as_mut().map_or(&mut self.whole, |trace| &mut trace.river)
+    }
+
     /// Marks what is on the way through a box, and shows what is behind it.
     pub fn choose(&mut self, stop: Option<&str>) {
-        self.change_trace(|trace| trace.river.choose(stop));
+        self.river().choose(stop);
+        self.change_trace(|_| {});
     }
 
     /// Has a box for each function on the way, or for each file.

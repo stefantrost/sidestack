@@ -245,6 +245,29 @@ pub fn reached([down, up]: [usize; 2]) -> String {
 /// How to read the picture of a function from end to end.
 pub const RIVER: &str = "A wider band leads to more of the places where it begins, or of what it does in the end. A pale band isn't certain.";
 
+/// The same for the whole project.
+pub const WHOLE: &str = "A wider band has more of them. A pale band isn't certain. Click a box to see what goes through it, and from there to the \
+     trace of a function.";
+
+/// What there is in the picture of the whole project.
+pub fn whole(calls: &Calls) -> String {
+    let ways = &calls.flows.ways;
+    let [begin, does] = if ways.len() == 1 { ["it begins", "it does"] } else { ["they begin", "they do"] };
+    let kinds = list(&kinds(ways.iter()));
+    format!("{kinds}, from where {begin} on the left to what {does} on the right.")
+}
+
+/// How much isn't in there. `None` when it has everything.
+pub fn beside(map: &Map) -> Option<String> {
+    let [beside, all] = map.beside();
+    let what = if beside == 1 {
+        "isn't in it: nothing that leads to it"
+    } else {
+        "aren't in it: nothing that leads to them"
+    };
+    (beside > 0).then(|| format!("{beside} of {} {what} was found.", count(all, "function")))
+}
+
 /// What a function begins with, and what comes of it in the end.
 pub fn river(calls: &Calls, river: &River) -> String {
     let all: Vec<&Kind> = river.stops.iter().flat_map(|stop| each(&stop.kind)).collect();
@@ -320,7 +343,20 @@ pub fn stops(map: &Map, river: &River) -> Vec<[String; 2]> {
         let at = file_of(map, kind).and_then(|file| files.binary_search(&file).ok());
         at.map(|at| names[at].clone()).unwrap_or_default()
     };
-    river.stops.iter().map(|stop| self::stop(map, stop, file)).collect()
+    let stop = |stop: &Stop| {
+        let [name, second] = self::stop(map, stop, file);
+        let is_code = matches!(stop.kind, Kind::Function(_) | Kind::File(_) | Kind::Part(_) | Kind::End(_));
+        // Next to all others, it says more how many pass there than which functions they pass.
+        let is_counted = river.middle.is_none() && is_code;
+        [name, if is_counted { share(river, stop) } else { second }]
+    };
+    river.stops.iter().map(stop).collect()
+}
+
+/// How many of the requests, commands and programs in the whole project pass a stop, such as "3 of 5".
+pub fn share(river: &River, stop: &Stop) -> String {
+    let all = river.stops.iter().map(|stop| ways_of(&stop.kind).len()).sum::<usize>();
+    format!("{} of {all}", stop.count)
 }
 
 fn file_of(map: &Map, kind: &Kind) -> Option<usize> {
@@ -332,27 +368,33 @@ fn file_of(map: &Map, kind: &Kind) -> Option<usize> {
 }
 
 fn stop(map: &Map, stop: &Stop, file: impl Fn(&Kind) -> String) -> [String; 2] {
-    let label = |at: usize| map.calls.code.symbols[at].label();
-    let functions = || {
-        let names: Vec<String> = stop.functions.iter().map(|at| label(*at)).collect();
-        named("", names.iter().map(String::as_str))
-    };
-    match &stop.kind {
-        Kind::Function(at) => [label(*at), file(&stop.kind)],
-        Kind::File(_) => [file(&stop.kind), functions()],
-        Kind::Way(way) => {
-            let way = &map.calls.flows.ways[*way];
-            let kind = match way.kind {
-                WayKind::Request => "Request",
-                WayKind::Command => "Command",
-                WayKind::Program | WayKind::Function => "Program",
-            };
-            [way.name.clone(), kind.into()]
+    let some = |names: Vec<String>| named("", names.iter().map(String::as_str));
+    let second = match &stop.kind {
+        Kind::Function(_) => file(&stop.kind),
+        Kind::File(_) | Kind::Part(_) | Kind::End(_) => {
+            some(stop.functions.iter().map(|at| map.calls.code.symbols[*at].label()).collect())
         }
-        Kind::Ways(name, ways) => [name.clone(), ways.len().to_string()],
-        Kind::End(end) => [self::end(end), functions()],
-        Kind::Others(kinds) => [format!("{} more", kinds.len()), functions()],
-        Kind::Past => Default::default(),
+        Kind::Way(way) => match map.calls.flows.ways[*way].kind {
+            WayKind::Request => "Request".into(),
+            WayKind::Command => "Command".into(),
+            WayKind::Program | WayKind::Function => "Program".into(),
+        },
+        Kind::Ways(_, ways) => ways.len().to_string(),
+        Kind::Others(kinds) => some(kinds.iter().map(|kind| name(map, kind, &file)).collect()),
+        Kind::Past => String::new(),
+    };
+    [name(map, &stop.kind, file), second]
+}
+
+fn name(map: &Map, kind: &Kind, file: impl Fn(&Kind) -> String) -> String {
+    match kind {
+        Kind::Function(at) => map.calls.code.symbols[*at].label(),
+        Kind::File(_) => file(kind),
+        Kind::Part(name) | Kind::Ways(name, _) => name.clone(),
+        Kind::Way(way) => map.calls.flows.ways[*way].name.clone(),
+        Kind::End(end) => self::end(end),
+        Kind::Others(kinds) => format!("{} more", kinds.len()),
+        Kind::Past => String::new(),
     }
 }
 
@@ -367,6 +409,7 @@ fn end(end: &End) -> String {
             ..Outcome::default()
         },
         End::Does(effect) => Outcome { effects: vec![effect], ..Outcome::default() },
+        End::Sends => return "Calls its own API".into(),
     };
     capital(&outcome(&done))
 }

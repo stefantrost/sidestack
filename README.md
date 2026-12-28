@@ -140,10 +140,13 @@ that is around it, its hotspots and its functions, which open in nvim.
   “By file” has more steps: each box is a file, and what it calls in other files is to the right. A click on a file opens it to show
   the functions in there that run, and ⌘-click opens it in nvim. Point at a step or a file to see how the code gets there. Any
   function can be followed, too: type its name. You can also look for what happens, such as “runs git”
-- **Trace** shows a function from end to end, like the visitors of a website: the requests and commands that it begins with on the
-  left, the function in the middle, and what it does in the end on the right, such as the tables it changes. A click on a box marks
-  what is on the way through it, and shows its code below. Zoom with a pinch or ⌘ and the wheel, and move with two fingers or by
-  dragging. “Around it” has lines that lead from the calls in the code to what is behind them. “Down to” finds the way to another
+- **Trace** starts with the whole project in one picture, like the visitors of a website: all requests, commands and programs on the
+  left, the parts of the code or the files that they go through, and what they do on the right, such as the tables they change. A
+  wider band has more of them. A click on a box marks those that go through it, for example all that change a table, and lists them
+  below. Zoom with a pinch or ⌘ and the wheel, and move with two fingers or by dragging
+- **The trace of a function** opens with a click on one in that list, or type its name. It is in the middle then, between the requests
+  and commands that it begins with and what it does in the end. A click on a box marks what is on the way through it, and shows its
+  code below. “Around it” has lines that lead from the calls in the code to what is behind them. “Down to” finds the way to another
   function or any text, such as `INSERT INTO`, and “Up to” finds what leads to it
 
 A flow and what is around a function can also be a list, which is easier to read when there is a lot, or in a small window.
