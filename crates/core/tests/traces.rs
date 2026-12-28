@@ -416,6 +416,78 @@ fn updates_that_close_known_holes_are_listed_the_most_urgent_first() {
 }
 
 #[test]
+fn all_packages_are_listed_with_what_brings_them_and_written_as_an_sbom() {
+    let world = World::new();
+    let app = |path: &str, text: &str| world.write(&format!("Projects/personal/app/{path}"), text);
+    app("README.md", "# App\n");
+    assert!(world.sidestack.sbom(&world.facts("personal/app")).is_err(), "there is no lockfile");
+    let lock = r#"{"packages": {
+        "": {"dependencies": {"@a/web": "^1"}, "devDependencies": {"test": "^3"}},
+        "node_modules/@a/web": {"version": "1.0.0", "license": "MIT", "dependencies": {"left": "^2"}},
+        "node_modules/left": {"version": "2.0.0"},
+        "node_modules/test": {"version": "3.0.0", "dev": true, "dependencies": {"left": "^2"}}}}"#;
+    app("web/package-lock.json", lock);
+    app("web/node_modules/left/package.json", r#"{"version": "2.0.0", "license": {"type": "WTFPL"}}"#);
+    app("web/node_modules/test/package.json", r#"{"version": "2.9.0", "license": "MIT"}"#);
+    app("requirements.txt", "Some_Tool==1.0+cu1\n");
+    let about = "Name: some.tool\nVersion: 1.0+cu1\nLicense: See the file\n\nLicense-Expression: MIT\n";
+    app(".venv/lib/python3.13/site-packages/some_tool-1.0.dist-info/METADATA", about);
+    let registry = "registry+https://github.com/rust-lang/crates.io-index";
+    let cargo = format!(
+        "[[package]]\nname = \"own\"\nversion = \"0.1.0\"\ndependencies = [\n \"ui\",\n]\n\n[[package]]\nname = \"ui\"\nversion = \
+         \"0.2.0\"\nsource = \"git+https://a.dev/me/ui?rev=1#1\"\ndependencies = [\n \"left\",\n]\n\n[[package]]\nname = \
+         \"left\"\nversion = \"2.0.0\"\nsource = \"{registry}\"\n"
+    );
+    app("Cargo.lock", &cargo);
+
+    let facts = world.facts("personal/app");
+    let read = world.sidestack.packages(&facts).unwrap();
+    let line = |at: usize| {
+        let about = describe::security::about_package(&read, at);
+        format!("{} {}: {about}", read.all[at].ecosystem.label(), describe::security::package(&read.all[at]))
+    };
+    let expected = [
+        "Rust left 2.0.0: comes with ui",
+        "Rust ui 0.2.0: from a.dev/me/ui",
+        "npm @a/web 1.0.0: MIT",
+        "npm left 2.0.0: WTFPL, comes with @a/web and test",
+        "npm test 3.0.0: ",
+        "Python some-tool 1.0+cu1: See the file",
+    ];
+    assert_eq!((0..read.all.len()).map(line).collect::<Vec<_>>(), expected);
+    assert_eq!((&read.brings[..], read.with_all_it_needs(4)), (&[0, 1, 1, 0, 1, 0][..], vec![3]));
+    let words = "6 packages: 2 Rust, 3 npm and 1 Python. The project itself asks for 4 of them, and those bring the others. 1 is \
+                 only there for development.";
+    assert_eq!(describe::security::packages(&read), words);
+    let licenses = "Licenses: 1 MIT, 1 See the file, 1 WTFPL, 3 not known.";
+    assert_eq!(describe::security::licenses(&read), licenses);
+    assert_eq!(describe::security::package_page(&read.all[1]), "https://a.dev/me/ui");
+
+    let sbom: Value = serde_json::from_str(&world.sidestack.sbom(&facts).unwrap()).unwrap();
+    assert_eq!((&sbom["bomFormat"], &sbom["specVersion"]), (&json!("CycloneDX"), &json!("1.6")));
+    assert_eq!(sbom["metadata"]["component"]["name"], "app");
+    let part = |at: usize, key: &str| sbom["components"][at][key].clone();
+    let ui = "pkg:cargo/ui@0.2.0?vcs_url=git%2Bhttps:%2F%2Fa.dev%2Fme%2Fui%3Frev%3D1%231";
+    assert_eq!((part(1, "purl"), part(5, "purl")), (json!(ui), json!("pkg:pypi/some-tool@1.0%2Bcu1")));
+    assert_eq!((part(2, "group"), part(2, "name")), (json!("@a"), json!("web")));
+    assert_eq!((part(2, "scope"), part(4, "scope")), (json!("required"), json!("excluded")));
+    assert_eq!(part(2, "licenses"), json!([{"expression": "MIT"}]));
+    assert_eq!(part(5, "licenses"), json!([{"license": {"name": "See the file"}}]));
+    let web = "pkg:npm/%40a/web@1.0.0";
+    let test = "pkg:npm/test@3.0.0";
+    let expected = json!([
+        {"ref": "project", "dependsOn": [ui, web, test, "pkg:pypi/some-tool@1.0%2Bcu1"]},
+        {"ref": ui, "dependsOn": ["pkg:cargo/left@2.0.0"]},
+        {"ref": web, "dependsOn": ["pkg:npm/left@2.0.0"]},
+        {"ref": test, "dependsOn": ["pkg:npm/left@2.0.0"]},
+    ]);
+    assert_eq!(sbom["dependencies"], expected);
+
+    // The lists of known holes have nothing about what comes from a repository.
+    assert_eq!(world.sidestack.updates(&facts).unwrap().packages, 5);
+}
+
+#[test]
 fn workflows_and_agents_that_may_do_a_lot_are_listed() {
     let world = World::new();
     let rights = || -> (Option<String>, Vec<String>) {

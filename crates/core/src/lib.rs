@@ -60,11 +60,12 @@ use map::Map;
 pub use project::{Places, Project};
 use review::Review;
 use security::download::Sources;
-use security::packages::{self, Ecosystem, Use};
+use security::packages::{self, Ecosystem, Packages, Use};
 use security::requests::{self, Requests};
 use security::rights::{self, Right};
 use security::secrets::{self, Secrets};
 use security::updates::{self, Updates};
+use security::{licenses, sbom};
 use sessions::Session;
 use todo::{Change, Ticket};
 use trend::Earlier;
@@ -231,6 +232,20 @@ impl Sidestack {
         secrets::revoke(&self.data, mark, is_revoked)
     }
 
+    /// The packages that a project is built from, with their licenses where those are in its folder.
+    pub fn packages(&self, facts: &Facts) -> Result<Packages> {
+        let mut packages = packages::read(facts)?;
+        licenses::add(&facts.project.path, &mut packages);
+        Ok(packages)
+    }
+
+    /// The same as an SBOM in the format CycloneDX, for other programs.
+    pub fn sbom(&self, facts: &Facts) -> Result<String> {
+        let packages = self.packages(facts)?;
+        ensure!(!packages.all.is_empty(), "no lockfile in {} names any packages", facts.project.name);
+        Ok(serde_json::to_string_pretty(&sbom::write(&facts.project, &packages, Timestamp::now()))? + "\n")
+    }
+
     /// Updates of a project's packages that close known holes, by the lists that are here. See
     /// [`Sidestack::refresh_lists`].
     pub fn updates(&self, facts: &Facts) -> Result<Updates> {
@@ -259,7 +274,7 @@ impl Sidestack {
         let mut found = Vec::new();
         for project in self.places()?.projects()? {
             let facts = facts::read(project, Vec::new(), Timestamp::now());
-            let named = packages::read(&facts)?.into_iter().filter(|one| one.is_called(package));
+            let named = packages::read(&facts)?.all.into_iter().filter(|one| one.is_called(package));
             found.extend(named.map(|package| (facts.project.clone(), package)));
         }
         Ok(found)

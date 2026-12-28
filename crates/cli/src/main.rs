@@ -5,7 +5,7 @@ mod security;
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use serde_json::json;
 use sidestack_core::{Sidestack, project};
@@ -18,7 +18,7 @@ Usage:
   sidestack show <project> [--json]
   sidestack insights [<list> | <path>]
   sidestack gate [--staged]
-  sidestack security [uses <package>]
+  sidestack security [packages | sbom | uses <package>]
 
   <project> is a name, or group/name when two projects share one.
   --json  print JSON
@@ -43,7 +43,9 @@ Usage:
   belong: in its files, in any commit and in the sessions of its agents. It says what kind
   each one is and where, and never prints it. It also lists the packages with known holes,
   with the version to go to, the most urgent first.
-  uses  list the projects that are built from a package, with each version of it
+  packages  list all packages that the project is built from, with what brings them
+  sbom      print the same as an SBOM, in the format CycloneDX 1.6
+  uses      list the projects that are built from a package, with each version of it
 ";
 
 fn main() -> ExitCode {
@@ -78,10 +80,36 @@ enum Request<'a> {
         /// Whether it is about the next commit.
         staged: bool,
     },
-    Security,
-    Uses {
-        package: &'a str,
-    },
+    Security(Security<'a>),
+}
+
+enum Security<'a> {
+    All,
+    Packages,
+    Sbom,
+    /// The projects with a package.
+    Uses(&'a str),
+}
+
+impl<'a> Security<'a> {
+    fn parse(words: &[&'a str]) -> Option<Security<'a>> {
+        match *words {
+            [] => Some(Security::All),
+            ["packages"] => Some(Security::Packages),
+            ["sbom"] => Some(Security::Sbom),
+            ["uses", package] => Some(Security::Uses(package)),
+            _ => None,
+        }
+    }
+
+    fn run(self, sidestack: &Sidestack, style: &render::Style) -> Result<String> {
+        match self {
+            Security::All => security::run(sidestack, &insights::here()?, style),
+            Security::Packages => security::packages(sidestack, &insights::here()?),
+            Security::Sbom => security::sbom(sidestack, &insights::here()?),
+            Security::Uses(package) => security::uses(sidestack, package),
+        }
+    }
 }
 
 /// `None` when it is how to use the command.
@@ -97,8 +125,10 @@ fn parse(args: &[String]) -> Result<Option<Request<'_>>> {
         ["show", name] => (Request::Show { name, json }, &["--json"]),
         ["insights", ref what @ ..] if what.len() < 2 => (Request::Insights(what.first().copied()), &[]),
         ["gate"] => (Request::Gate { staged: flags.contains(&"--staged") }, &["--staged"]),
-        ["security"] => (Request::Security, &[]),
-        ["security", "uses", package] => (Request::Uses { package }, &[]),
+        ["security", ref what @ ..] => {
+            let what = Security::parse(what).with_context(|| format!("unknown command\n\n{USAGE}"))?;
+            (Request::Security(what), &[])
+        }
         [] => return Ok(None),
         _ => bail!("unknown command\n\n{USAGE}"),
     };
@@ -121,8 +151,7 @@ fn run(args: &[String]) -> Result<String> {
     match request {
         Request::Insights(what) => insights::run(&sidestack, what, &style),
         Request::Gate { .. } => insights::gate(&sidestack),
-        Request::Security => security::run(&sidestack, &insights::here()?, &style),
-        Request::Uses { package } => security::uses(&sidestack, package),
+        Request::Security(what) => what.run(&sidestack, &style),
         Request::List { json } => {
             let all = sidestack.scan()?;
             if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) }

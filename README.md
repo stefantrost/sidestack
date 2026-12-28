@@ -217,6 +217,12 @@ For this, Sidestack downloads public lists once you allow it: [OSV](https://osv.
 npm, 39 for Python, 13 for Go, 4 for Rust and 5 for the other two, and later what has changed, once a day at most. It tells which
 languages your projects are in, but none of your packages. A switch in the settings turns it off.
 
+**All packages** shows what the project is built from: the packages it asks for, with their licenses and how many others each one brings
+along. A click shows those, and **Show all** lists every package with what it comes with. Licenses are only known for npm and Python, as
+those of Rust and Go aren't in the project's folder.
+
+**Save as SBOM…** writes the same list for other programs, in the format [CycloneDX](https://cyclonedx.org) 1.6.
+
 **Requests by what runs before them** make the one stand out that skips a check the others have. Sidestack finds functions around a
 handler in Go, handlers before it in Express, and decorators and `Depends` in Python. It names them with what they say about themselves,
 but doesn't judge: whether one checks the login is for you to see.
@@ -229,7 +235,8 @@ that attackers are known to use. For that, a project is searched when you select
 
 **Find a package** tells which of your projects are built from one, for when it turns out to be an attack.
 
-`sidestack security` prints the same for agents, and `sidestack security uses axios` finds a package.
+`sidestack security` prints the same for agents. `sidestack security packages` lists all packages, `sidestack security sbom > app.cdx.json`
+writes the SBOM, and `sidestack security uses axios` finds a package.
 
 ## Settings
 

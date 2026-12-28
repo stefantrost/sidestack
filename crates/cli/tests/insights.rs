@@ -105,6 +105,13 @@ fn secrets_are_named_by_kind_and_place_but_never_printed() {
     assert_eq!(uses("django"), "code/other has django 5.2.8 (Python) in requirements.txt\n");
     assert_eq!(uses("flask"), "No lockfile of your projects names flask.\n");
     assert!(!out.contains("REQUESTS"), "{out}");
+    let packages = "1 Python package.\nTheir licenses aren't in the project's folder.\n\ndjango 5.2.8 (Python), asked for in \
+                    requirements.txt\n";
+    assert_eq!(run(home, "code/other", &["security", "packages"]).unwrap(), packages);
+    let sbom = run(home, "code/other", &["security", "sbom"]).unwrap();
+    let sbom: serde_json::Value = serde_json::from_str(&sbom).unwrap();
+    assert_eq!(sbom["components"][0]["purl"], "pkg:pypi/django@5.2.8");
+    assert!(run(home, "code/other", &["security", "nothing"]).unwrap_err().contains("unknown command"));
 
     let shop = "@app.get('/orders')\ndef show(): ...\n\n@app.post('/orders')\n@signed_in\ndef create(): ...\n\n# Lets only \
                 users in.\ndef signed_in(f): ...\n";

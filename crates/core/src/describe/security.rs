@@ -1,8 +1,12 @@
 //! What the parts of the Security tab come to, in a sentence, and their places in words.
 
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
 use super::insights::{date, day, files, number};
 use super::{Sign, Topic, count, list};
-use crate::security::packages::{Ecosystem, GO_ITSELF, Package};
+use crate::security::lockfiles::GO_ITSELF;
+use crate::security::packages::{Ecosystem, Package, Packages};
 use crate::security::requests::{Before, Group, Requests};
 use crate::security::rights::{Reach, Right, What};
 use crate::security::secrets::{Leak, Open, Place, Searched, Secrets, Why};
@@ -211,6 +215,108 @@ pub fn urgent(secrets: &Secrets, updates: Option<&Updates>) -> Option<Sign> {
     let words: Vec<String> = words.collect();
     let count = secrets.leaks.len() + attacks + exploited;
     (count > 0).then(|| Sign { about: Topic::Security, count, words: words.join("\n") })
+}
+
+/// How many packages there are, and how many of them the project asks for.
+pub fn packages(read: &Packages) -> String {
+    let of = |ecosystem: Ecosystem| read.all.iter().filter(|package| package.ecosystem == ecosystem).count();
+    let kinds = Ecosystem::ALL.map(|ecosystem| (of(ecosystem), ecosystem.label()));
+    let kinds: Vec<(usize, &str)> = kinds.into_iter().filter(|(n, _)| *n > 0).collect();
+    let all = match kinds[..] {
+        [] => return "No lockfile here names the packages that the project is built from.".into(),
+        [(1, kind)] => return format!("1 {kind} package."),
+        [(n, kind)] => format!("{} {kind} packages.", number(n)),
+        _ => {
+            let kinds: Vec<String> = kinds.iter().map(|(n, kind)| format!("{} {kind}", number(*n))).collect();
+            format!("{} packages: {}.", number(read.all.len()), list(&kinds))
+        }
+    };
+    let asked = match read.all.iter().filter(|package| package.is_asked).count() {
+        0 => "",
+        n if n == read.all.len() => " The project itself asks for all of them.",
+        1 => " The project itself asks for 1 of them, and that one brings the others.",
+        n => &format!(" The project itself asks for {} of them, and those bring the others.", number(n)),
+    };
+    let dev = match read.all.iter().filter(|package| package.is_dev).count() {
+        0 => String::new(),
+        n => format!(" {} only there for development.", are(n)),
+    };
+    format!("{all}{asked}{dev}")
+}
+
+fn are(n: usize) -> String {
+    if n == 1 { "1 is".into() } else { format!("{} are", number(n)) }
+}
+
+/// How many packages have which license, the most common first. Says why when none is known.
+pub fn licenses(read: &Packages) -> String {
+    /// More aren't named one by one.
+    const MOST: usize = 6;
+    let mut licenses: BTreeMap<&str, usize> = BTreeMap::new();
+    for license in read.all.iter().filter_map(|package| package.license.as_deref()) {
+        *licenses.entry(license).or_default() += 1;
+    }
+    if licenses.is_empty() {
+        return "Their licenses aren't in the project's folder.".into();
+    }
+    let known: usize = licenses.values().sum();
+    let mut licenses: Vec<(&str, usize)> = licenses.into_iter().collect();
+    licenses.sort_by_key(|(_, n)| Reverse(*n));
+    let others: usize = licenses.iter().skip(MOST).map(|(_, n)| n).sum();
+    let mut words: Vec<String> =
+        licenses.iter().take(MOST).map(|(name, n)| format!("{} {name}", number(*n))).collect();
+    words.extend((others > 0).then(|| count(others, "other")));
+    words.extend((known < read.all.len()).then(|| format!("{} not known", number(read.all.len() - known))));
+    format!("Licenses: {}.", words.join(", "))
+}
+
+/// What the lockfiles don't tell. Begins with a space.
+pub fn unknown(read: &Packages) -> &'static str {
+    let is_module = |package: &Package| package.ecosystem == Ecosystem::Go && package.name != GO_ITSELF;
+    match read.all.iter().any(is_module) {
+        true => " For Go, that isn't known: go.mod doesn't tell which module needs which.",
+        false => "",
+    }
+}
+
+/// A package as people call it.
+pub fn package(package: &Package) -> String {
+    let name = if package.name == GO_ITSELF { "Go" } else { &package.name };
+    clean(&format!("{name} {}", package.version))
+}
+
+/// What is worth knowing about a package: its license, where it is from if that is unusual, and what brings it.
+pub fn about_package(read: &Packages, at: usize) -> String {
+    /// More aren't named.
+    const MOST: usize = 3;
+    let (package, brought_by) = (&read.all[at], &read.brought_by[at]);
+    let license = package.license.clone();
+    let from = package.from.as_ref().map(|from| format!("from {}", place_of(from)));
+    let mut names: Vec<String> = brought_by.iter().take(MOST).map(|at| read.all[*at].name.clone()).collect();
+    names.extend((brought_by.len() > MOST).then(|| format!("{} more", brought_by.len() - MOST)));
+    let by = (!package.is_asked && !names.is_empty()).then(|| format!("comes with {}", list(&names)));
+    clean(&[license, from, by].into_iter().flatten().collect::<Vec<_>>().join(", "))
+}
+
+/// The address of a repository without what only programs need.
+fn place_of(from: &str) -> &str {
+    let from = from.split(['?', '#']).next().unwrap_or(from);
+    from.split_once("://").map_or(from, |(_, place)| place)
+}
+
+/// Where one can read about a package.
+pub fn package_page(package: &Package) -> String {
+    let Package { ecosystem, name, version, from, .. } = package;
+    if let Some(from) = from {
+        return format!("https://{}", place_of(from).trim_start_matches("git@"));
+    }
+    match ecosystem {
+        Ecosystem::Rust => format!("https://crates.io/crates/{name}/{version}"),
+        Ecosystem::Npm => format!("https://www.npmjs.com/package/{name}/v/{version}"),
+        Ecosystem::Python => format!("https://pypi.org/project/{name}/{version}/"),
+        Ecosystem::Go if name == GO_ITSELF => "https://go.dev/doc/devel/release".into(),
+        Ecosystem::Go => format!("https://pkg.go.dev/{name}@v{version}"),
+    }
 }
 
 /// What the updates come to, what can't wait first. Says nothing about lists that aren't there.

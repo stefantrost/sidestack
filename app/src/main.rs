@@ -1335,6 +1335,59 @@ mod tests {
     }
 
     #[test]
+    fn all_packages_are_listed_and_saved_as_an_sbom() {
+        let mut window = Window::open(REPLY, RECORD);
+        let home = window.home.path().to_owned();
+        let names: Vec<String> = (10..52).map(|n| format!("a{n}")).collect();
+        let needs =
+            |names: &[String]| -> Value { names.iter().map(|name| (name.clone(), json!("1"))).collect() };
+        let mut packages = json!({"": {"dependencies": needs(&names[..32])}});
+        for name in &names {
+            packages[format!("node_modules/{name}")] = json!({"version": "1.0.0", "license": "MIT"});
+        }
+        packages["node_modules/a10"]["dependencies"] = needs(&names[32..]);
+        let lock = json!({ "packages": packages }).to_string();
+        fs::write(home.join("Projects/playground/alpha/package-lock.json"), lock).unwrap();
+        window.rt.state.scan();
+        window.click("playground/alpha");
+        window.click("tab-security");
+        let line = |name: &str| format!("package-npm-{name}-1.0.0");
+        window.wait("the packages", |w| w.rt.find("all-packages").is_some());
+        assert!(
+            window.shows(
+                "42 npm packages. The project itself asks for 32 of them, and those bring the others."
+            )
+        );
+        assert!(
+            window.shows("Licenses: 42 MIT.") && window.shows("brings 10") && window.shows("Show all 42")
+        );
+        assert!(window.rt.find(&line("a39")).is_some() && window.rt.find(&line("a40")).is_none());
+        window.scroll_and_click("all-packages");
+        assert!(window.rt.find(&line("a51")).is_some() && window.shows("MIT, comes with a10"));
+
+        // Where to read about one, and what it brings.
+        window.scroll_and_click(&line("a10"));
+        assert!(window.shows("www.npmjs.com/package/a10/v/1.0.0"));
+        assert!(window.rt.find("package-npm-a10-1.0.0-10").is_some());
+        assert!(window.rt.find("package-npm-a10-1.0.0-11").is_none());
+
+        window.scroll_and_click("save-sbom");
+        window.rt.resolve_file_dialog(None).unwrap();
+        window.settle();
+        assert!(window.rt.find("sbom-saved").is_none());
+        window.scroll_and_click("save-sbom");
+        let file = home.join("alpha.cdx.json");
+        window.rt.resolve_file_dialog(Some(file.clone())).unwrap();
+        window.wait("the file", |w| w.rt.find("sbom-saved").is_some());
+        assert!(window.shows("Saved as ~/alpha.cdx.json."));
+        let sbom: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(sbom["components"].as_array().unwrap().len(), 42);
+        window.scroll_and_click("save-sbom");
+        window.rt.resolve_file_dialog(Some(home.join("none/alpha.json"))).unwrap();
+        window.wait("the problem", |w| w.rt.find("sbom-problem").is_some());
+    }
+
+    #[test]
     fn lists_of_known_holes_are_downloaded_once_the_user_says_so() {
         let mut window = Window::open(REPLY, RECORD);
         let alpha = window.home.path().join("Projects/playground/alpha");

@@ -155,6 +155,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [x] Security: group requests by what runs before them
 - [x] Security: loose ends
       Workflows on GitHub without set permissions, agents that may do too much, and an icon in the top bar for what can't wait.
+- [x] Security: an overview of all packages, and an SBOM
 - [ ] Give the field in the Map tab its keys while the terminal is beside it
       `map-search` in `app/src/map/start.rs` isn't in `keys_are_taken` in `app/src/state/terminal.rs`, so the terminal should get what is typed
       there. Read in the code on 2026-12-28, not tried. The field in the Security tab has it.

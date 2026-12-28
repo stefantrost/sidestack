@@ -12,7 +12,8 @@ use ureq::Agent;
 use zip::ZipArchive;
 
 use super::lists::{Known, Span};
-use super::packages::{Ecosystem, python_name};
+use super::lockfiles::python_name;
+use super::packages::Ecosystem;
 use super::versions::Version;
 use crate::parallel;
 

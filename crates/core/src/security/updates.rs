@@ -102,7 +102,9 @@ impl Updates {
 
 /// Uses the lists as they are in the data folder.
 pub(crate) fn read(data: &Path, facts: &Facts) -> Result<Updates> {
-    let packages = packages::read(facts)?;
+    // The lists only have what is where most packages are.
+    let mut packages = packages::read(facts)?.all;
+    packages.retain(|package| package.from.is_none());
     let ecosystems: BTreeSet<Ecosystem> = packages.iter().map(|package| package.ecosystem).collect();
     let ecosystems: Vec<Ecosystem> = ecosystems.into_iter().collect();
     let mut updates = Updates { packages: packages.len(), ecosystems, ..Updates::default() };

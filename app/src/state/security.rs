@@ -1,6 +1,7 @@
 //! The Security tab: what was found, and what the user is done with.
 
 use std::collections::HashSet;
+use std::fs;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -10,7 +11,7 @@ use serde_json::json;
 use sidestack_core::describe::Sign;
 use sidestack_core::describe::security::urgent;
 use sidestack_core::git::Commit;
-use sidestack_core::security::packages::{Ecosystem, Use};
+use sidestack_core::security::packages::{Ecosystem, Packages, Use};
 use sidestack_core::security::requests::Requests;
 use sidestack_core::security::rights::Right;
 use sidestack_core::security::secrets::Secrets;
@@ -38,6 +39,11 @@ pub struct SecurityPage {
     /// Lines whose list was opened, or closed if it is open at first. By their keys.
     pub open: HashSet<String>,
     pub shows_all_updates: bool,
+    /// All that the project is built from.
+    pub packages: Option<Result<Packages, String>>,
+    pub shows_all_packages: bool,
+    /// Where the list of them was saved, or why it can't be.
+    pub saved: Option<Result<String, String>>,
     /// The name of a package to look for in all projects.
     pub search: TextEdit,
     /// Whether that field has the focus.
@@ -53,6 +59,9 @@ pub enum Finding {
     Updates(u32, Result<Updates>),
     Requests(u32, Result<Requests>),
     Rights(u32, Result<Vec<Right>>),
+    Packages(u32, Result<Packages>),
+    /// Where the SBOM was saved.
+    Saved(Result<String>),
     /// Whether the lists of known holes were downloaded.
     Lists(Result<()>),
     /// The projects that are built from a package, by its name.
@@ -77,9 +86,12 @@ impl App {
             return;
         };
         let request = self.requests;
-        let (other, code) = (sidestack.clone(), facts.clone());
-        self.find("read the requests", move || Finding::Requests(request, other.requests(&code)));
-        self.find("read the workflows", move || Finding::Rights(request, sidestack.rights(&facts)));
+        let with = || (sidestack.clone(), facts.clone());
+        let (core, facts_here) = with();
+        self.find("read the requests", move || Finding::Requests(request, core.requests(&facts_here)));
+        let (core, facts_here) = with();
+        self.find("read the workflows", move || Finding::Rights(request, core.rights(&facts_here)));
+        self.find("read the packages", move || Finding::Packages(request, sidestack.packages(&facts)));
     }
 
     /// The part of it that can't wait at times.
@@ -138,8 +150,9 @@ impl App {
             Finding::Secrets(request, _)
             | Finding::Updates(request, _)
             | Finding::Requests(request, _)
-            | Finding::Rights(request, _) => Some(*request),
-            Finding::Lists(_) | Finding::Uses(..) => None,
+            | Finding::Rights(request, _)
+            | Finding::Packages(request, _) => Some(*request),
+            Finding::Lists(_) | Finding::Uses(..) | Finding::Saved(_) => None,
         };
         let is_awaited = |page: &&mut SecurityPage| request.is_none_or(|request| page.request == request);
         let page = self.security.as_mut().filter(is_awaited);
@@ -154,6 +167,8 @@ impl App {
             (Finding::Requests(_, read), Some(page)) => page.requests = Some(shown(read)),
             // The other parts say it when the project can't be read.
             (Finding::Rights(_, read), Some(page)) => page.rights = read.unwrap_or_default(),
+            (Finding::Packages(_, read), Some(page)) => page.packages = Some(shown(read)),
+            (Finding::Saved(result), Some(page)) => page.saved = Some(shown(result)),
             (Finding::Uses(package, found), Some(page)) => page.uses = Some((package, shown(found))),
         }
         self.note_alarm();
@@ -207,6 +222,23 @@ impl App {
                 Finding::Uses(package, found)
             });
         }
+    }
+
+    /// Writes the list of all packages to a file that the user has chosen.
+    pub fn save_sbom(&mut self, file: PathBuf) {
+        let (Some(sidestack), Some(facts)) = (self.sidestack.clone(), self.project().cloned()) else {
+            return;
+        };
+        if let Some(page) = &mut self.security {
+            page.saved = None;
+        }
+        self.find("save the SBOM", move || {
+            let write = || {
+                fs::write(&file, sidestack.sbom(&facts)?)?;
+                Ok(sidestack.shorten(&file))
+            };
+            Finding::Saved(write())
+        });
     }
 
     /// Takes a secret off the list because the user has revoked it, or puts it back.

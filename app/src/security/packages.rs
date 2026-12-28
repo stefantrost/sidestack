@@ -120,7 +120,7 @@ fn update(update: &Update, key: &str, k: &Kit) -> Entry {
 }
 
 /// How long the bar behind something is, and its color.
-fn weight(urgency: Urgency, k: &Kit) -> (f32, Color) {
+pub fn weight(urgency: Urgency, k: &Kit) -> (f32, Color) {
     match urgency {
         Urgency::Malicious | Urgency::Exploited => (1.0, k.c.danger.icon),
         Urgency::Rated(likelihood) => {

@@ -716,3 +716,18 @@ Not chosen: asking an LLM whether a check is one. What Sidestack says about a pr
   has for all projects aren't read: they are outside of the folders that Sidestack may open.
 
 Not looked at: actions that aren't pinned to a commit, and MCP servers. Both would be on the list in nearly every project that has them.
+
+## 72. An overview of all packages, and an SBOM (user asked, 2026-12-28)
+Decision 69 left out the SBOM, because a search in all projects seemed to do. The user had asked for it three times and wants to see what
+a project is built from, not only what has a hole.
+
+- The Security tab lists the packages that the project itself asks for, with how many each one brings along. A click shows those, and a
+  button all of them, with what they come with. In a flat list, 250 names say little.
+- Packages from a repository are on the list, too. The lists of known holes have nothing about them, so the part about updates still
+  leaves them out.
+- “Save as SBOM…” and `sidestack security sbom` write CycloneDX 1.6. `npm sbom` and `uv export` write that format, too, and it is made
+  for security, where SPDX comes from licenses. One format is enough until somebody needs the other.
+- All of it is read from the lockfiles, without running `cargo`, `npm` or `uv`: those can download things, and not everybody has them.
+- Licenses are only known for npm and Python, where they are in the lockfile or the project's folder. Those of Rust and Go are in
+  folders of the user, such as `~/.cargo`, and Sidestack only opens the folders that the user has chosen.
+- `go.mod` doesn't tell which module needs which, so neither do the list and the SBOM.

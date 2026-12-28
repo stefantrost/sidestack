@@ -34,6 +34,34 @@ pub fn run(sidestack: &Sidestack, here: &Path, style: &Style) -> Result<String> 
     Ok(out)
 }
 
+/// All packages of the project that the folder `here` is in, those that it asks for first.
+pub fn packages(sidestack: &Sidestack, here: &Path) -> Result<String> {
+    let read = sidestack.packages(&sidestack.facts_with_sessions_at(here)?)?;
+    let mut order: Vec<usize> = (0..read.all.len()).collect();
+    order.sort_by_key(|at| !read.all[*at].is_asked);
+    let mut out = words::packages(&read) + "\n";
+    if !read.all.is_empty() {
+        out += &format!("{}{}\n\n", words::licenses(&read), words::unknown(&read));
+    }
+    for at in order {
+        let package = &read.all[at];
+        let asked = if package.is_asked { "asked for in" } else { "in" };
+        let about = [
+            format!("{} ({})", words::package(package), package.ecosystem.label()),
+            words::about_package(&read, at),
+            format!("{asked} {}", words::named_in(package)),
+        ];
+        let about: Vec<String> = about.into_iter().filter(|words| !words.is_empty()).collect();
+        out += &(about.join(", ") + "\n");
+    }
+    Ok(out)
+}
+
+/// The same for other programs.
+pub fn sbom(sidestack: &Sidestack, here: &Path) -> Result<String> {
+    sidestack.sbom(&sidestack.facts_with_sessions_at(here)?)
+}
+
 /// Which projects are built from a package.
 pub fn uses(sidestack: &Sidestack, package: &str) -> Result<String> {
     let found = sidestack.uses(package)?;
