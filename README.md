@@ -33,6 +33,7 @@ The command shows the most important in a terminal:
     sidestack list          # all projects, most recently active first
     sidestack show my-app   # one project: its state, latest commits and sessions, and plans
     sidestack insights      # where the code of the project in this folder needs work
+    sidestack security      # which keys and tokens of that project leaked
 
 In the window, ⌘R reads your projects again. It also does that when you switch back to it, and within seconds of a new commit
 or changed files in the project on screen.
@@ -188,6 +189,22 @@ that were started elsewhere. For those, and for agents you start yourself, add r
 They are also told two things that don't need a ticket: to begin the subject of each commit that fixes a bug with `fix:`, and to
 ask `sidestack insights` when you want something cleaned up. "Past bug fixes" in the Insights tab counts those commits, besides
 words such as "fix" and "bug".
+
+## Security
+
+The Security tab (⇧⌘S) lists keys and tokens that are where they don't belong:
+
+- **In files** that are committed or could be. What git ignores is left out, as that is where secrets belong
+- **In commits**, on all branches and in the stash. It says whether the commit was pushed
+- **In sessions** of coding agents, which keep all that a command printed. One-off runs by scripts aren't searched
+
+Make a new one where the key comes from and revoke the old one there. Then click **Revoked** to take it off the list. A comment with
+“not a secret” on the same line, or the one above, does that for a made-up one. In the settings that agents have in a project,
+such as `.claude/settings.local.json`, passwords are found, too. Anywhere else, they can't be told from other text.
+
+Below are files such as `.env` with secret values that git doesn't ignore.
+
+A secret is never shown or stored, and nothing leaves your computer. `sidestack security` prints the same list for agents.
 
 ## Settings
 

@@ -21,7 +21,7 @@ pub fn items(offers: &Offers) -> Vec<MenuItem<App>> {
     [settings].into_iter().chain(view_items(offers)).chain(project_items(offers)).collect()
 }
 
-fn view_items(offers: &Offers) -> [MenuItem<App>; 4] {
+fn view_items(offers: &Offers) -> [MenuItem<App>; 5] {
     let refresh = with_key(MenuItem::new("Refresh", |s: &mut App, _| s.scan()).menu(VIEW), "mod+r");
     let split = MenuItem::new("Show or Hide Terminal", |s: &mut App, _| s.toggle_split(s.split.side));
     let split = with_key(split.menu(VIEW), "mod+j");
@@ -29,7 +29,9 @@ fn view_items(offers: &Offers) -> [MenuItem<App>; 4] {
     let insights = insights.menu(VIEW).enabled(offers.has_code);
     let map = opening("map", "Code Map", "mod+shift+m", |s| s.show_tab(Tab::Map));
     let map = map.menu(VIEW).enabled(offers.has_code);
-    [refresh, split, insights, map]
+    let security = opening("security", "Security", "mod+shift+s", |s| s.show_tab(Tab::Security));
+    let security = security.menu(VIEW).enabled(offers.has_code);
+    [refresh, split, insights, map, security]
 }
 
 fn project_items(offers: &Offers) -> [MenuItem<App>; 6] {

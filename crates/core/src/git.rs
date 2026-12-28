@@ -47,7 +47,7 @@ pub struct Git {
     pub merged: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Commit {
     pub hash: String,
     pub time: Timestamp,
@@ -425,6 +425,58 @@ impl Diff {
             self.removed.push(line.into());
         }
     }
+}
+
+/// Calls `take` with each commit on any branch, the newest first, and what it added: its message with an empty path,
+/// then the new lines of each file, which can come in several pieces. Returns how many commits there are.
+pub fn each_addition(dir: &Path, mut take: impl FnMut(&Commit, &str, &str)) -> Result<usize> {
+    let what = ["log", "--all", "--patch", "--unified=0", "--no-renames", "--no-diff-merges", "--no-color"];
+    let how = ["--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
+    let log = run(dir, &[&what[..], &how, &["--format=%x1e%h%x1f%ct%x1f%at%x1f%s%x00%b%x00"]].concat())?;
+    let mut count = 0;
+    for part in log.trim_start_matches('\u{1e}').split("\n\u{1e}").filter(|part| !part.is_empty()) {
+        let mut parts = part.splitn(3, '\0');
+        let commit = Commit::parse(parts.next().unwrap_or_default())?;
+        take(&commit, "", &format!("{}\n{}", commit.subject, parts.next().unwrap_or_default()));
+        for (path, text) in additions(parts.next().unwrap_or_default()) {
+            take(&commit, path, &text);
+        }
+        count += 1;
+    }
+    Ok(count)
+}
+
+/// The new lines in a patch, those that follow each other in one piece, with the path of their file.
+fn additions(patch: &str) -> Vec<(&str, String)> {
+    let (mut all, mut path, mut is_head): (Vec<(&str, String)>, _, _) = (Vec::new(), "", true);
+    for line in patch.lines() {
+        if line.starts_with("diff --git ") {
+            is_head = true;
+        } else if line.starts_with("@@ ") {
+            is_head = false;
+            all.push((path, String::new()));
+        } else if let Some(name) = line.strip_prefix("+++ ").filter(|_| is_head) {
+            // Quoted when it has unusual characters, and with a tab behind it when it has spaces.
+            path = name.trim_end_matches('\t').trim_matches('"').trim_start_matches("b/");
+        } else if let Some((added, (_, text))) =
+            line.strip_prefix('+').filter(|_| !is_head).zip(all.last_mut())
+        {
+            text.push_str(added);
+            text.push('\n');
+        }
+    }
+    all
+}
+
+/// Whether a remote has a commit, as of the last fetch.
+pub fn is_pushed(dir: &Path, hash: &str) -> Result<bool> {
+    let ask = ["for-each-ref", "--count=1", "--format=%(refname)", "--contains", hash, "refs/remotes"];
+    Ok(!run(dir, &ask)?.trim().is_empty())
+}
+
+/// Whether git has a file at `path`, committed or staged.
+pub fn is_tracked(dir: &Path, path: &str) -> Result<bool> {
+    Ok(!run(dir, &["ls-files", "-z", "--", &format!(":(literal){path}")])?.is_empty())
 }
 
 /// When each of `files` was last committed, for those that were since `time`.

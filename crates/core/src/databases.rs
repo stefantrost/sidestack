@@ -125,6 +125,21 @@ impl Database {
         Ok(messages)
     }
 
+    /// All that is kept of a session, also what its tools printed, in no particular form.
+    pub fn everything(&self, id: &str) -> Result<Vec<String>> {
+        let query = match self.tool {
+            Tool::Opencode => {
+                "SELECT data FROM session_message WHERE session_id = ?1
+                 UNION ALL SELECT p.data FROM session_part p JOIN session_message m ON m.id = p.message_id
+                 WHERE m.session_id = ?1"
+            }
+            _ => "SELECT coalesce(content, '') FROM messages WHERE session_id = ?1",
+        };
+        let mut statement = self.connection.prepare(query)?;
+        let all = statement.query_map([id], |row| row.get(0))?.collect::<Result<_, _>>()?;
+        Ok(all)
+    }
+
     /// What the session used last in `cwd` is doing, and since when. opencode only.
     pub fn state(&self, cwd: &Path) -> Result<Option<(State, Option<Timestamp>)>> {
         let which = "directory = ?1 AND parent_id IS NULL ORDER BY time_updated DESC LIMIT 1";

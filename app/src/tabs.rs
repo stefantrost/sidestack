@@ -9,7 +9,7 @@ use sidestack_core::{Facts, Status};
 
 use crate::state::{App, Tab};
 use crate::view::{button, document, paragraph, section, small};
-use crate::{details, history, insights, map, settings, tickets};
+use crate::{details, history, insights, map, security, settings, tickets};
 
 /// `None` when there is only one.
 pub fn bar(s: &App, facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
@@ -46,20 +46,24 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
             Some((details, session)) => details::page(s, facts, session, details, k),
             None => history::page(s, facts, k),
         },
-        Tab::Plan => {
-            let plans = facts.plans.iter().map(|p| plan(p, s, k).key(p.path.clone()));
-            let frozen = facts.plans.iter().any(|p| p.frozen && !p.path.contains('/'));
-            let tickets = (!frozen).then(|| tickets::view(s, facts, k).key("ticket-view"));
-            col().gap(36.0).children(tickets).children(plans)
-        }
+        Tab::Plan => plans(s, facts, k),
         Tab::Insights => insights::page(s, k),
         Tab::Map => map::page(s, k),
+        Tab::Security => security::page(s, k),
         Tab::Doc(path) => {
             let doc = facts.docs.iter().find(|doc| doc.path == *path);
             col().children(doc.map(|doc| document(&doc.text, path, k).key("doc")))
         }
         Tab::Terminal => col(),
     }
+}
+
+/// The tickets, unless the project's own plan is frozen, and what is left of each plan.
+fn plans(s: &App, facts: &Facts, k: &Kit) -> El {
+    let plans = facts.plans.iter().map(|p| plan(p, s, k).key(p.path.clone()));
+    let frozen = facts.plans.iter().any(|p| p.frozen && !p.path.contains('/'));
+    let tickets = (!frozen).then(|| tickets::view(s, facts, k).key("ticket-view"));
+    col().gap(36.0).children(tickets).children(plans)
 }
 
 /// Says that there is no README, with the way to get one.

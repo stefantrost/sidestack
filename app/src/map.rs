@@ -35,7 +35,7 @@ const TIP: f32 = 5.0;
 
 pub fn page(s: &App, k: &Kit) -> El {
     let Some(code) = &s.insights else { return col() };
-    reading(&code.map.read, k, |map| all(code, map, k))
+    reading(&code.map.read, "the code", k, |map| all(code, map, k))
 }
 
 fn all(code: &InsightsPage, map: &Map, k: &Kit) -> El {

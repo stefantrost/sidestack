@@ -17,7 +17,7 @@ use sidestack_core::scope::{COGNITIVE, COMPLEXITIES, LENGTHS, class};
 use sidestack_core::trend::Measure;
 use sidestack_core::{Facts, Sidestack, text};
 
-use crate::render::{Style, heading};
+use crate::render::{Part, Style, heading, list_lines, list_most};
 
 /// Lines of each list before one asks for it, and places of a copy.
 const FIRST: usize = 5;
@@ -40,13 +40,6 @@ const PARTS: [&str; 16] = [
     "coupling",
     "focus",
 ];
-
-struct Part {
-    name: &'static str,
-    conclusion: String,
-    /// The worst first.
-    lines: Vec<String>,
-}
 
 /// `what` is one of [`PARTS`], a file or a project's folder. Without it, the project is that of the current
 /// folder.
@@ -72,7 +65,7 @@ pub fn run(sidestack: &Sidestack, what: Option<&str>, style: &Style) -> Result<S
     }
 }
 
-fn here() -> Result<PathBuf> {
+pub fn here() -> Result<PathBuf> {
     std::env::current_dir().context("can't tell the current folder")
 }
 
@@ -126,7 +119,7 @@ fn refused(gate: &Gate, conclusion: String) -> String {
     }
     let mut out = String::new();
     for (conclusion, places) in failed {
-        list(&mut out, &conclusion, places.iter().take(MOST));
+        list_lines(&mut out, &conclusion, places.iter().take(MOST));
         if places.len() > MOST {
             let _ = writeln!(out, "{} more.", number(places.len() - MOST));
         }
@@ -183,22 +176,6 @@ fn missing(name: Option<&str>, modules: Option<String>, history: Option<String>)
         Some("pairs") => vec![modules.or(history).unwrap_or_else(same)],
         Some("loops" | "rules" | "links" | "reach") => modules.into_iter().collect(),
         Some(_) => history.into_iter().collect(),
-    }
-}
-
-/// The first lines of a part. If there are more, says how many, and `rest`: where they are.
-fn list_most(out: &mut String, part: &Part, most: usize, rest: &str) {
-    list(out, &part.conclusion, part.lines.iter().take(most));
-    let more = part.lines.len().saturating_sub(most);
-    if more > 0 {
-        let _ = writeln!(out, "{more} more{rest}");
-    }
-}
-
-fn list<'a>(out: &mut String, conclusion: &str, lines: impl IntoIterator<Item = &'a String>) {
-    let _ = writeln!(out, "{}", text::clean(conclusion));
-    for line in lines {
-        let _ = writeln!(out, "- {}", text::clean(line));
     }
 }
 
@@ -306,7 +283,7 @@ fn file(single: &Single, style: &Style) -> String {
     let past = past.as_ref().map(|past| before(&file.path, past)).unwrap_or_default();
     for part in now(single).iter().chain(&past) {
         heading(&mut out, part.name, style);
-        list(&mut out, &part.conclusion, &part.lines);
+        list_lines(&mut out, &part.conclusion, &part.lines);
     }
     out
 }

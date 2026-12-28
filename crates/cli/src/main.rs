@@ -1,5 +1,6 @@
 mod insights;
 mod render;
+mod security;
 
 use std::io::{self, IsTerminal, Write};
 use std::process::ExitCode;
@@ -17,6 +18,7 @@ Usage:
   sidestack show <project> [--json]
   sidestack insights [<list> | <path>]
   sidestack gate [--staged]
+  sidestack security
 
   <project> is a name, or group/name when two projects share one.
   --json  print JSON
@@ -35,6 +37,10 @@ Usage:
   last commit. It names all of those, and is made for checks before a commit.
   --staged  measure what is staged, and fail only for what the next commit makes worse. Git
             asks this way when commits are checked, which is a switch in the app's settings
+
+  security names keys and tokens of the project in this folder that are where they don't
+  belong: in its files, in any commit and in the sessions of its agents. It says what kind
+  each one is and where, and never prints it.
 ";
 
 fn main() -> ExitCode {
@@ -69,6 +75,7 @@ enum Request<'a> {
         /// Whether it is about the next commit.
         staged: bool,
     },
+    Security,
 }
 
 /// `None` when it is how to use the command.
@@ -85,6 +92,7 @@ fn parse(args: &[String]) -> Result<Option<Request<'_>>> {
         ["insights"] => (Request::Insights(None), &[]),
         ["insights", what] => (Request::Insights(Some(what)), &[]),
         ["gate"] => (Request::Gate { staged: flags.contains(&"--staged") }, &["--staged"]),
+        ["security"] => (Request::Security, &[]),
         [] => return Ok(None),
         _ => bail!("unknown command\n\n{USAGE}"),
     };
@@ -107,6 +115,7 @@ fn run(args: &[String]) -> Result<String> {
     match request {
         Request::Insights(what) => insights::run(&sidestack, what, &style),
         Request::Gate { .. } => insights::gate(&sidestack),
+        Request::Security => security::run(&sidestack, &style),
         Request::List { json } => {
             let all = sidestack.scan()?;
             if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) }

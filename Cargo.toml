@@ -24,6 +24,7 @@ regex = "1"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+sha2 = "0.10"
 sidestack-core = { path = "crates/core" }
 tempfile = "3"
 tree-sitter = "0.27"

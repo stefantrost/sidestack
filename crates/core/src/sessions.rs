@@ -330,7 +330,7 @@ fn tidy(mut turns: Vec<Turn>, active: &[Period]) -> Vec<Turn> {
 }
 
 /// Transcripts of subagents, which agents keep in a folder named after the session's own.
-fn helpers(dir: &Path, depth: usize) -> Vec<PathBuf> {
+pub(crate) fn helpers(dir: &Path, depth: usize) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for path in fs::read_dir(dir).into_iter().flatten().flatten().map(|entry| entry.path()) {
         if path.is_dir() && depth > 0 {

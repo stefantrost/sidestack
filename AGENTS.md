@@ -35,7 +35,7 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 
 ## Where things are
 
-- `crates/core`: everything Sidestack knows and does. Wording shared by both front ends is in `describe.rs`.
+- `crates/core`: everything Sidestack knows and does. Wording shared by both front ends is in `describe.rs`. `security/` never shows or stores a secret, and tests make up theirs when they run.
 - `crates/cli`: the `sidestack` command. Libraries that never know about Sidestack: `crates/metrics` measures code, `crates/flows` follows calls.
 - `gate` checks this: `crates/core` must not use `rune` or `rune_kit`, `crates/metrics` must not use `crates/core`, `crates/flows` must not use `crates/core`. New loops fail, too.
 - `app`: the window, built with Rune. `window` joins the pages, which draw what `state/` holds. The state knows no page: `main.rs`

@@ -9,6 +9,7 @@ mod page;
 mod projects;
 mod reminders;
 mod river;
+mod security;
 mod tabs;
 mod terminal;
 mod tickets;
@@ -51,6 +52,7 @@ pub use news::News;
 pub use page::{Details, InsightsPage, can_follow};
 pub use projects::{Naming, NewProject};
 pub use river::{RiverPage, Room, Zoom};
+pub use security::SecurityPage;
 pub use tabs::Tab;
 pub use tickets::Editing;
 
@@ -88,6 +90,8 @@ pub struct App {
     pub details: Option<Details>,
     /// What the project's code tells, since one of those tabs was first opened.
     pub insights: Option<InsightsPage>,
+    /// What was found in the project, since the Security tab was first opened.
+    pub security: Option<SecurityPage>,
     /// How often a session or the code was read.
     requests: u32,
     /// The commit shown in place of the page.
@@ -344,7 +348,7 @@ impl App {
     fn select_first(&mut self) {
         let first = self.projects.iter().flatten().next();
         self.selected = first.map(|f| f.project.key());
-        self.insights = None;
+        (self.insights, self.security) = (None, None);
         self.open_tab(Tab::default());
         self.leave_terminal();
     }
@@ -369,7 +373,7 @@ impl App {
 
     fn leave_page(&mut self) {
         (self.selected, self.ideas_shown) = (None, false);
-        self.insights = None;
+        (self.insights, self.security) = (None, None);
         self.open_tab(Tab::default());
         self.whole_plans.clear();
         self.planning = Planning::default();

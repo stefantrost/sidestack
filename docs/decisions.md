@@ -637,3 +637,23 @@ programs are in the same kind of picture, before a function is chosen.
   that send some, though most come from elsewhere. The trace of a function does go on.
 - All of it is in view at first, as long as the names have room. Otherwise, it begins at the left in its usual size.
 - Only the whole project has this picture. A package or folder still starts with the list of its functions.
+
+## 67. A tab for security, and first of all for leaked secrets (user asked for a tab, agent proposed what, user agreed, 2026-12-28)
+Each part was tried on real projects before it was proposed. Agents note all that a command prints, also a login token. So their
+sessions are searched like files and commits.
+
+- What is found is told by its form, such as `ghp_` and 36 characters. Passwords have none. Words around them, such as
+  `PGPASSWORD=`, only count in the settings of agents: elsewhere, all 44 places in the projects tried were documentation or tests. In
+  those settings they matter, because Claude Code keeps each command there that was allowed for good, with all that was typed in it.
+  Of 1,122 such files with secrets on GitHub, two well-known programs both missed 215 (Apiiro, 2026).
+- A secret is never shown, printed or stored: only its kind, where it is and since when. What the user has revoked is noted by the
+  first 8 bytes of a SHA-256 sum, which don't lead back to it.
+- “Revoked” is a click, against decision 1, because nothing on this computer tells whether a key still works. Asking the service it is
+  for would send it there. It is asked once for each secret, wherever that is.
+- A comment “not a secret” takes a made-up one off the list, also out of commits and sessions. Other words, such as “example”, don't,
+  as they are beside real ones, too.
+- A file such as `.env` is where secrets belong, so what is in it is no leak. It is listed when git doesn't ignore it.
+- Everything is searched anew each time: at most 1.2 s for a project with 137 MB of transcripts.
+
+Not chosen: gitleaks, betterleaks or TruffleHog, which have to be installed and don't know which transcripts belong to a project. No
+grade for the whole project either, as it doesn't tell what to do.

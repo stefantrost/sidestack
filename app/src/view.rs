@@ -41,13 +41,13 @@ pub fn section(title: &str, content: Vec<El>, k: &Kit) -> El {
     col().w_full().gap(8.0).child(title).children(content)
 }
 
-/// What was read of the code, or a note until it was, or when it can't be.
-pub fn reading<T>(read: &Option<Result<T, String>>, k: &Kit, show: impl FnOnce(&T) -> El) -> El {
+/// What was read of `what`, or a note until it was, or when it can't be.
+pub fn reading<T>(read: &Option<Result<T, String>>, what: &str, k: &Kit, show: impl FnOnce(&T) -> El) -> El {
     match read {
         Some(Ok(read)) => show(read),
-        Some(Err(why)) => paragraph(&format!("Can't read the code: {why}"), k.c.danger.fg, k),
+        Some(Err(why)) => paragraph(&format!("Can't read {what}: {why}"), k.c.danger.fg, k),
         None => {
-            let note = paragraph("Reading the code…", k.c.text_muted, k);
+            let note = paragraph(&format!("Reading {what}…"), k.c.text_muted, k);
             row().items_center().gap(10.0).child(Spinner::new().build(k)).child(note)
         }
     }

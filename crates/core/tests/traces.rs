@@ -19,6 +19,7 @@ use sidestack_core::map::{Map, Scope};
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::review::{Left, Review};
 use sidestack_core::river::{Kind, River};
+use sidestack_core::security::secrets::{Leak, Open, Place, Secrets, Why};
 use sidestack_core::sessions::Session;
 use sidestack_core::tools::Tool;
 use sidestack_core::trend::{Change, Measure};
@@ -115,6 +116,127 @@ fn run_git(dir: &Path, args: &[&str]) {
     let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
     let out = Command::new("git").args(identity).args(args).current_dir(dir).output().unwrap();
     assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+}
+
+/// What looks like a token to everybody, also to the check of this repository. So it is never written out.
+fn token(start: &str, length: usize) -> String {
+    let letters: Vec<char> = ('a'..='z').chain('A'..='Z').chain('0'..='9').collect();
+    let mut seed = start.bytes().map(u64::from).sum::<u64>();
+    let mut next = || {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        letters[(seed >> 33) as usize % letters.len()]
+    };
+    format!("{start}{}", (0..length).map(|_| next()).collect::<String>())
+}
+
+/// The kind of each secret, with where it is.
+fn places(leaks: &[Leak]) -> Vec<(&str, Vec<String>)> {
+    let place = |place: &Place| match place {
+        Place::File { path, line } => format!("{path}:{line}"),
+        Place::Commit { commit, path, is_pushed } => {
+            format!("{path} in {}{}", commit.subject, if *is_pushed { ", pushed" } else { "" })
+        }
+        Place::Session { title, .. } => format!("session {}", title.as_deref().unwrap_or_default()),
+    };
+    leaks.iter().map(|leak| (leak.kind, leak.places.iter().map(place).collect())).collect()
+}
+
+#[test]
+fn secrets_are_found_in_files_commits_and_sessions() {
+    let world = World::new();
+    let app = world.dir.path().join("Projects/personal/app");
+    let write = |path: &str, text: &str| world.write(&format!("Projects/personal/app/{path}"), text);
+    let commit = |subject: &str| {
+        run_git(&app, &["add", "."]);
+        run_git(&app, &["commit", "-qm", subject]);
+    };
+    let read = || -> Secrets { world.sidestack.secrets(&world.facts("personal/app")).unwrap() };
+    let (github, stripe, npm) = (token("ghp_", 36), token("sk_live_", 24), token("npm_", 36));
+    let claude = token("sk-ant-oat01-", 95);
+
+    // Without git, a file for secrets is only noted. What is in it isn't a leak.
+    write(".env", &format!("STRIPE_KEY={stripe}\nPORT=80\n"));
+    write(".env.example", "STRIPE_KEY=your-key-here\n");
+    let secrets = read();
+    assert!(secrets.leaks.is_empty());
+    assert_eq!(secrets.open, [Open { path: ".env".into(), values: 1, why: Why::NoGit }]);
+
+    run_git(&app, &["init", "-qb", "main"]);
+    assert_eq!(read().open[0].why, Why::NotIgnored);
+    write("a b/deploy.sh", &format!("x\nexport TOKEN={github}\n"));
+    write(".gitignore", ".env\nignored.txt\n");
+    write("ignored.txt", &npm);
+    commit("Deploy");
+    write("a b/deploy.sh", "x\n");
+    commit("Take it out");
+    run_git(&app, &["update-ref", "refs/remotes/origin/main", "HEAD~1"]);
+    // One that is only on a branch, twice in the same file.
+    run_git(&app, &["switch", "-qc", "other"]);
+    write("pay.py", &format!("a = '{stripe}'\n"));
+    commit("Pay");
+    write("pay.py", &format!("b = 1\na = '{stripe}'\n"));
+    commit("Pay again");
+    run_git(&app, &["switch", "-q", "main"]);
+    write("now.py", &format!("a = '{npm}'\n"));
+    world.claude(
+        "personal/app",
+        "one",
+        &[
+            json!({"type": "ai-title", "aiTitle": "Log in"}),
+            user("2026-01-01T10:00:00Z", "Log in"),
+            agent("2026-01-01T10:01:00Z", &format!("env:\n{claude}\n")),
+            agent("2026-01-01T10:02:00Z", &format!("{claude} and {npm}")),
+        ],
+    );
+    let secrets = read();
+    let expected = [
+        ("GitHub token", vec!["a b/deploy.sh in Deploy, pushed".to_owned()]),
+        ("Stripe key", vec!["pay.py in Pay".into()]),
+        ("npm token", vec!["now.py:1".into(), "session Log in".into()]),
+        ("Claude login token", vec!["session Log in".into()]),
+    ];
+    assert_eq!(places(&secrets.leaks), expected);
+    assert!(secrets.open.is_empty(), "git ignores it now");
+    assert_eq!((secrets.searched.commits, secrets.searched.sessions), (4, 1));
+    let time = secrets.leaks[3].places[0].time().unwrap();
+    assert_eq!(time.to_string(), "2026-01-01T10:01:00Z", "when it first was there");
+    assert!(!format!("{secrets:?}").contains(&claude[20..40]), "the secret itself stays where it is");
+
+    // What the user has revoked, and what a comment calls harmless, is off the list wherever it is.
+    world.sidestack.revoke(&secrets.leaks[0].mark, true).unwrap();
+    write("now.py", &format!("# Not a secret: made up\na = '{npm}'\n"));
+    let secrets = read();
+    assert_eq!(
+        secrets.leaks.iter().map(|leak| leak.kind).collect::<Vec<_>>(),
+        ["Stripe key", "Claude login token"]
+    );
+    assert_eq!(secrets.revoked.iter().map(|leak| leak.kind).collect::<Vec<_>>(), ["GitHub token"]);
+    let stored = fs::read_to_string(world.dir.path().join("data/revoked.json")).unwrap();
+    assert!(stored.len() < 30 && !stored.contains("ghp"), "{stored}");
+    world.sidestack.revoke(&secrets.revoked[0].mark, false).unwrap();
+    assert_eq!(read().leaks.len(), 3);
+}
+
+#[test]
+fn passwords_are_found_in_what_agents_may_do() {
+    let world = World::new();
+    let app = world.dir.path().join("Projects/personal/app");
+    let write = |path: &str, text: &str| world.write(&format!("Projects/personal/app/{path}"), text);
+    let command = "PGPASSWORD=Hx7rrQ2k psql -h db.dev";
+    write(".claude/settings.local.json", &format!("{{\"allow\": [\n\"Bash({command})\"]}}"));
+    write("run.sh", &format!("{command}\n"));
+    write("subfolder/b.env", "DB_PASSWORD=hunter2222\n");
+    fs::create_dir_all(app.join(".cursor")).unwrap();
+    let elsewhere = world.write("elsewhere.json", &format!("{{\"token\": \"{}\"}}", token("ghp_", 36)));
+    std::os::unix::fs::symlink(elsewhere, app.join(".cursor/mcp.json")).unwrap();
+    let secrets = world.sidestack.secrets(&world.facts("personal/app")).unwrap();
+    assert_eq!(places(&secrets.leaks), [("Password", vec![".claude/settings.local.json:2".to_owned()])]);
+
+    // One that is committed can't be ignored anymore.
+    run_git(&app, &["init", "-qb", "main"]);
+    run_git(&app, &["add", "subfolder"]);
+    let secrets = world.sidestack.secrets(&world.facts("personal/app")).unwrap();
+    assert_eq!(secrets.open, [Open { path: "subfolder/b.env".into(), values: 1, why: Why::Committed }]);
 }
 
 #[test]

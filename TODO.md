@@ -146,6 +146,16 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       `crates/flows/src/flows/programs.rs` knows Go, Rust and Python. The script is named in `index.html`, and the way from there leads
       over values (`import { router }`) and `<Page />`, not over calls.
 
+- [x] Security: a tab with keys and tokens that leaked
+      In files, commits and sessions, and files such as `.env` that git doesn't ignore. Also `sidestack security` for agents. Milestone 15
+      in `docs/roadmap.md`.
+- [ ] Security: have the check of commits refuse new keys and tokens
+- [ ] Security: list the updates that close known holes
+      From the public lists OSV, KEV and EPSS, downloaded for the languages in use. Also `sidestack security uses PACKAGE` for all projects.
+- [ ] Security: group requests by what runs before them
+- [ ] Security: loose ends
+      Workflows on GitHub without set permissions, agents that may do too much, and an icon in the top bar for what can't wait.
+
 ## To try
 
 Only the user can do these.
@@ -155,6 +165,7 @@ Only the user can do these.
 - [ ] The Map tab: can you tell from it what a project is made of? What is missing?
 - [ ] Flows and Trace in the Map tab, best in a project that you haven't touched for a while: do they tell you how it works? Do you use
       the drawing or the list?
+- [ ] The Security tab: does it tell you what to do, up to the click on Revoked? Is anything on it that isn't worth your time?
 - [ ] The top bar: are the icons clear without pointing at them?
 - [ ] The Project menu in the menu bar and its keys: ⌘↩, ⌘E, ⌘T and ⇧⌘R. Also with the window closed, which should come back
 - [ ] The terminal with a real agent for a day, and through an update of Sidestack

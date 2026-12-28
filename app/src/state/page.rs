@@ -11,6 +11,7 @@ use sidestack_core::git::Commit;
 use sidestack_core::insights::Insights;
 use sidestack_core::map::Map;
 use sidestack_core::review::Review;
+use sidestack_core::security::secrets::Secrets;
 use sidestack_core::sessions::Session;
 use sidestack_core::{Facts, docs};
 
@@ -51,6 +52,8 @@ pub enum Answer {
     Code { request: u32, read: Result<Box<Insights>> },
     /// How it is divided, by the number of the request.
     Map { request: u32, read: Result<Box<Map>> },
+    /// Its secrets that are where they don't belong, by the number of the request.
+    Secrets { request: u32, read: Result<Secrets> },
     /// What a commit changed, by its hash.
     Commit { hash: String, shown: Result<Box<commit::Shown>> },
 }
@@ -81,11 +84,12 @@ impl App {
         self.read_code();
     }
 
-    /// Reads what the tab shown is about, if that is the code.
+    /// Reads what the tab shown is about, if that is the code or where secrets are.
     pub(super) fn read_code(&mut self) {
         match self.tab {
             Tab::Insights => self.read_insights(),
             Tab::Map => self.read_map(),
+            Tab::Security => self.read_security(),
             _ => {}
         }
     }
@@ -133,6 +137,7 @@ impl App {
             Answer::Session { request, review } => self.take_review(request, review),
             Answer::Code { request, read } => self.take_insights(request, read),
             Answer::Map { request, read } => self.take_map(request, read),
+            Answer::Secrets { request, read } => self.take_secrets(request, read),
             Answer::Commit { hash, shown } => self.take_commit(&hash, shown),
         }
     }

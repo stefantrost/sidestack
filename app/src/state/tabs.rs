@@ -15,6 +15,8 @@ pub enum Tab {
     Insights,
     /// Pictures of how the code is divided.
     Map,
+    /// Secrets where they don't belong.
+    Security,
     /// Programs running in tmux.
     Terminal,
     /// Another document, by path.
@@ -29,6 +31,7 @@ impl Tab {
             Tab::Plan => "Plan",
             Tab::Insights => "Insights",
             Tab::Map => "Map",
+            Tab::Security => "Security",
             Tab::Terminal => "Terminal",
             Tab::Doc(path) => path,
         }
@@ -41,6 +44,7 @@ impl Tab {
             Tab::Plan => "plan",
             Tab::Insights => "insights",
             Tab::Map => "map",
+            Tab::Security => "security",
             Tab::Terminal => "terminal",
             Tab::Doc(path) => path,
         }
@@ -58,7 +62,7 @@ impl App {
         tabs.extend((facts.status != Status::Gone).then_some(Tab::Plan));
         // Whether there is code is only known once it was read.
         if !matches!(facts.status, Status::Gone | Status::Empty) {
-            tabs.extend([Tab::Insights, Tab::Map]);
+            tabs.extend([Tab::Insights, Tab::Map, Tab::Security]);
         }
         let others = facts.docs.iter().filter(|doc| !doc.is_readme());
         tabs.extend(others.map(|doc| Tab::Doc(doc.path.clone())));

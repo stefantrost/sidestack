@@ -3,6 +3,8 @@
 
 mod architecture;
 
+use std::path::PathBuf;
+
 use jiff::civil::Date;
 use rune::{Color, Cursor, El, LineCap, Path, Shape, canvas_with, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
@@ -34,7 +36,7 @@ const BARS: f32 = 96.0;
 
 pub fn page(s: &App, k: &Kit) -> El {
     let Some(page) = &s.insights else { return col() };
-    reading(&page.read, k, |read| all(page, read, k))
+    reading(&page.read, "the code", k, |read| all(page, read, k))
 }
 
 fn all(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
@@ -422,7 +424,13 @@ fn gap(seconds: i64) -> El {
 }
 
 /// A title, what it comes to, how to read it if there is something to read, and the rest.
-fn part(title: &str, conclusion: &str, about: &str, content: impl IntoIterator<Item = El>, k: &Kit) -> El {
+pub fn part(
+    title: &str,
+    conclusion: &str,
+    about: &str,
+    content: impl IntoIterator<Item = El>,
+    k: &Kit,
+) -> El {
     let words = col().w_full().gap(4.0).child(paragraph(conclusion, k.c.text_base, k));
     let words = words.children((!about.is_empty()).then(|| small(about, k)));
     let content = [words].into_iter().chain(content).collect();
@@ -443,6 +451,9 @@ pub enum Open {
     Way(usize),
     /// A flow or trace from this function on, by its place in the code.
     Start(usize),
+    /// In the History tab, like the next one. By one of its transcripts.
+    Session(PathBuf),
+    Commit(Commit),
 }
 
 impl Open {
@@ -454,6 +465,8 @@ impl Open {
             Open::Places(places) => s.edit_places(places),
             Open::Way(way) => s.change_map(|page| page.follow(*way)),
             Open::Start(function) => s.change_map(|page| page.start_at(*function)),
+            Open::Session(source) => s.open_session(source.clone()),
+            Open::Commit(commit) => s.open_commit(commit.clone()),
         }
     }
 }

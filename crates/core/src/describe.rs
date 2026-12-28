@@ -4,6 +4,7 @@ pub mod architecture;
 pub mod flows;
 pub mod insights;
 pub mod map;
+pub mod security;
 
 use std::borrow::Borrow;
 use std::cmp::Reverse;

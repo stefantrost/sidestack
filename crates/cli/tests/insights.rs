@@ -76,6 +76,26 @@ fn modules(home: &Path, b: &str) {
 }
 
 #[test]
+fn secrets_are_named_by_kind_and_place_but_never_printed() {
+    let home = home();
+    let home = home.path();
+    let security = |folder: &str| run(home, folder, &["security"]).unwrap();
+    let nothing = "code/other\n\nSECRETS\nNothing that looks like a key or token is in 1 file.\n";
+    assert_eq!(security("code/other"), nothing);
+
+    // Never written out, or this repository would have one.
+    let token = format!("ghp_{}", "q7Rk2mXv9TzB4nLw".repeat(3));
+    write(home, "code/other/src/x.py", &format!("a = 1\nb = '{token}'\n"));
+    write(home, "code/other/.env", "API_KEY=abc12345\n");
+    let out = security("code/other/src");
+    assert!(out.contains("SECRETS\n1 secret is where it doesn't belong. Make a new one"), "{out}");
+    assert!(out.contains("\n- GitHub token: src/x.py:2\n") && !out.contains(&token[8..20]), "{out}");
+    let files = "FILES FOR SECRETS\n1 file with secrets could get into a commit.\n- .env, 1 secret value, no git here yet\n";
+    assert!(out.contains(files), "{out}");
+    assert!(run(home, "secret", &["security"]).unwrap_err().contains("in none of the projects"));
+}
+
+#[test]
 fn modules_have_lists_of_their_own() {
     let home = home();
     let home = home.path();

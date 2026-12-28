@@ -60,6 +60,14 @@ impl Facts {
     /// The project's own files, those nearest its top folder first. No links, because they may lead out of
     /// it.
     pub(crate) fn files(&self) -> Result<Vec<PathBuf>> {
+        let mut files = self.all_files()?;
+        files.retain(|path| !path.iter().any(|part| is_noise(&part.to_string_lossy())));
+        Ok(files)
+    }
+
+    /// The same with hidden ones, and with what others wrote or a program made. Without git, folders like that are
+    /// left out.
+    pub(crate) fn all_files(&self) -> Result<Vec<PathBuf>> {
         let dir = &self.project.path;
         let mut files = match self.git {
             Some(_) => git::files(dir)?,
@@ -69,10 +77,7 @@ impl Facts {
                 found
             }
         };
-        files.retain(|path| {
-            !path.iter().any(|part| is_noise(&part.to_string_lossy()))
-                && fs::symlink_metadata(dir.join(path)).is_ok_and(|file| file.is_file())
-        });
+        files.retain(|path| fs::symlink_metadata(dir.join(path)).is_ok_and(|file| file.is_file()));
         files.sort_by_cached_key(|path| (path.iter().count(), path.clone()));
         Ok(files)
     }

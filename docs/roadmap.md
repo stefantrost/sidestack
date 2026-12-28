@@ -44,6 +44,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   haven't seen that yet.
 - Since 2026-12-26, git runs the gate before each commit in the user's projects (decision 60). It is on for the user, too. No agent
   has met it in real work yet: look whether they make the code simpler, or cut it in pieces that say nothing.
+- Since 2026-12-28, a tab Security shows keys and tokens that are where they don't belong (decision 67, milestone 15). The user hasn't
+  seen it yet.
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
   user asked for the map first.
 - Since 2026-12-26, no modules in `app` or `crates/core` need each other anymore (decision 57). Only two in `crates/metrics` do.
@@ -579,6 +581,32 @@ Found out (2026-12-26):
   in the app. It is followed to where it is written now: 29 certain links from the core to `crates/metrics` instead of 2.
   `pub use a::*` isn't followed yet.
 - To render without touching the user's git config, give the app its own `HOME` with a `.config/sidestack/config.json`, too.
+
+## Milestone 15: security
+
+After this, the user knows what in a project could do harm, and what to do about it.
+
+- [x] A tab Security, also in the View menu with ⇧⌘S, and `sidestack security` for agents
+- [x] Keys and tokens in files, commits and sessions. One that was revoked is taken off the list with a click
+- [x] Files such as `.env` that git doesn't ignore
+- [ ] The check of commits refuses new keys and tokens
+- [ ] Updates that close known holes, the ones that are used by attackers first, and a search for a package in all projects
+- [ ] Requests, by what runs before them, such as a check for the login
+- [ ] Workflows on GitHub without set permissions, agents that may do too much, and an icon in the top bar for what can't wait
+- [ ] The user finds the tab useful, and says what is missing
+
+Done when: the user has fixed something because of this tab.
+
+Pointers: `crates/core/src/security/patterns.rs` knows what keys look like, `secrets.rs` beside it where to look.
+`crates/core/src/describe/security.rs` has the words, `app/src/security.rs` draws the page, `app/src/state/security.rs` keeps it.
+
+Found out (2026-12-28):
+
+- In a transcript, a token behind a line break looks like `\nsk-ant-...`, and one that was printed in color has an `m` in front. A pattern
+  that wants a word to begin there misses both. `begins` in `patterns.rs` knows them.
+- Private keys of the same kind all begin with the same 40 to 70 characters. So more of them has to count to tell them apart.
+- One-off runs that scripts start (`claude -p`) are no sessions of the user, and aren't searched.
+- Tests make up their tokens when they run. One that is written out would be on the list, and GitHub refuses to take it.
 
 ## Known problems
 

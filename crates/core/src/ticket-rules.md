@@ -34,6 +34,8 @@ project's top folder. Where other instructions for tickets differ, these count. 
   names say what they do. Don't skip the check with `--no-verify`.
 - `sidestack insights PATH` tells the same about one file, and `sidestack --help` what else there is. If the command isn't
   installed, go on without it.
+- When you are asked about the security of a project, run `sidestack security`. Never print a key or token yourself, as with `env` or
+  `cat .env`: it stays in the notes of your session.
 
 ## Questions only the user can answer
 

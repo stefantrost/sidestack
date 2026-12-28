@@ -29,6 +29,7 @@ pub mod reminder;
 pub mod review;
 pub mod river;
 pub mod scope;
+pub mod security;
 pub mod sessions;
 pub mod store;
 pub mod terminals;
@@ -58,6 +59,7 @@ use insights::{Insights, Single};
 use map::Map;
 pub use project::{Places, Project};
 use review::Review;
+use security::secrets::{self, Secrets};
 use sessions::Session;
 use todo::{Change, Ticket};
 use trend::Earlier;
@@ -181,6 +183,15 @@ impl Sidestack {
         Ok(facts::read(project, Vec::new(), Timestamp::now()))
     }
 
+    /// The same with its sessions.
+    pub fn facts_with_sessions_at(&self, path: &Path) -> Result<Facts> {
+        let mut facts = self.facts_at(path)?;
+        let (places, key) = (self.places()?, facts.project.key());
+        facts.sessions = sessions::load(&self.home, &places, &self.data)?;
+        facts.sessions.retain(|session| places.project(&session.cwd).is_some_and(|p| p.key() == key));
+        Ok(facts)
+    }
+
     /// What came of a session, which is one of `facts`, and what is left of it.
     pub fn review(&self, facts: &Facts, session: &Session) -> Result<Review> {
         review::read(&self.home, facts, session)
@@ -195,6 +206,16 @@ impl Sidestack {
     /// The same about one file, by its path in the project. `None` when there is no code in it.
     pub fn file_insights(&self, facts: &Facts, path: &str) -> Result<Option<Single>> {
         insights::read_file(facts, path)
+    }
+
+    /// Keys and tokens of a project that are where they don't belong. `facts` need the sessions for that.
+    pub fn secrets(&self, facts: &Facts) -> Result<Secrets> {
+        secrets::read(&self.home, facts, &secrets::revoked(&self.data)?)
+    }
+
+    /// Notes that the user has revoked a secret, by its mark, or that they haven't after all.
+    pub fn revoke(&self, mark: &str, is_revoked: bool) -> Result<()> {
+        secrets::revoke(&self.data, mark, is_revoked)
     }
 
     /// How the code of a project is divided, for pictures of it.

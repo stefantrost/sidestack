@@ -8,6 +8,7 @@ mod menu;
 mod new_project;
 mod outside;
 mod placement;
+mod security;
 mod settings;
 mod sidebar;
 mod split;
@@ -1255,6 +1256,58 @@ mod tests {
         assert_eq!(opened, (folder(), Some("nvim +3 -- 'AGENTS.md'".into())));
         window.click("ideas");
         assert_eq!(window.offers("insights"), None);
+    }
+
+    #[test]
+    fn secrets_lead_to_where_they_are_and_can_be_revoked() {
+        let mut window = Window::open(REPLY, RECORD);
+        let alpha = window.home.path().join("Projects/playground/alpha");
+        let git = |args: &[&str]| {
+            let identity =
+                ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            let out = Command::new("git").args(identity).args(args).current_dir(&alpha).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        };
+        let is_read = |s: &App| s.security.as_ref().is_some_and(|page| page.secrets.is_some());
+        window.click("playground/alpha");
+        window.pick("security");
+        window.until("the search", is_read);
+        assert!(window.shows("Nothing that looks like a key or token is in 1 file."));
+
+        // Never written out, or this repository would have them.
+        let token = |start: &str| format!("{start}_{}", "q7Rk2mXv9TzB4nLw".repeat(3));
+        fs::write(alpha.join("a.sh"), format!("\nTOKEN={}\n", token("ghp"))).unwrap();
+        fs::write(alpha.join("b.sh"), format!("TOKEN={}\n", token("npm"))).unwrap();
+        git(&["init", "-qb", "main"]);
+        git(&["add", "a.sh"]);
+        git(&["commit", "-qm", "Deploy"]);
+        window.rt.state.scan();
+        window.wait("the tokens", |w| w.shows("2 secrets are where they don't belong."));
+        let mark = |window: &Window, kind: &str| {
+            let read = window.rt.state.security.as_ref().unwrap().secrets.as_ref().unwrap().as_ref().unwrap();
+            read.leaks.iter().find(|leak| leak.kind == kind).unwrap().mark.clone()
+        };
+        let (github, npm) = (mark(&window, "GitHub token"), mark(&window, "npm token"));
+        assert!(window.rt.find(&format!("revoke-{npm}")).is_none(), "it is gone with the line in the file");
+        let line = format!("place-{github}-1");
+        let opened = window.opens("a file", |window| window.click(&line));
+        assert_eq!(opened.1, Some("nvim +2 -- 'a.sh'".into()));
+
+        window.click("tab-security");
+        window.click(&format!("place-{github}-0"));
+        window.wait("the commit", |w| w.rt.find("commit-page").is_some());
+        window.click("back-from-commit");
+        assert_eq!(window.rt.state.tab, Tab::History);
+
+        window.click("tab-security");
+        window.click(&format!("revoke-{github}"));
+        window.wait("one less", |w| w.shows("1 secret is where it doesn't belong."));
+        assert!(window.rt.find(&format!("leak-{github}")).is_none());
+        window.click("show-revoked");
+        window.click(&format!("revoke-{github}"));
+        window.wait("both again", |w| w.shows("2 secrets are where they don't belong."));
+        window.click("ideas");
+        assert_eq!(window.offers("security"), None);
     }
 
     #[test]

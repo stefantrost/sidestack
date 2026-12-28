@@ -71,6 +71,30 @@ pub fn show(facts: &Facts, style: &Style) -> String {
     out
 }
 
+/// A list with what it comes to.
+pub struct Part {
+    pub name: &'static str,
+    pub conclusion: String,
+    /// The worst first.
+    pub lines: Vec<String>,
+}
+
+/// The first lines of a part. If there are more, says how many, and `rest`: where they are.
+pub fn list_most(out: &mut String, part: &Part, most: usize, rest: &str) {
+    list_lines(out, &part.conclusion, part.lines.iter().take(most));
+    let more = part.lines.len().saturating_sub(most);
+    if more > 0 {
+        let _ = writeln!(out, "{more} more{rest}");
+    }
+}
+
+pub fn list_lines<'a>(out: &mut String, conclusion: &str, lines: impl IntoIterator<Item = &'a String>) {
+    let _ = writeln!(out, "{}", text::clean(conclusion));
+    for line in lines {
+        let _ = writeln!(out, "- {}", text::clean(line));
+    }
+}
+
 pub fn heading(out: &mut String, title: &str, style: &Style) {
     let _ = writeln!(out, "\n{}", style.bold(&title.to_uppercase()));
 }
