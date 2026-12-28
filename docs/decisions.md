@@ -657,3 +657,12 @@ sessions are searched like files and commits.
 
 Not chosen: gitleaks, betterleaks or TruffleHog, which have to be installed and don't know which transcripts belong to a project. No
 grade for the whole project either, as it doesn't tell what to do.
+
+## 68. The check of commits refuses keys and tokens (user agreed, 2026-12-28)
+Once a token is pushed, only a new one helps. Before that, taking it out is enough. So the gate looks for them, in what is staged for
+the next commit and otherwise in all files.
+
+- Only what is told by its form counts, no passwords: with false alarms, one gets used to `--no-verify`.
+- As with the code, only what is new holds a commit back. A token that was in a file already doesn't, also when it moves.
+- Neither does one that the user has revoked or that a comment calls “not a secret”.
+- The message of a commit isn't looked at, as git asks before there is one. The tab finds a token there afterwards.

@@ -100,11 +100,12 @@ that Sidestack starts are told about it. Tell others in their global instruction
                                       # links, reach, pairs, hotspots, churn, fixes, coupling or focus
     sidestack insights src/main.rs    # one file: its long functions, changes, fixes, and files that change with it
 
-`sidestack gate` keeps functions small and modules apart. Run it with your other checks before a commit, and list it in the
-project's instructions for agents. It fails, and names the places, when
+`sidestack gate` keeps functions small, modules apart and secrets out. Run it with your other checks before a commit, and list it
+in the project's instructions for agents. It fails, and names the places, when
 
 - a function has more than 30 lines, a complexity above 10 or a cognitive complexity above 15
 - more modules are in dependency loops, or more places reach past a boundary, than at the last commit
+- a key or token is in a file that is committed or could be. See [Security](#security)
 - a rule is broken. That is a sentence in `AGENTS.md` or `CLAUDE.md` such as this one, with files, folders or packages:
 
       `crates/core` must not use `rune` or `crates/cli`.
@@ -115,9 +116,9 @@ Git can run the gate before each commit in your projects, whoever makes it: you,
 before each commit** is in the settings, and on the welcome page, where it is on unless you turn it off. This needs git 2.54 or
 newer. Older ones ignore it, and the settings say so.
 
-A commit is then refused when it would make the code worse. Code that was there before doesn't hold it up, unless a function that is
-already over a limit grows. What counts is what you commit, not what else is on disk. If Sidestack is gone or can't measure
-the code, commits go through.
+A commit is then refused when it would make the code worse or bring a new key or token. Code that was there before doesn't hold it
+up, unless a function that is already over a limit grows. The same goes for a token that was there, or that you have revoked. What
+counts is what you commit, not what else is on disk. If Sidestack is gone or can't measure the code, commits go through.
 
 - Nothing is written to your projects. Your own git config gets one line, which leads to two files in Sidestack's data folder. It
   goes away when you turn the switch off. A project's own hooks still run.

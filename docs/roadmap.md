@@ -589,7 +589,7 @@ After this, the user knows what in a project could do harm, and what to do about
 - [x] A tab Security, also in the View menu with ⇧⌘S, and `sidestack security` for agents
 - [x] Keys and tokens in files, commits and sessions. One that was revoked is taken off the list with a click
 - [x] Files such as `.env` that git doesn't ignore
-- [ ] The check of commits refuses new keys and tokens
+- [x] The check of commits refuses new keys and tokens
 - [ ] Updates that close known holes, the ones that are used by attackers first, and a search for a package in all projects
 - [ ] Requests, by what runs before them, such as a check for the login
 - [ ] Workflows on GitHub without set permissions, agents that may do too much, and an icon in the top bar for what can't wait

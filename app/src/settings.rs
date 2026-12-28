@@ -137,8 +137,8 @@ pub fn commits(s: &App, on: bool, k: &Kit) -> El {
     }
     let about = format!(
         "Git then refuses a commit that adds a function with more than {MAX_LINES} lines or one that is hard to \
-         follow, or makes an old one worse. The same goes for modules that need each other, and for rules in \
-         AGENTS.md. It is a hook in your own git config. Nothing is written to your projects."
+         follow, or makes an old one worse. The same goes for modules that need each other, for rules in AGENTS.md, \
+         and for keys and tokens. It is a hook in your own git config. Nothing is written to your projects."
     );
     let toggle = Switch::new(on).label("Check the code before each commit").hide_label().key("check-commits");
     let toggle = toggle.on_toggle(App::toggle_commit_check);

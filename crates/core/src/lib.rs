@@ -223,20 +223,23 @@ impl Sidestack {
         map::read(facts)
     }
 
-    /// Which functions of a project are too long or too complex, and whether its architecture got worse.
+    /// Which functions of a project are too long or too complex, whether its architecture got worse, and whether there
+    /// are keys or tokens in its files.
     pub fn gate(&self, facts: &Facts) -> Result<Gate> {
-        gate::read(facts)
+        let secrets = secrets::in_files(facts, &secrets::revoked(&self.data)?)?;
+        Ok(Gate { secrets, ..gate::read(facts)? })
     }
 
-    /// What the next commit makes worse. `dir` is the top folder of its repository, where git runs hooks. `None`
-    /// when that is in none of the projects.
+    /// What the next commit makes worse, and the keys and tokens it brings. `dir` is the top folder of its repository,
+    /// where git runs hooks. `None` when that is in none of the projects.
     pub fn gate_commit(&self, dir: &Path) -> Result<Option<Gate>> {
         let dir = dir.canonicalize().with_context(|| format!("can't open {}", dir.display()))?;
         let project = self.places()?.resolved().project(&dir);
         if project.is_none_or(|project| project.name.starts_with('.')) {
             return Ok(None);
         }
-        gate::staged(&dir, &docs::main_docs(&dir)?).map(Some)
+        let secrets = secrets::staged(&dir, &secrets::revoked(&self.data)?)?;
+        Ok(Some(Gate { secrets, ..gate::staged(&dir, &docs::main_docs(&dir)?)? }))
     }
 
     /// Whether git has commits in the projects checked. Also brings that up to date with the folders the projects are

@@ -149,7 +149,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [x] Security: a tab with keys and tokens that leaked
       In files, commits and sessions, and files such as `.env` that git doesn't ignore. Also `sidestack security` for agents. Milestone 15
       in `docs/roadmap.md`.
-- [ ] Security: have the check of commits refuse new keys and tokens
+- [x] Security: have the check of commits refuse new keys and tokens
 - [ ] Security: list the updates that close known holes
       From the public lists OSV, KEV and EPSS, downloaded for the languages in use. Also `sidestack security uses PACKAGE` for all projects.
 - [ ] Security: group requests by what runs before them

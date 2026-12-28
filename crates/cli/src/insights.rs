@@ -18,6 +18,7 @@ use sidestack_core::trend::Measure;
 use sidestack_core::{Facts, Sidestack, text};
 
 use crate::render::{Part, Style, heading, list_lines, list_most};
+use crate::security;
 
 /// Lines of each list before one asks for it, and places of a copy.
 const FIRST: usize = 5;
@@ -70,7 +71,8 @@ pub fn here() -> Result<PathBuf> {
 }
 
 /// Fails when a function in the project of the current folder is too long or too complex, when a rule for its
-/// modules is broken, or when more of them need each other than before. Names all of those.
+/// modules is broken, when more of them need each other than before, or when a key or token is in a file. Names all of
+/// those.
 pub fn gate(sidestack: &Sidestack) -> Result<String> {
     let gate = sidestack.gate(&sidestack.facts_at(&here()?)?)?;
     let limits = format!(
@@ -79,8 +81,8 @@ pub fn gate(sidestack: &Sidestack) -> Result<String> {
     let all = number(gate.functions);
     if gate.is_passed() {
         return Ok(format!(
-            "Passed: none of the {all} functions has {limits}. No rule is broken, and no more modules need each \
-             other than at the last commit.\n"
+            "Passed: none of the {all} functions has {limits}. No rule is broken, no more modules need each other than \
+             at the last commit, and no key or token is in a file.\n"
         ));
     }
     let have = if gate.over.len() == 1 { "has" } else { "have" };
@@ -104,8 +106,13 @@ pub fn gate_commit() -> Result<String> {
         "Functions that are new or got worse, and have more than {MAX_LINES} lines, a complexity above \
          {MAX_COMPLEXITY} or a cognitive complexity above {MAX_COGNITIVE}:"
     );
+    let what = match (gate.secrets.is_empty(), gate.is_good_code()) {
+        (true, _) => "make the code worse",
+        (_, true) => "put a secret into the repository",
+        _ => "put a secret into the repository and make the code worse",
+    };
     bail!(
-        "this commit would make the code worse. Fix that instead of skipping the check.\n{}\
+        "this commit would {what}. Fix that instead of skipping the check.\n{}\
          Sidestack checks each commit in your projects. Its settings have a switch for that.",
         refused(&gate, conclusion)
     )
@@ -116,6 +123,9 @@ fn refused(gate: &Gate, conclusion: String) -> String {
     let mut failed = architecture::failed(gate);
     if !gate.over.is_empty() {
         failed.insert(0, (conclusion, gate.over.iter().map(place).collect()));
+    }
+    if !gate.secrets.is_empty() {
+        failed.insert(0, security::refused(&gate.secrets));
     }
     let mut out = String::new();
     for (conclusion, places) in failed {

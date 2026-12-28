@@ -1,5 +1,6 @@
-//! What `sidestack gate` refuses: functions over a limit, modules that need each other, and broken rules. In a
-//! project as it is, or in the next commit. Why it works this way is in `docs/decisions.md`, numbers 53, 59 and 60.
+//! What `sidestack gate` refuses: functions over a limit, modules that need each other, broken rules, and keys or tokens.
+//! In a project as it is, or in the next commit. Why it works this way is in `docs/decisions.md`, numbers 53, 59, 60
+//! and 68.
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
@@ -15,6 +16,7 @@ use crate::facts::Facts;
 use crate::git;
 use crate::insights::{Code, Place, code, place};
 use crate::scope::{COGNITIVE, COMPLEXITIES, LENGTHS};
+use crate::security::secrets::Leak;
 
 /// The most lines and the highest complexities that pass. Above them, the insights show a function in yellow.
 pub const MAX_LINES: usize = LENGTHS[1];
@@ -34,15 +36,21 @@ pub struct Gate {
     pub loops: Vec<Vec<usize>>,
     /// Where a rule is broken, and new places that pass a boundary.
     pub breaches: Vec<Breach>,
+    /// Keys and tokens in files.
+    pub secrets: Vec<Leak>,
 }
 
 impl Gate {
     pub fn is_passed(&self) -> bool {
+        self.is_good_code() && self.secrets.is_empty()
+    }
+
+    pub fn is_good_code(&self) -> bool {
         self.over.is_empty() && self.loops.is_empty() && self.breaches.is_empty()
     }
 }
 
-/// Measures the code as it is now. Of the history, only the last commit counts.
+/// Measures the code as it is now. Of the history, only the last commit counts. Looks for no secrets, like [`staged`].
 pub(crate) fn read(facts: &Facts) -> Result<Gate> {
     let Code { files, manifests } = code(facts)?;
     let architecture = Architecture::new(&files, &manifests, &facts.docs);
@@ -52,7 +60,7 @@ pub(crate) fn read(facts: &Facts) -> Result<Gate> {
     let before = if is_same { Before::new(&files, &manifests, &[]) } else { at_last_commit(facts)? };
     let (loops, breaches) = (architecture.new_loops(&before), architecture.new_breaches(&before));
     let functions = files.iter().map(|file| file.functions.len()).sum();
-    Ok(Gate { functions, over: over(&files), architecture, loops, breaches })
+    Ok(Gate { functions, over: over(&files), architecture, loops, breaches, secrets: Vec::new() })
 }
 
 fn at_last_commit(facts: &Facts) -> Result<Before> {
@@ -90,7 +98,7 @@ pub(crate) fn staged(dir: &Path, docs: &[Doc]) -> Result<Gate> {
     }
     let (loops, breaches) = (architecture.new_loops(&before), architecture.new_breaches(&before));
     let functions = files.iter().map(|file| file.functions.len()).sum();
-    Ok(Gate { functions, over, architecture, loops, breaches })
+    Ok(Gate { functions, over, architecture, loops, breaches, secrets: Vec::new() })
 }
 
 /// What counts of a function, each with its limit.

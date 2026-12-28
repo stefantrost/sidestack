@@ -176,7 +176,8 @@ fn the_gate_wants_no_more_loops_than_at_the_last_commit_and_no_broken_rule() {
     let gate = || run(home, "code/app/src", &["gate"]);
     let passed =
         Ok("Passed: none of the 3 functions has more than 30 lines, a complexity above 10 or a cognitive complexity \
-                     above 15. No rule is broken, and no more modules need each other than at the last commit.\n"
+            above 15. No rule is broken, no more modules need each other than at the last commit, and no key or \
+            token is in a file.\n"
             .to_owned());
     let commit = || {
         git(home, &["add", "."]);
@@ -320,7 +321,8 @@ fn the_gate_names_the_functions_over_a_limit() {
     let fits = long("full", 30) + &complex("dense", 10) + &nested("deep", 5);
     write(home, "code/app/src/a.rs", &fits);
     write(home, "code/app/tests/t.rs", &long("test", 90));
-    let rest = "No rule is broken, and no more modules need each other than at the last commit.";
+    let rest = "No rule is broken, no more modules need each other than at the last commit, and no key or token is in \
+                a file.";
     assert_eq!(gate(), Ok(format!("Passed: none of the 3 functions has {limits}. {rest}\n")));
 
     write(home, "code/app/src/a.rs", &(fits.clone() + &long("long", 31)));

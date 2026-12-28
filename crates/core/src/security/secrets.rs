@@ -14,7 +14,7 @@ use super::patterns::{Found, keys, keys_and_passwords};
 use crate::databases::Database;
 use crate::docs::is_noise;
 use crate::facts::Facts;
-use crate::git::{self, Commit};
+use crate::git::{self, Blob, Commit};
 use crate::scope::LARGE;
 use crate::sessions::{Session, helpers};
 use crate::tools::Tool;
@@ -185,10 +185,41 @@ pub(crate) fn read(home: &Path, facts: &Facts, revoked: &BTreeSet<String>) -> Re
     Ok(Secrets { leaks, revoked, open, searched })
 }
 
+/// Those in files that are committed or could be.
+pub(crate) fn in_files(facts: &Facts, revoked: &BTreeSet<String>) -> Result<Vec<Leak>> {
+    let mut search = Search::default();
+    search.files(facts)?;
+    Ok(search.left(revoked))
+}
+
+/// Those that the next commit in the repository `dir` brings, whatever is on disk. One that was in a file already isn't
+/// new, also when it moves to another one.
+pub(crate) fn staged(dir: &Path, revoked: &BTreeSet<String>) -> Result<Vec<Leak>> {
+    let mut before = HashSet::new();
+    for commit in git::parents(dir) {
+        before.extend(git::tree(dir, commit)?);
+    }
+    let now: HashSet<Blob> = git::staged(dir)?.into_iter().collect();
+    let read = |blobs: HashSet<&Blob>| -> Result<Vec<(String, String)>> {
+        let blobs: Vec<&Blob> = blobs.into_iter().filter(|blob| blob.size <= LARGE).collect();
+        let texts = git::contents(dir, &blobs.iter().map(|blob| &*blob.hash).collect::<Vec<_>>())?;
+        let texts = blobs.iter().zip(texts).filter_map(|(blob, text)| Some((blob.path.clone(), text?)));
+        Ok(texts.collect())
+    };
+    let mut search = Search::default();
+    for (_, text) in read(before.difference(&now).collect())? {
+        search.harmless.extend(keys(text.as_bytes()).into_iter().map(|key| key.mark));
+    }
+    for (path, text) in read(now.difference(&before).collect())? {
+        search.add_spots(&path, in_text(text.as_bytes(), keys));
+    }
+    Ok(search.left(revoked))
+}
+
 #[derive(Default)]
 struct Search {
     leaks: Vec<Leak>,
-    /// Marks of those that a comment calls harmless.
+    /// Marks of those that a comment calls harmless, and for a commit of those that were there before.
     harmless: HashSet<String>,
     open: Vec<Open>,
     searched: Searched,
@@ -204,6 +235,18 @@ impl Search {
         if !leak.places.iter().any(|known| known.is_same(&place)) {
             leak.places.push(place);
         }
+    }
+
+    /// Those that somebody has to take care of, by their place.
+    fn left(self, revoked: &BTreeSet<String>) -> Vec<Leak> {
+        let Search { mut leaks, harmless, .. } = self;
+        leaks.retain(|leak| !harmless.contains(&leak.mark) && !revoked.contains(&leak.mark));
+        let first = |leak: &Leak| match &leak.places[..] {
+            [Place::File { path, line }, ..] => (path.clone(), *line),
+            _ => Default::default(),
+        };
+        leaks.sort_by_cached_key(first);
+        leaks
     }
 
     fn add_spots(&mut self, path: &str, spots: Vec<Spot>) {
@@ -314,7 +357,7 @@ fn spots(file: &Path, look: fn(&[u8]) -> Vec<Found>) -> Vec<Spot> {
     if text.contains(&0) { Vec::new() } else { in_text(&text, look) }
 }
 
-pub(super) fn in_text(text: &[u8], look: fn(&[u8]) -> Vec<Found>) -> Vec<Spot> {
+fn in_text(text: &[u8], look: fn(&[u8]) -> Vec<Found>) -> Vec<Spot> {
     let found = look(text).into_iter().map(|found| {
         let before = text[..found.at.start].iter().filter(|c| **c == b'\n').count();
         let is_harmless = is_harmless(text, &found);

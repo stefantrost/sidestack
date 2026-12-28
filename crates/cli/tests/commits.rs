@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::json;
-use sidestack_core::Sidestack;
+use sidestack_core::{Sidestack, config};
 use tempfile::TempDir;
 
 const IDENTITY: &str = "[user]\n\tname = t\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n";
@@ -213,6 +213,58 @@ fn a_rule_holds_back_only_new_places_that_break_it() {
         refused.contains("More modules need each other than at the last commit:\n- 2 of the 3"),
         "{refused}"
     );
+}
+
+/// Never written out, or this repository would have it.
+fn token(start: &str) -> String {
+    format!("{start}{}", "q7Rk2mXv9TzB4nLw".repeat(3))
+}
+
+#[test]
+fn a_commit_that_brings_a_token_is_refused() {
+    let Some(world) = World::new() else { return };
+    let (token, line) = (token("ghp_"), |token: &str| format!("export TOKEN={token}\n"));
+    let refused = world.change(&[("a.sh", &format!("x\n{}", line(&token)))]).unwrap_err();
+    let expected = "sidestack: this commit would put a secret into the repository. Fix that instead of skipping the check.\n\
+                    Keys or tokens in files. Read them from somewhere outside of the repository. For a made-up one, say \
+                    “not a secret” in a comment on its line:\n\
+                    - GitHub token: a.sh:2\n\
+                    Sidestack checks each commit in your projects. Its settings have a switch for that.\n";
+    assert_eq!(refused, expected);
+    // Taken out only on disk, then also of what is staged.
+    world.write("code/app/a.sh", "x\n");
+    assert!(world.commit(&[]).is_err());
+    world.change(&[("a.sh", "x\n")]).unwrap();
+
+    world.change(&[("b.sh", &format!("# Not a secret: made up\n{}", line(&token)))]).unwrap();
+    let both = world.change(&[("c.sh", &line(&self::token("npm_"))), ("c.rs", &function("long", 31))]);
+    let both = both.unwrap_err();
+    assert!(both.contains("put a secret into the repository and make the code worse. Fix"), "{both}");
+    assert!(both.contains("- npm token: c.sh:1\n") && both.contains("- c.rs:1 long"), "{both}");
+}
+
+#[test]
+fn a_token_that_was_there_or_is_revoked_holds_nothing_back() {
+    let Some(world) = World::new() else { return };
+    let line = |start: &str| format!("export TOKEN={}\n", token(start));
+    world.write("code/app/old.sh", &line("ghp_"));
+    world.git("code/app", &["add", "."]);
+    world.commit(&["--no-verify"]).unwrap();
+    world.change(&[("old.sh", &(line("ghp_") + "x\n"))]).unwrap();
+    world.git("code/app", &["mv", "old.sh", "moved.sh"]);
+    world.commit(&[]).unwrap();
+    // A second one in the same file does.
+    let refused = world.change(&[("moved.sh", &(line("ghp_") + &line("glpat-")))]).unwrap_err();
+    assert!(refused.contains("- GitLab token: moved.sh:2\n") && !refused.contains("GitHub"), "{refused}");
+
+    let facts = world.sidestack.facts_at(&world.path("code/app")).unwrap();
+    let leaks = world.sidestack.secrets(&facts).unwrap().leaks;
+    let gitlab = leaks.iter().find(|leak| leak.kind == "GitLab token").unwrap();
+    // Where the command keeps its data, which git runs.
+    let home = world.home.path();
+    let command = Sidestack::new(world.sidestack.config.clone(), home.into(), config::data_dir(home));
+    command.revoke(&gitlab.mark, true).unwrap();
+    world.commit(&[]).unwrap();
 }
 
 #[test]

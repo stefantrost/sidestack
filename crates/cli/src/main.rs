@@ -33,8 +33,9 @@ Usage:
 
   gate fails when a function of the project in this folder has more than 30 lines, a
   complexity above 10 or a cognitive complexity above 15, when a rule such as \"`core` must
-  not use `ui`\" in its AGENTS.md is broken, or when more modules need each other than at the
-  last commit. It names all of those, and is made for checks before a commit.
+  not use `ui`\" in its AGENTS.md is broken, when more modules need each other than at the
+  last commit, or when a key or token is in a file. It names all of those, and is made for
+  checks before a commit.
   --staged  measure what is staged, and fail only for what the next commit makes worse. Git
             asks this way when commits are checked, which is a switch in the app's settings
 
@@ -115,7 +116,7 @@ fn run(args: &[String]) -> Result<String> {
     match request {
         Request::Insights(what) => insights::run(&sidestack, what, &style),
         Request::Gate { .. } => insights::gate(&sidestack),
-        Request::Security => security::run(&sidestack, &style),
+        Request::Security => security::run(&sidestack, &insights::here()?, &style),
         Request::List { json } => {
             let all = sidestack.scan()?;
             if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) }
