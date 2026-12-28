@@ -47,7 +47,7 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 
 - Write only to `config::data_dir`, and when the user clicks: a project's `TODO.md`, a missing README, a new folder, `~/.gitconfig`.
 - Never open sessions or files outside the configured folders. The user's employer projects sit next to them.
-- Project data leaves the computer only when `llm.allow_remote` is set, and only when the user asks for a README.
+- Project data leaves the computer only when the user asks for a README and `llm.allow_remote` is set. Only `known_holes` allows downloads.
 - What Sidestack says about a project comes from code, never from the LLM. That one only writes a missing README.
 - Rune is pinned to one revision in `Cargo.toml`. Read its source and `examples/` at that revision under
   `~/.cargo/git/checkouts/rune-*`, because the API changes quickly.

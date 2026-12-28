@@ -44,7 +44,7 @@ pub mod turns;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use serde_json::{Value, json};
@@ -59,7 +59,10 @@ use insights::{Insights, Single};
 use map::Map;
 pub use project::{Places, Project};
 use review::Review;
+use security::download::Sources;
+use security::packages::{self, Ecosystem, Use};
 use security::secrets::{self, Secrets};
+use security::updates::{self, Updates};
 use sessions::Session;
 use todo::{Change, Ticket};
 use trend::Earlier;
@@ -67,6 +70,8 @@ use trend::Earlier;
 #[derive(Clone)]
 pub struct Sidestack {
     pub config: Config,
+    /// Where the lists of known holes come from.
+    pub sources: Sources,
     config_file: PathBuf,
     home: PathBuf,
     data: PathBuf,
@@ -83,7 +88,13 @@ impl Sidestack {
     }
 
     pub fn new(config: Config, home: PathBuf, data: PathBuf) -> Sidestack {
-        Sidestack { config, config_file: config::default_file(&home), home, data }
+        Sidestack {
+            config,
+            sources: Sources::default(),
+            config_file: config::default_file(&home),
+            home,
+            data,
+        }
     }
 
     /// Changes the user's config file; see [`Config::change`].
@@ -216,6 +227,30 @@ impl Sidestack {
     /// Notes that the user has revoked a secret, by its mark, or that they haven't after all.
     pub fn revoke(&self, mark: &str, is_revoked: bool) -> Result<()> {
         secrets::revoke(&self.data, mark, is_revoked)
+    }
+
+    /// Updates of a project's packages that close known holes, by the lists that are here. See
+    /// [`Sidestack::refresh_lists`].
+    pub fn updates(&self, facts: &Facts) -> Result<Updates> {
+        updates::read(&self.data, facts)
+    }
+
+    /// Downloads the lists of known holes about these, as far as they aren't here or from another day. Only when the
+    /// user has allowed that.
+    pub fn refresh_lists(&self, ecosystems: &[Ecosystem]) -> Result<()> {
+        ensure!(self.config.known_holes, "the user hasn't allowed to download the lists of known holes");
+        updates::refresh(&self.data, &self.sources, ecosystems)
+    }
+
+    /// The projects that are built from a package, with each version of it.
+    pub fn uses(&self, package: &str) -> Result<Vec<Use>> {
+        let mut found = Vec::new();
+        for project in self.places()?.projects()? {
+            let facts = facts::read(project, Vec::new(), Timestamp::now());
+            let named = packages::read(&facts)?.into_iter().filter(|one| one.is_called(package));
+            found.extend(named.map(|package| (facts.project.clone(), package)));
+        }
+        Ok(found)
     }
 
     /// How the code of a project is divided, for pictures of it.

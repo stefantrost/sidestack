@@ -92,6 +92,8 @@ pub struct App {
     pub insights: Option<InsightsPage>,
     /// What was found in the project, since the Security tab was first opened.
     pub security: Option<SecurityPage>,
+    /// Whether the lists of known holes are being downloaded.
+    pub is_downloading: bool,
     /// How often a session or the code was read.
     requests: u32,
     /// The commit shown in place of the page.

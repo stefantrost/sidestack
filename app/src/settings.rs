@@ -40,6 +40,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             .child(reminder(s, config, &k, &mut layer))
             .child(general(s, &k))
             .children(s.checking.is_on().map(|on| commits(s, on, &k)))
+            .child(known_holes(config, &k))
             .child(readmes(s, config, &k, &mut layer))
             .child(folders(s, config, &k)),
         None => body.child(note("The settings can't be read.", &k)),
@@ -148,6 +149,17 @@ pub fn commits(s: &App, on: bool, k: &Kit) -> El {
         .child(note(&about, k))
         .children(too_old)
         .children(problem.map(|problem| problem.key("commits-problem")))
+}
+
+fn known_holes(config: &Config, k: &Kit) -> El {
+    let on = config.known_holes;
+    let toggle = Switch::new(on).label("Look up known holes").hide_label().key("known-holes");
+    let toggle = toggle.on_toggle(move |s: &mut App| s.change_settings(json!({"known_holes": !on})));
+    let about = "For the Security tab, Sidestack then downloads public lists about the languages of your projects, once a \
+                 day at most. Which packages they have isn't told.";
+    section("Security", k)
+        .child(line("Look up known holes in packages", toggle.build(k), k))
+        .child(note(about, k))
 }
 
 pub fn readmes(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {

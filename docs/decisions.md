@@ -666,3 +666,27 @@ the next commit and otherwise in all files.
 - As with the code, only what is new holds a commit back. A token that was in a file already doesn't, also when it moves.
 - Neither does one that the user has revoked or that a comment calls “not a secret”.
 - The message of a commit isn't looked at, as git asks before there is one. The tab finds a token there afterwards.
+
+## 69. Known holes are listed as updates, by public lists that are downloaded (user agreed, 2026-12-28)
+The user asked about CVEs and SBOMs. Both are in the tab, but not as lists of their own.
+
+- One line for each package, with the first version that has no known hole. One old version of Go had 30 holes, and one update closes
+  them. The holes, most of which have a CVE, are behind a click.
+- They come from OSV, which also has those without a CVE, such as most of Rust's. NVD, the usual list of CVEs, doesn't tell which
+  version of which package is meant in a way that a lockfile can be compared with, and had left nearly half of 2026 undone by August.
+- The order is: packages that are an attack themselves, holes that attackers are known to use (KEV), then how likely that is in the next
+  30 days (EPSS). Not by severity: 140 of 196 holes in the projects tried have none, and one that is rated as moderate was in use. A hole
+  that nobody has rated comes before those below 1 %.
+- The lists are downloaded and compared here, instead of asking OSV about each package. That would be less to download, but tell others
+  what each project is made of. Now it only tells the languages. That of npm has 226 MB, nearly all about malicious packages. After
+  that, only what changed is asked for, once a day at most and only while the tab is used.
+- Nothing is downloaded until the user says so in the tab. It is a setting then, `known_holes`.
+- For Go itself, the version on this computer counts, as `go.mod` only says which one is needed at least.
+- In a project without a commit by the user, only what can't wait is shown at first. The rest is up to others.
+- `sidestack security uses PACKAGE` and a field in the tab tell which projects have a package. That is what an SBOM is good for, and the
+  lockfiles have it. Writing one to a file isn't offered: it is out of date with the next update, and `npm sbom`, `uv export` and
+  `cargo cyclonedx` do it.
+
+Whether the project calls the code with the hole isn't known, and the page doesn't say that it does. `govulncheck` can tell for Go.
+
+Not chosen: `osv-scanner`, which would have to be installed, and a grade such as “B”, which doesn't tell what to do.

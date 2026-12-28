@@ -18,7 +18,7 @@ Usage:
   sidestack show <project> [--json]
   sidestack insights [<list> | <path>]
   sidestack gate [--staged]
-  sidestack security
+  sidestack security [uses <package>]
 
   <project> is a name, or group/name when two projects share one.
   --json  print JSON
@@ -41,7 +41,9 @@ Usage:
 
   security names keys and tokens of the project in this folder that are where they don't
   belong: in its files, in any commit and in the sessions of its agents. It says what kind
-  each one is and where, and never prints it.
+  each one is and where, and never prints it. It also lists the packages with known holes,
+  with the version to go to, the most urgent first.
+  uses  list the projects that are built from a package, with each version of it
 ";
 
 fn main() -> ExitCode {
@@ -77,6 +79,9 @@ enum Request<'a> {
         staged: bool,
     },
     Security,
+    Uses {
+        package: &'a str,
+    },
 }
 
 /// `None` when it is how to use the command.
@@ -90,10 +95,10 @@ fn parse(args: &[String]) -> Result<Option<Request<'_>>> {
     let (request, allowed): (_, &[&str]) = match words[..] {
         ["list"] => (Request::List { json }, &["--json"]),
         ["show", name] => (Request::Show { name, json }, &["--json"]),
-        ["insights"] => (Request::Insights(None), &[]),
-        ["insights", what] => (Request::Insights(Some(what)), &[]),
+        ["insights", ref what @ ..] if what.len() < 2 => (Request::Insights(what.first().copied()), &[]),
         ["gate"] => (Request::Gate { staged: flags.contains(&"--staged") }, &["--staged"]),
         ["security"] => (Request::Security, &[]),
+        ["security", "uses", package] => (Request::Uses { package }, &[]),
         [] => return Ok(None),
         _ => bail!("unknown command\n\n{USAGE}"),
     };
@@ -117,6 +122,7 @@ fn run(args: &[String]) -> Result<String> {
         Request::Insights(what) => insights::run(&sidestack, what, &style),
         Request::Gate { .. } => insights::gate(&sidestack),
         Request::Security => security::run(&sidestack, &insights::here()?, &style),
+        Request::Uses { package } => security::uses(&sidestack, package),
         Request::List { json } => {
             let all = sidestack.scan()?;
             if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) }

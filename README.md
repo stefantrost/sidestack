@@ -33,7 +33,7 @@ The command shows the most important in a terminal:
     sidestack list          # all projects, most recently active first
     sidestack show my-app   # one project: its state, latest commits and sessions, and plans
     sidestack insights      # where the code of the project in this folder needs work
-    sidestack security      # which keys and tokens of that project leaked
+    sidestack security      # which keys of that project leaked, and which updates close known holes
 
 In the window, ⌘R reads your projects again. It also does that when you switch back to it, and within seconds of a new commit
 or changed files in the project on screen.
@@ -205,7 +205,21 @@ such as `.claude/settings.local.json`, passwords are found, too. Anywhere else, 
 
 Below are files such as `.env` with secret values that git doesn't ignore.
 
-A secret is never shown or stored, and nothing leaves your computer. `sidestack security` prints the same list for agents.
+A secret is never shown or stored, and nothing about it leaves your computer.
+
+**Updates that close known holes** come from your lockfiles: those of Cargo, npm, pnpm, Yarn, Bun, uv and Poetry, and `go.mod` and
+`requirements.txt`. Each package has one line with the version to go to, and a click shows its holes. First come packages that are an
+attack themselves, then holes that attackers are known to use, then the others by how likely that is. Whether your code uses the part
+with the hole isn't known.
+
+For this, Sidestack downloads public lists once you allow it: [OSV](https://osv.dev),
+[KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) and [EPSS](https://www.first.org/epss/). At first, that is 226 MB for
+npm, 39 for Python, 13 for Go, 4 for Rust and 5 for the other two, and later what has changed, once a day at most. It tells which
+languages your projects are in, but none of your packages. A switch in the settings turns it off.
+
+**Find a package** tells which of your projects are built from one, for when it turns out to be an attack.
+
+`sidestack security` prints the same for agents, and `sidestack security uses axios` finds a package.
 
 ## Settings
 
@@ -222,7 +236,8 @@ edit by hand; the app reads it when it starts. These are the defaults:
         "reasoning_effort": "none",
         "allow_remote": false
       },
-      "reminder": { "enabled": true, "day": "friday", "time": "16:00" }
+      "reminder": { "enabled": true, "day": "friday", "time": "16:00" },
+      "known_holes": false
     }
 
 Agents, nvim and shells open in the project's Terminal tab. They run in [tmux](https://github.com/tmux/tmux),

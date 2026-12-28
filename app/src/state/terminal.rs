@@ -302,7 +302,12 @@ impl App {
         let menu = self.open_select.is_some()
             || self.arranging.project_menu.is_some()
             || self.arranging.group_menu.is_some();
-        menu || self.arranging.naming.is_some() || self.new_project.is_some() || self.planning.typing
+        let is_searching =
+            self.tab == Tab::Security && self.security.as_ref().is_some_and(|page| page.is_typing);
+        menu || self.arranging.naming.is_some()
+            || self.new_project.is_some()
+            || self.planning.typing
+            || is_searching
     }
 
     /// Gives a key to the terminal while it is shown, whatever has the focus. Those with ⌘ stay with the app.

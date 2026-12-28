@@ -11,11 +11,11 @@ use sidestack_core::git::Commit;
 use sidestack_core::insights::Insights;
 use sidestack_core::map::Map;
 use sidestack_core::review::Review;
-use sidestack_core::security::secrets::Secrets;
 use sidestack_core::sessions::Session;
 use sidestack_core::{Facts, docs};
 
 use super::commit::{self, Opened, diff_key};
+use super::security::Finding;
 use super::{App, MapPage, News, Tab};
 use crate::terminal;
 
@@ -52,8 +52,8 @@ pub enum Answer {
     Code { request: u32, read: Result<Box<Insights>> },
     /// How it is divided, by the number of the request.
     Map { request: u32, read: Result<Box<Map>> },
-    /// Its secrets that are where they don't belong, by the number of the request.
-    Secrets { request: u32, read: Result<Secrets> },
+    /// Something for the Security tab.
+    Security(Finding),
     /// What a commit changed, by its hash.
     Commit { hash: String, shown: Result<Box<commit::Shown>> },
 }
@@ -137,7 +137,7 @@ impl App {
             Answer::Session { request, review } => self.take_review(request, review),
             Answer::Code { request, read } => self.take_insights(request, read),
             Answer::Map { request, read } => self.take_map(request, read),
-            Answer::Secrets { request, read } => self.take_secrets(request, read),
+            Answer::Security(finding) => self.take_finding(finding),
             Answer::Commit { hash, shown } => self.take_commit(&hash, shown),
         }
     }

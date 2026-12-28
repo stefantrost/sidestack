@@ -431,7 +431,8 @@ pub fn part(
     content: impl IntoIterator<Item = El>,
     k: &Kit,
 ) -> El {
-    let words = col().w_full().gap(4.0).child(paragraph(conclusion, k.c.text_base, k));
+    let conclusion = (!conclusion.is_empty()).then(|| paragraph(conclusion, k.c.text_base, k));
+    let words = col().w_full().gap(4.0).children(conclusion);
     let words = words.children((!about.is_empty()).then(|| small(about, k)));
     let content = [words].into_iter().chain(content).collect();
     section(title, content, k).key(format!("insight-{title}"))
@@ -454,19 +455,35 @@ pub enum Open {
     /// In the History tab, like the next one. By one of its transcripts.
     Session(PathBuf),
     Commit(Commit),
+    /// The holes that an update closes, below its line with this key.
+    Update(String),
+    /// In the browser.
+    Page(String),
+    /// Another project, by its key.
+    Project(String),
 }
 
 impl Open {
     fn go(&self, s: &mut App) {
         match self {
-            Open::File(path) => s.edit_file(path),
-            Open::Function(path, line) => s.edit_line(path, *line),
-            Open::Both(paths) => s.edit_both(paths),
-            Open::Places(places) => s.edit_places(places),
+            Open::File(..) | Open::Function(..) | Open::Both(_) | Open::Places(_) => self.edit(s),
             Open::Way(way) => s.change_map(|page| page.follow(*way)),
             Open::Start(function) => s.change_map(|page| page.start_at(*function)),
             Open::Session(source) => s.open_session(source.clone()),
             Open::Commit(commit) => s.open_commit(commit.clone()),
+            Open::Update(key) => s.toggle_update(key),
+            Open::Page(address) => s.browse_to(address.clone()),
+            Open::Project(key) => s.select(key.clone()),
+        }
+    }
+
+    fn edit(&self, s: &mut App) {
+        match self {
+            Open::File(path) => s.edit_file(path),
+            Open::Function(path, line) => s.edit_line(path, *line),
+            Open::Both(paths) => s.edit_both(paths),
+            Open::Places(places) => s.edit_places(places),
+            _ => {}
         }
     }
 }

@@ -2,7 +2,9 @@
 
 use super::insights::{date, day, files, number};
 use super::{count, list};
+use crate::security::packages::{Ecosystem, GO_ITSELF, Package};
 use crate::security::secrets::{Leak, Open, Place, Searched, Secrets, Why};
+use crate::security::updates::{Hole, Update, Updates, Urgency};
 use crate::text::clean;
 
 /// What to do about leaks.
@@ -78,6 +80,131 @@ pub fn leak(leak: &Leak, most: usize) -> String {
     let more = leak.places.len() - places.len();
     let more = if more > 0 { format!(" and {}", count(more, "more place")) } else { String::new() };
     format!("{}: {}{more}", leak.kind, places.join(", "))
+}
+
+/// What the updates come to, what can't wait first. Says nothing about lists that aren't there.
+pub fn updates(read: &Updates) -> String {
+    let attacks = read.all.iter().filter(|update| update.urgency() == Urgency::Malicious).count();
+    let updates: Vec<&Update> =
+        read.all.iter().filter(|update| update.urgency() != Urgency::Malicious).collect();
+    let words = match attacks {
+        0 => return known_holes(read, &updates),
+        1 => "1 package is an attack: remove it, and make new keys for all that was on this computer.".into(),
+        n => format!(
+            "{n} packages are attacks: remove them, and make new keys for all that was on this computer."
+        ),
+    };
+    if updates.is_empty() { words } else { format!("{words} {}", known_holes(read, &updates)) }
+}
+
+fn known_holes(read: &Updates, updates: &[&Update]) -> String {
+    let holes: usize = updates.iter().map(|update| update.holes.len()).sum();
+    let (closed, open): (Vec<&Update>, Vec<&Update>) = updates.iter().partition(|update| update.to.is_some());
+    if holes == 0 {
+        return no_holes(read.packages);
+    }
+    let mut words = match (holes, closed.len()) {
+        (holes, 0) => format!("There {} without an update so far.", are_holes(holes)),
+        (1, _) => "There is 1 known hole. 1 update closes it.".into(),
+        (holes, 1) => format!("There {}. 1 update {} them.", are_holes(holes), closes(updates, "closes")),
+        (holes, n) => {
+            format!("There {}. {} updates {} them.", are_holes(holes), number(n), closes(updates, "close"))
+        }
+    };
+    if !closed.is_empty() && !open.is_empty() {
+        words += &format!(" For {}, there is none so far.", count(open.len(), "package"));
+    }
+    match updates.iter().filter(|update| update.urgency() == Urgency::Exploited).count() {
+        0 => words,
+        1 => words + " Attackers are known to use a hole in 1 package: begin with that one.",
+        n => words + &format!(" Attackers are known to use holes in {n} packages: begin with those."),
+    }
+}
+
+fn no_holes(packages: usize) -> String {
+    match packages {
+        0 => "No lockfile here names the packages that the project is built from.".into(),
+        1 => "The only package has no known holes.".into(),
+        n => format!("None of the {} packages has a known hole.", number(n)),
+    }
+}
+
+/// `all` when no hole is left after all updates.
+fn closes<'a>(updates: &[&Update], all: &'a str) -> &'a str {
+    if updates.iter().all(|update| update.left == 0) { all } else { "would close most of" }
+}
+
+fn are_holes(holes: usize) -> String {
+    if holes == 1 { "is 1 known hole".into() } else { format!("are {} known holes", number(holes)) }
+}
+
+/// A package with the version to go to.
+pub fn update(update: &Update) -> String {
+    let Package { name, version, .. } = &update.package;
+    let name = if name == GO_ITSELF { "Go" } else { name };
+    let to = match &update.to {
+        _ if update.urgency() == Urgency::Malicious => ", remove it".into(),
+        Some(to) => format!(" → {to}"),
+        None => ", no update yet".into(),
+    };
+    clean(&format!("{name} {version}{to}"))
+}
+
+/// Where a package is named.
+pub fn named_in(package: &Package) -> String {
+    let dev = if package.is_dev { ", only for development" } else { "" };
+    clean(&format!("{}{dev}", package.files.join(", ")))
+}
+
+/// How many holes a package has, and how much the worst one matters.
+pub fn holes(update: &Update) -> String {
+    let worst = urgency(update.urgency());
+    if update.urgency() == Urgency::Malicious {
+        return worst;
+    }
+    format!("{} · {worst}", count(update.holes.len(), "hole"))
+}
+
+pub fn urgency(urgency: Urgency) -> String {
+    match urgency {
+        Urgency::Malicious => "an attack".into(),
+        Urgency::Exploited => "in use".into(),
+        Urgency::Rated(None) => "not rated".into(),
+        Urgency::Rated(Some(0)) => "< 0.1 %".into(),
+        Urgency::Rated(Some(likelihood)) if likelihood < 10 => {
+            format!("{:.1} %", f32::from(likelihood) / 10.0)
+        }
+        Urgency::Rated(Some(likelihood)) => format!("{:.0} %", f32::from(likelihood) / 10.0),
+    }
+}
+
+/// The name that others know a hole by.
+pub fn hole_name(hole: &Hole) -> &str {
+    hole.cve.as_ref().unwrap_or(&hole.id)
+}
+
+/// Where there is more about a hole.
+pub fn hole_page(hole: &Hole) -> String {
+    format!("https://osv.dev/vulnerability/{}", hole.id)
+}
+
+/// Says that nobody works on some packages anymore. `None` when there are none.
+pub fn unmaintained(packages: &[Package]) -> Option<String> {
+    let names: Vec<String> =
+        packages.iter().map(|package| format!("{} {}", package.name, package.version)).collect();
+    match &names[..] {
+        [] => None,
+        [one] => Some(format!("Nobody maintains {one} anymore. New holes in it stay open.")),
+        _ => Some(format!("Nobody maintains {} anymore. New holes in them stay open.", list(&names))),
+    }
+}
+
+/// What is needed for the lists about these, to ask the user for it.
+pub fn download(ecosystems: &[Ecosystem]) -> String {
+    let names: Vec<&str> = ecosystems.iter().map(|ecosystem| ecosystem.label()).collect();
+    // The two lists about all of them have 5 MB together.
+    let size: usize = ecosystems.iter().map(|ecosystem| ecosystem.megabytes()).sum::<usize>() + 5;
+    format!("about {} packages, {size} MB", list(&names))
 }
 
 /// Says how many files for secrets could get into a commit.

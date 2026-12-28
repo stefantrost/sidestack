@@ -80,7 +80,8 @@ fn secrets_are_named_by_kind_and_place_but_never_printed() {
     let home = home();
     let home = home.path();
     let security = |folder: &str| run(home, folder, &["security"]).unwrap();
-    let nothing = "code/other\n\nSECRETS\nNothing that looks like a key or token is in 1 file.\n";
+    let nothing = "code/other\n\nSECRETS\nNothing that looks like a key or token is in 1 file.\n\nUPDATES\nNo lockfile here \
+                   names the packages that the project is built from.\n";
     assert_eq!(security("code/other"), nothing);
 
     // Never written out, or this repository would have one.
@@ -93,6 +94,16 @@ fn secrets_are_named_by_kind_and_place_but_never_printed() {
     let files = "FILES FOR SECRETS\n1 file with secrets could get into a commit.\n- .env, 1 secret value, no git here yet\n";
     assert!(out.contains(files), "{out}");
     assert!(run(home, "secret", &["security"]).unwrap_err().contains("in none of the projects"));
+
+    // Lists are only downloaded when the user has allowed that.
+    write(home, "code/other/requirements.txt", "Django==5.2.8\n");
+    let out = security("code/other");
+    let ask = "UPDATES\nHoles in packages aren't known without public lists (about Python packages, 44 MB). The user can \
+               allow to download them in the Security tab.\n";
+    assert!(out.ends_with(ask), "{out}");
+    let uses = |package: &str| run(home, "", &["security", "uses", package]).unwrap();
+    assert_eq!(uses("django"), "code/other has django 5.2.8 (Python) in requirements.txt\n");
+    assert_eq!(uses("flask"), "No lockfile of your projects names flask.\n");
 }
 
 #[test]

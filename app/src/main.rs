@@ -139,6 +139,7 @@ mod tests {
     use serde_json::{Value, json};
     use sidestack_core::config::{Day, Provider};
     use sidestack_core::git::Commit;
+    use sidestack_core::security::download::Sources;
     use sidestack_core::tools::Tool;
     use sidestack_core::turns::State;
     use sidestack_core::{Agent, Config};
@@ -215,7 +216,10 @@ mod tests {
             let folders = ["~/Projects/personal", "~/Projects/playground"];
             let config = json!({"folders": folders, "llm": llm}).to_string();
             let config = Config::load(&write(".config/sidestack/config.json", &config)).unwrap();
-            let sidestack = Sidestack::new(config, home.path().into(), home.path().join("data"));
+            let mut sidestack = Sidestack::new(config, home.path().into(), home.path().join("data"));
+            // Nobody answers there.
+            let nowhere = || "http://127.0.0.1:9".to_owned();
+            sidestack.sources = Sources { holes: nowhere(), exploited: nowhere(), likelihoods: nowhere() };
             let env = Env { system_dark: true, scale: 2.0 };
             let rt = app(App::new(Ok(sidestack), outside)).headless_runtime(size, env);
             let mut window = Window { home, rt };
@@ -1308,6 +1312,38 @@ mod tests {
         window.wait("both again", |w| w.shows("2 secrets are where they don't belong."));
         window.click("ideas");
         assert_eq!(window.offers("security"), None);
+    }
+
+    #[test]
+    fn lists_of_known_holes_are_downloaded_once_the_user_says_so() {
+        let mut window = Window::open(REPLY, RECORD);
+        let alpha = window.home.path().join("Projects/playground/alpha");
+        let updates = |s: &App| s.security.as_ref().is_some_and(|page| page.updates.is_some());
+        window.click("playground/alpha");
+        window.click("tab-security");
+        window.until("the lockfiles", updates);
+        assert!(
+            window.shows("No lockfile here names the packages") && window.rt.find("allow-lists").is_none()
+        );
+
+        fs::write(alpha.join("requirements.txt"), "django==5.2.8\n").unwrap();
+        window.rt.state.scan();
+        window.wait("the question", |w| w.rt.find("allow-lists").is_some());
+        assert!(window.shows("Python packages, 44 MB") && window.rt.find("downloading").is_none());
+        window.click("allow-lists");
+        window.wait("the failure", |w| w.rt.find("lists-problem").is_some());
+        assert!(window.shows("can't get the known holes of Python packages"));
+        assert_eq!(saved(&window)["known_holes"], true);
+
+        // The field keeps its keys, and leads to the other project.
+        let zeta = window.home.path().join("Projects/personal/zeta");
+        fs::write(zeta.join("requirements.txt"), "Django==5.1\n").unwrap();
+        window.scroll_and_click("package-search");
+        window.write("django");
+        window.press(Key::Enter);
+        window.wait("both projects", |w| w.rt.find("uses-1").is_some());
+        window.scroll_and_click("uses-0");
+        assert_eq!(window.rt.state.selected.as_deref(), Some("personal/zeta"));
     }
 
     #[test]

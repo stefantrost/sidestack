@@ -590,14 +590,15 @@ After this, the user knows what in a project could do harm, and what to do about
 - [x] Keys and tokens in files, commits and sessions. One that was revoked is taken off the list with a click
 - [x] Files such as `.env` that git doesn't ignore
 - [x] The check of commits refuses new keys and tokens
-- [ ] Updates that close known holes, the ones that are used by attackers first, and a search for a package in all projects
+- [x] Updates that close known holes, the ones that are used by attackers first, and a search for a package in all projects
 - [ ] Requests, by what runs before them, such as a check for the login
 - [ ] Workflows on GitHub without set permissions, agents that may do too much, and an icon in the top bar for what can't wait
 - [ ] The user finds the tab useful, and says what is missing
 
 Done when: the user has fixed something because of this tab.
 
-Pointers: `crates/core/src/security/patterns.rs` knows what keys look like, `secrets.rs` beside it where to look.
+Pointers: `crates/core/src/security/patterns.rs` knows what keys look like, `secrets.rs` beside it where to look. `packages.rs` reads
+lockfiles, `download.rs` gets the lists of known holes, `lists.rs` keeps them in `known-holes.db`, and `updates.rs` compares both.
 `crates/core/src/describe/security.rs` has the words, `app/src/security.rs` draws the page, `app/src/state/security.rs` keeps it.
 
 Found out (2026-12-28):
@@ -606,6 +607,11 @@ Found out (2026-12-28):
   that wants a word to begin there misses both. `begins` in `patterns.rs` knows them.
 - Private keys of the same kind all begin with the same 40 to 70 characters. So more of them has to count to tell them apart.
 - One-off runs that scripts start (`claude -p`) are no sessions of the user, and aren't searched.
+- All four lists of holes take 60 MB in the database. npm's takes 13 s the first time, the others 1 to 5 s. Within a week, about 1,000
+  entries of npm change.
+- Results were compared with a separate script on eleven projects: the same but for six holes, where the script was wrong.
+- To see the tab with real lists without the network or the user's settings, give the app its own `HOME` and `SIDESTACK_DATA`, set
+  `known_holes`, and copy `known-holes.db` there.
 - Tests make up their tokens when they run. One that is written out would be on the list, and GitHub refuses to take it.
 
 ## Known problems

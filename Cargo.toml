@@ -16,6 +16,7 @@ strip = "symbols"
 anyhow = "1"
 code-flows = { path = "crates/flows" }
 code-metrics = { path = "crates/metrics" }
+flate2 = "1"
 indexmap = "2"
 jiff = { version = "1", features = ["serde"] }
 # The published version is older than the stable engine. Newer revisions need a newer Rust.
@@ -35,6 +36,7 @@ tree-sitter-rust = "0.24"
 tree-sitter-swift = "0.7"
 tree-sitter-typescript = "0.23"
 ureq = { version = "3", features = ["json"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # Rune is pre-release: all its entries must stay on the same revision.
 # Without native-file-dialog, choosing a folder only fails when the app runs. Tests don't notice.
 rune = { git = "https://github.com/anomalyco/rune", rev = "262dce6c23b5cdd3ef2771a4d24cbdef64733c21", features = ["native-file-dialog"] }

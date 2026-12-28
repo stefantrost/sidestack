@@ -18,6 +18,8 @@ pub struct Config {
     pub projects: Vec<String>,
     pub llm: Llm,
     pub reminder: Reminder,
+    /// Whether to download public lists of known holes in packages. That tells which languages the projects are in.
+    pub known_holes: bool,
 }
 
 /// The weekly reminder of projects left hanging, in local time.

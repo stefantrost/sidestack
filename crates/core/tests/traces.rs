@@ -1,10 +1,12 @@
 //! Sidestack against real files, repositories and a stand-in LLM server.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use jiff::{SignedDuration, Timestamp, ZonedDateTime};
@@ -19,7 +21,9 @@ use sidestack_core::map::{Map, Scope};
 use sidestack_core::reminder::{self, Log};
 use sidestack_core::review::{Left, Review};
 use sidestack_core::river::{Kind, River};
+use sidestack_core::security::download::Sources;
 use sidestack_core::security::secrets::{Leak, Open, Place, Secrets, Why};
+use sidestack_core::security::updates::Updates;
 use sidestack_core::sessions::Session;
 use sidestack_core::tools::Tool;
 use sidestack_core::trend::{Change, Measure};
@@ -237,6 +241,204 @@ fn passwords_are_found_in_what_agents_may_do() {
     run_git(&app, &["add", "subfolder"]);
     let secrets = world.sidestack.secrets(&world.facts("personal/app")).unwrap();
     assert_eq!(secrets.open, [Open { path: "subfolder/b.env".into(), values: 1, why: Why::Committed }]);
+}
+
+/// Stands in for the servers with the lists of known holes.
+struct Holes {
+    address: String,
+    files: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    /// The paths that were asked for.
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+impl Holes {
+    fn new() -> Holes {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let holes = Holes { address, files: Arc::default(), asked: Arc::default() };
+        let (files, asked) = (holes.files.clone(), holes.asked.clone());
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+                let path = lines.next().and_then(|line| Some(line.split(' ').nth(1)?.to_owned()));
+                let path = path.unwrap_or_default();
+                lines.take_while(|line| !line.is_empty()).for_each(drop);
+                let file = files.lock().unwrap().get(&path).cloned();
+                asked.lock().unwrap().push(path);
+                let status = if file.is_some() { "200 OK" } else { "404 Not Found" };
+                let file = file.unwrap_or_default();
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    file.len()
+                );
+                let _ = stream.write_all(&[head.as_bytes(), &file].concat());
+            }
+        });
+        holes
+    }
+
+    fn sources(&self) -> Sources {
+        let at = |path: &str| format!("{}/{path}", self.address);
+        Sources { holes: at("osv"), exploited: at("kev"), likelihoods: at("epss") }
+    }
+
+    fn put(&self, path: &str, content: impl Into<Vec<u8>>) {
+        self.files.lock().unwrap().insert(path.into(), content.into());
+    }
+
+    fn put_archive(&self, ecosystem: &str, records: &[Value]) {
+        let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for record in records {
+            archive
+                .start_file(record["id"].as_str().unwrap(), zip::write::SimpleFileOptions::default())
+                .unwrap();
+            archive.write_all(record.to_string().as_bytes()).unwrap();
+        }
+        self.put(&format!("/osv/{ecosystem}/all.zip"), archive.finish().unwrap().into_inner());
+    }
+
+    fn take_asked(&self) -> Vec<String> {
+        let mut asked = std::mem::take(&mut *self.asked.lock().unwrap());
+        asked.sort();
+        asked
+    }
+}
+
+/// What OSV has about a hole that is there from the first version on.
+fn hole(id: &str, cve: &str, ecosystem: &str, package: &str, fixed: Option<&str>) -> Value {
+    let mut events = vec![json!({"introduced": "0"})];
+    events.extend(fixed.map(|fixed| json!({"fixed": fixed})));
+    json!({"id": id, "modified": "2026-01-02T00:00:00Z", "aliases": [cve], "summary": format!("Bad {package}"),
+           "affected": [{"package": {"ecosystem": ecosystem, "name": package},
+                         "ranges": [{"type": "ECOSYSTEM", "events": events}]}]})
+}
+
+#[test]
+fn updates_that_close_known_holes_are_listed_the_most_urgent_first() {
+    let mut world = World::new();
+    let holes = Holes::new();
+    world.sidestack.sources = holes.sources();
+    let lines = "rare==1.0\nlikely==1.0\nunrated==1.0\nused==1.0\nevil==1.0\nfine==2.0\n";
+    world.write("Projects/personal/app/requirements.txt", lines);
+    world.write("Projects/personal/app/lib/requirements-dev.txt", "likely==1.0\n");
+    holes.put_archive(
+        "PyPI",
+        &[
+            hole("GHSA-rare", "CVE-1", "PyPI", "rare", Some("1.1")),
+            hole("GHSA-likely", "CVE-2", "PyPI", "likely", Some("1.1")),
+            hole("PYSEC-likely", "CVE-2", "PyPI", "Likely", Some("1.1")),
+            hole("GHSA-likely-too", "CVE-3", "PyPI", "likely", Some("1.3")),
+            hole("GHSA-unrated", "CVE-4", "PyPI", "unrated", None),
+            hole("GHSA-used", "CVE-5", "PyPI", "used", Some("2.0")),
+            hole("MAL-evil", "GHSA-evil", "PyPI", "evil", None),
+            hole("GHSA-fine", "CVE-6", "PyPI", "fine", Some("2.0")),
+        ],
+    );
+    holes.put("/kev", json!({"vulnerabilities": [{"cveID": "CVE-5"}]}).to_string());
+    let mut scores = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let table =
+        "#model:1\ncve,epss,percentile\nCVE-1,0.002,0.1\nCVE-2,0.14,0.9\nCVE-3,0.05,0.8\nCVE-5,0.01,0.5\n";
+    scores.write_all(table.as_bytes()).unwrap();
+    holes.put("/epss", scores.finish().unwrap());
+
+    // Nothing is asked for until the user says so.
+    let read = |world: &World| world.sidestack.updates(&world.facts("personal/app")).unwrap();
+    let before = read(&world);
+    assert_eq!((before.packages, before.time, before.all.len()), (6, None, 0));
+    assert!(before.is_outdated(Timestamp::now()));
+    assert!(world.sidestack.refresh_lists(&before.ecosystems).is_err() && holes.take_asked().is_empty());
+
+    world.sidestack.config.known_holes = true;
+    world.sidestack.refresh_lists(&before.ecosystems).unwrap();
+    assert_eq!(holes.take_asked(), ["/epss", "/kev", "/osv/PyPI/all.zip"], "only what the project needs");
+    let updates = read(&world);
+    assert!(updates.time.is_some() && !updates.is_outdated(Timestamp::now()));
+    let lines: Vec<String> = updates
+        .all
+        .iter()
+        .map(|update| {
+            format!("{}: {}", describe::security::update(update), describe::security::holes(update))
+        })
+        .collect();
+    let expected = [
+        "evil 1.0, remove it: an attack",
+        "used 1.0 → 2.0: 1 hole · in use",
+        "likely 1.0 → 1.3: 2 holes · 14 %",
+        "unrated 1.0, no update yet: 1 hole · not rated",
+        "rare 1.0 → 1.1: 1 hole · 0.2 %",
+    ];
+    assert_eq!(lines, expected);
+    assert_eq!(updates.all[2].package.files, ["requirements.txt", "lib/requirements-dev.txt"]);
+    assert_eq!(updates.all[2].holes[0].cve.as_deref(), Some("CVE-2"));
+    let words = describe::security::updates(&updates);
+    let expected = "1 package is an attack: remove it, and make new keys for all that was on this computer. There are 5 \
+                    known holes. 3 updates would close most of them. For 1 package, there is none so far. Attackers are \
+                    known to use a hole in 1 package: begin with that one.";
+    assert_eq!(words, expected);
+
+    // On the same day, the lists are good enough.
+    world.sidestack.refresh_lists(&updates.ecosystems).unwrap();
+    assert!(holes.take_asked().is_empty());
+
+    // The day after, only what has changed is asked for: one hole is new, and one was taken back.
+    let list = rusqlite::Connection::open(world.dir.path().join("data/known-holes.db")).unwrap();
+    let another_day = || list.execute("UPDATE lists SET fetched = fetched - 90000", []).unwrap();
+    another_day();
+    let changed = "2026-01-03T00:00:00.123456Z,GHSA-new\n2026-01-03T00:00:00Z,GHSA-used\n2026-01-02T00:00:00Z,GHSA-rare\n";
+    holes.put("/osv/PyPI/modified_id.csv", changed);
+    let new = hole("GHSA-new", "CVE-7", "PyPI", "fine", Some("2.1"));
+    holes.put("/osv/PyPI/GHSA-new.json", new.to_string());
+    assert!(read(&world).is_outdated(Timestamp::now()));
+    world.sidestack.refresh_lists(&updates.ecosystems).unwrap();
+    let asked =
+        ["/epss", "/kev", "/osv/PyPI/GHSA-new.json", "/osv/PyPI/GHSA-used.json", "/osv/PyPI/modified_id.csv"];
+    assert_eq!(holes.take_asked(), asked);
+    let names = |updates: &Updates| -> Vec<String> {
+        updates.all.iter().map(|update| update.package.name.clone()).collect()
+    };
+    assert_eq!(names(&read(&world)), ["evil", "likely", "fine", "unrated", "rare"]);
+
+    // Without a connection, what is there still counts.
+    another_day();
+    world.sidestack.sources = Sources { holes: "http://127.0.0.1:9/osv".into(), ..holes.sources() };
+    let why = world.sidestack.refresh_lists(&updates.ecosystems).unwrap_err().to_string();
+    assert_eq!(why, "can't get the known holes of Python packages");
+    assert_eq!(names(&read(&world)).len(), 5);
+}
+
+#[test]
+fn a_package_is_found_in_all_projects_and_the_project_of_somebody_else_is_known() {
+    let world = World::new();
+    let lock = r#"{"packages": {"node_modules/axios": {"version": "1.2.3"}, "node_modules/b/node_modules/axios": {"version": "0.9.0"}}}"#;
+    world.write("Projects/personal/app/web/package-lock.json", lock);
+    world.write("Projects/personal/app/node_modules/x/package-lock.json", lock);
+    world.write("Projects/playground/tool/yarn.lock", "axios@^1:\n  version \"1.2.3\"\n");
+    world.write("Projects/work/client/yarn.lock", "axios@^1:\n  version \"1.2.3\"\n");
+    let found = world.sidestack.uses("Axios").unwrap();
+    let found: Vec<String> = found
+        .iter()
+        .map(|(project, package)| {
+            format!("{} {} {}", project.key(), package.version, package.files.join(" "))
+        })
+        .collect();
+    let expected = [
+        "personal/app 0.9.0 web/package-lock.json",
+        "personal/app 1.2.3 web/package-lock.json",
+        "playground/tool 1.2.3 yarn.lock",
+    ];
+    assert_eq!(found, expected);
+    assert!(world.sidestack.uses("axio").unwrap().is_empty());
+
+    let app = world.dir.path().join("Projects/personal/app");
+    run_git(&app, &["init", "-qb", "main"]);
+    run_git(&app, &["config", "user.email", "me@example.com"]);
+    assert!(git::has_own_commits(&app).unwrap(), "there are none yet");
+    run_git(&app, &["add", "web"]);
+    run_git(&app, &["commit", "-qm", "Theirs"]);
+    assert!(!git::has_own_commits(&app).unwrap());
+    let mine = ["commit", "-q", "--allow-empty", "-m", "Mine", "--author", "Me <ME@example.com>"];
+    run_git(&app, &mine);
+    assert!(git::has_own_commits(&app).unwrap());
 }
 
 #[test]

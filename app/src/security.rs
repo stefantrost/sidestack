@@ -1,4 +1,6 @@
-//! The Security tab: secrets where they don't belong. See decision 67.
+//! The Security tab: secrets where they don't belong, and packages with known holes. See decisions 67 and 69.
+
+mod packages;
 
 use rune::{Color, El, col, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
@@ -17,7 +19,9 @@ pub fn page(s: &App, k: &Kit) -> El {
     let Some(page) = &s.security else { return col() };
     reading(&page.secrets, "the project", k, |read| {
         let parts = [Some(leaks(page, read, k)), open_files(&read.open, k)];
-        col().w_full().gap(36.0).children(parts.into_iter().flatten())
+        let parts =
+            parts.into_iter().flatten().chain([packages::updates(s, page, k), packages::uses(page, k)]);
+        col().w_full().gap(36.0).children(parts)
     })
 }
 

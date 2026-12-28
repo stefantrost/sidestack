@@ -474,6 +474,17 @@ pub fn is_pushed(dir: &Path, hash: &str) -> Result<bool> {
     Ok(!run(dir, &ask)?.trim().is_empty())
 }
 
+/// Whether one of the commits is by the user, or there are none. Also when git doesn't know who that is.
+pub fn has_own_commits(dir: &Path) -> Result<bool> {
+    let email = run(dir, &["config", "user.email"]).unwrap_or_default();
+    let by = |who: &[&str]| run(dir, &[&["log", "--all", "-n", "1", "--format=%h"], who].concat());
+    let email = email.trim();
+    if email.is_empty() || by(&[])?.is_empty() {
+        return Ok(true);
+    }
+    Ok(!by(&["--fixed-strings", "--regexp-ignore-case", &format!("--author=<{email}>")])?.is_empty())
+}
+
 /// Whether git has a file at `path`, committed or staged.
 pub fn is_tracked(dir: &Path, path: &str) -> Result<bool> {
     Ok(!run(dir, &["ls-files", "-z", "--", &format!(":(literal){path}")])?.is_empty())
