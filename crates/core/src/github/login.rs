@@ -46,7 +46,7 @@ pub(super) struct App {
     pub client_id: String,
     client_secret: String,
     /// Its private key, to act in its own name.
-    pem: String,
+    pub pem: String,
 }
 
 #[derive(Serialize, Deserialize)]

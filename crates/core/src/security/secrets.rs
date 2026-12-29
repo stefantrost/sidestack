@@ -216,6 +216,20 @@ pub(crate) fn staged(dir: &Path, revoked: &BTreeSet<String>) -> Result<Vec<Leak>
     Ok(search.left(revoked))
 }
 
+/// Those in the commits that these revisions of git stand for.
+pub(crate) fn outgoing(dir: &Path, revisions: &[&str], revoked: &BTreeSet<String>) -> Result<Vec<Leak>> {
+    let mut search = Search::default();
+    git::each_addition(dir, revisions, |commit, path, text| {
+        for (found, _, is_harmless) in in_text(text.as_bytes(), keys) {
+            if is_harmless {
+                search.harmless.insert(found.mark.clone());
+            }
+            search.add(found, Place::Commit { commit: commit.clone(), path: path.into(), is_pushed: false });
+        }
+    })?;
+    Ok(search.left(revoked))
+}
+
 #[derive(Default)]
 struct Search {
     leaks: Vec<Leak>,
@@ -290,7 +304,7 @@ impl Search {
 
     fn commits(&mut self, dir: &Path) -> Result<()> {
         let mut found = Vec::new();
-        self.searched.commits = git::each_addition(dir, |commit, path, text| {
+        self.searched.commits = git::each_addition(dir, &["--all"], |commit, path, text| {
             found.extend(keys(text.as_bytes()).into_iter().map(|key| (key, commit.clone(), path.to_owned())));
         })?;
         // The oldest one counts, and comes last.

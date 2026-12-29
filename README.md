@@ -201,7 +201,8 @@ A click on one shows what it changes, with the comments below the lines they are
 click. `]`, `[`, `j` and `k` work as for a commit. **Conversation** has all that was said elsewhere: the description, general comments
 and reviews, and threads about code that has changed since. ⌘R asks GitHub again, and so does coming back to the window.
 
-You can't write comments in Sidestack yet. **Open on GitHub** leads to the page where you can.
+You can't write comments in Sidestack yet. **Open on GitHub** leads to the page where you can. Agents can open pull requests, if you
+[let them push](#let-agents-push).
 
 ### Connect GitHub
 
@@ -209,8 +210,8 @@ Nothing is asked of GitHub until you connect it. For that, you create a
 [GitHub app](https://docs.github.com/en/apps/overview) that belongs to you. That takes a minute, and once is enough for all projects:
 
 1. Click **Connect GitHub…** in the PRs tab of any project. Your browser opens GitHub, with the settings of the app filled in.
-2. Give the app a name and click **Create GitHub App**. Later, agents will write their comments under this name, so that others can tell
-   them from yours. No other app on GitHub may have the same.
+2. Give the app a name and click **Create GitHub App**. Agents appear on GitHub under this name, with `[bot]` behind it, so that others
+   can tell them from you. No other app on GitHub may have the same.
 3. Allow the app to act for you.
 4. Choose the repositories it may use and click **Install**. Then go back to Sidestack.
 
@@ -218,13 +219,43 @@ If the tab says that GitHub doesn't show a repository to your app, click **Choos
 
 ### What the app may do
 
-- **Read code and pull requests, and write on pull requests**, only in the repositories you chose. Sidestack only reads so far. The app
-  can't push or merge. It also gets to see what is public on GitHub anyway.
+- **Read code and pull requests, and write on pull requests**, only in the repositories you chose. The app can't push or merge, unless
+  you [allow it](#let-agents-push). It also gets to see what is public on GitHub anyway.
 - **It is private**: nobody else can install it. So it works in the repositories of your own account, but not in those of an
   organization, even if you own that. Pull requests by others in your repositories are shown.
-- **Sidestack talks to GitHub directly**, with no server in between, and sends nothing from your projects.
+- **Sidestack talks to GitHub directly**, with no server in between. It sends nothing from your projects, except what an agent pushes.
 - **Your login and the app's private key** are in `github.json` in Sidestack's [data folder](#settings). Only your account on this
   computer can read that file, but so can all programs that you run, agents too. Don't copy it anywhere.
+
+### Let agents push
+
+With one more right, agents can push their branch and open a pull request. It comes from your app and not from you, so you can review
+and approve it. This is off until you do these three steps:
+
+1. Click **Open the app on GitHub** in the settings (⌘,). Under **Permissions & events**, set **Contents** to “Read and write” and save.
+2. **Accept the change**: GitHub sends you a mail about it, and also asks on the page of the app under
+   [your installed apps](https://github.com/settings/installations). Until then, the app can't push.
+3. **Protect your main branch**, because GitHub has no right for pushing only: this one also allows merging, changing any branch, and
+   making tags and releases. In the settings of each repository, under Rules, Rulesets, add a branch ruleset for the default branch
+   with **Restrict updates**, and yourself (“Repository admin”) on the bypass list. If a tag starts something, such as a release, add a
+   tag ruleset with **Restrict creations** as well. For private repositories, rulesets need a paid plan of GitHub.
+
+Then tell an agent to open a pull request. Those that Sidestack starts know how, and others can read it in `sidestack --help`:
+
+    sidestack pr create "Add a login" "Keeps the session in a file, so that ..."
+    sidestack pr push      # adds later commits to it
+
+The command keeps to limits that GitHub doesn't have. It only pushes the branch that is checked out, never the main branch or tags, and
+overwrites nothing. It refuses
+
+- commits that are on your main branch here but not on GitHub, because the pull request would publish them, too: push them first
+- commits with a key or token, also when a later one takes it out
+- a branch that GitHub has already without a pull request, as it may be somebody else's
+- changes to workflows in `.github/workflows`: GitHub wants yet another right for those
+
+**These limits are not a wall.** An agent runs with your account on this computer. One that wants to could read the login, use it without
+the command, and change what the app may change. The rulesets still stop it when it acts as the app, but not when it uses your own
+login, if you are on the bypass list. To take the right back, set **Contents** to “Read-only” again. That counts at once.
 
 ### Disconnect, and when something is wrong
 
@@ -234,6 +265,7 @@ on GitHub** leads to it, and the button for deleting is under Advanced.
 - **GitHub wants you to sign in again**: click **Sign in**. This happens when you haven't looked at a pull request for six months, or
   have revoked the app's access.
 - **GitHub shows “404” when you sign in**: the app was deleted. Disconnect, then connect again to create a new one.
+- **An agent may not push**: the command says what is missing. Most often, step 2 of [Let agents push](#let-agents-push).
 - **The port can't be opened**: GitHub leads your browser back to a port on this computer that the app remembers, and another program is
   using it. Close that program, or disconnect and connect again.
 - **The changes are missing**: GitHub doesn't send very large ones. They are on its page.

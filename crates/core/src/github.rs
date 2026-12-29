@@ -1,5 +1,6 @@
-//! Pull requests on GitHub, read through an app that the user creates there for themselves. See decision 74.
+//! Pull requests on GitHub, through an app that the user creates there for themselves. See decisions 74 and 75.
 
+mod bot;
 mod connect;
 mod http;
 mod login;
@@ -7,6 +8,7 @@ pub mod pulls;
 
 use std::path::Path;
 
+pub(crate) use bot::{Bot, Opened};
 pub use connect::Visit;
 pub use login::Connection;
 

@@ -14,6 +14,9 @@ strip = "symbols"
 
 [workspace.dependencies]
 anyhow = "1"
+# What `ureq` uses, for the signature that GitHub wants of an app.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+base64 = "0.23"
 code-flows = { path = "crates/flows" }
 code-metrics = { path = "crates/metrics" }
 flate2 = "1"

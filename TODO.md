@@ -166,10 +166,12 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       `on_comment` of Rune's diff view has the “+” beside a line. Threads are resolved with GraphQL, not REST. A public repository that
       the app isn't installed on can be read, but not written to: say so before somebody has typed a comment.
 - [ ] PRs: agents read the open threads and answer them, in the name of the app
-      A command `sidestack pr`, and a button that starts an agent on a pull request. The app's private key signs for a token of its own, see
-      `login.rs` in `crates/core/src/github/`. Only pass on comments of the owner, members and collaborators (`authorAssociation`), as
-      anybody can write in a public repository. An answer about a fix waits until its commit is pushed, as agents don't push. Each
-      comment begins with the name of the agent, and none approves.
+      More for the command `sidestack pr`, and a button that starts an agent on a pull request. `bot.rs` in `crates/core/src/github/` acts
+      in the name of the app. Only pass on comments of the owner, members and collaborators (`authorAssociation`), as anybody can write
+      in a public repository. An answer about a fix waits until its commit is pushed, with `sidestack pr push`. Each comment begins with
+      the name of the agent, and none approves.
+- [x] PRs: agents push their branch and open a pull request, in the name of the app
+      `sidestack pr create` and `sidestack pr push`, once the user has given the app the right to write code (decision 75).
 
 ## To try
 

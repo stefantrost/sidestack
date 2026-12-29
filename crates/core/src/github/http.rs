@@ -5,6 +5,7 @@ use std::time::Duration;
 use anyhow::{Error, Result, anyhow};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use ureq::config::RedirectAuthHeaders;
 use ureq::http::Response;
 use ureq::{Agent, Body};
@@ -36,7 +37,14 @@ pub fn refusal(mut reply: Reply) -> Error {
     #[derive(Deserialize)]
     struct Said {
         message: String,
+        /// What exactly is wrong, for some requests.
+        #[serde(default)]
+        errors: Vec<Value>,
     }
-    let why = reply.body_mut().read_json::<Said>().map(|said| format!(": {}", text::clean(&said.message)));
+    let why = reply.body_mut().read_json::<Said>().map(|said| {
+        let details = said.errors.iter().filter_map(|error| error["message"].as_str());
+        let all: Vec<&str> = [&*said.message].into_iter().chain(details).collect();
+        format!(": {}", text::clean(&all.join(", ")))
+    });
     anyhow!("GitHub answered {}{}", reply.status(), why.unwrap_or_default())
 }

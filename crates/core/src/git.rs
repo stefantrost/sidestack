@@ -83,8 +83,8 @@ pub fn look(dir: &Path) -> Result<Option<Look>> {
 pub fn read(dir: &Path, look: &Look) -> Result<Git> {
     let mut git = Git::default();
     let unborn = parse_status(&look.status, &mut git);
-    let remotes = run(dir, &["remote"])?;
-    let remote = remotes.lines().find(|r| *r == "origin").or(remotes.lines().next());
+    let remote = remote(dir)?;
+    let remote = remote.as_deref();
     if let Some(remote) = remote {
         git.has_remote = true;
         // A remote may have no address.
@@ -103,6 +103,12 @@ pub fn read(dir: &Path, look: &Look) -> Result<Git> {
     git.unpushed = unpushed.trim().parse().context("unexpected `git rev-list` output")?;
     git.read_commits(dir)?;
     Ok(git)
+}
+
+/// The remote that counts when there are several.
+fn remote(dir: &Path) -> Result<Option<String>> {
+    let remotes = run(dir, &["remote"])?;
+    Ok(remotes.lines().find(|r| *r == "origin").or(remotes.lines().next()).map(str::to_owned))
 }
 
 impl Git {
@@ -427,12 +433,17 @@ impl Diff {
     }
 }
 
-/// Calls `take` with each commit on any branch, the newest first, and what it added: its message with an empty path,
+/// Calls `take` with each commit of these revisions, the newest first, and what it added: its message with an empty path,
 /// then the new lines of each file, which can come in several pieces. Returns how many commits there are.
-pub fn each_addition(dir: &Path, mut take: impl FnMut(&Commit, &str, &str)) -> Result<usize> {
-    let what = ["log", "--all", "--patch", "--unified=0", "--no-renames", "--no-diff-merges", "--no-color"];
+pub fn each_addition(
+    dir: &Path,
+    revisions: &[&str],
+    mut take: impl FnMut(&Commit, &str, &str),
+) -> Result<usize> {
+    let what = ["log", "--patch", "--unified=0", "--no-renames", "--no-diff-merges", "--no-color"];
     let how = ["--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
-    let log = run(dir, &[&what[..], &how, &["--format=%x1e%h%x1f%ct%x1f%at%x1f%s%x00%b%x00"]].concat())?;
+    let form = ["--format=%x1e%h%x1f%ct%x1f%at%x1f%s%x00%b%x00"];
+    let log = run(dir, &[&what[..], &how, &form, revisions].concat())?;
     let mut count = 0;
     for part in log.trim_start_matches('\u{1e}').split("\n\u{1e}").filter(|part| !part.is_empty()) {
         let mut parts = part.splitn(3, '\0');
@@ -466,6 +477,61 @@ fn additions(patch: &str) -> Vec<(&str, String)> {
         }
     }
     all
+}
+
+/// What a branch has that the remote doesn't, as of the last fetch.
+#[derive(Debug)]
+pub struct Outgoing {
+    pub hash: String,
+    pub commits: usize,
+    /// How many of them are on the main branch here, too.
+    pub of_main: usize,
+    remote: String,
+    /// All that the remote has.
+    known: String,
+}
+
+impl Outgoing {
+    /// Those commits, for git.
+    pub fn range(&self) -> [&str; 3] {
+        [&self.hash, "--not", &self.known]
+    }
+}
+
+pub fn outgoing(dir: &Path, branch: &str, main: &str) -> Result<Outgoing> {
+    let remote = remote(dir)?.context("there is no remote")?;
+    let known = format!("--remotes={remote}");
+    let hash = run(dir, &["rev-parse", "--verify", &format!("{HEADS}{branch}")])?.trim().to_owned();
+    let count = |from: &str| -> Result<usize> {
+        let count = run(dir, &["rev-list", "--count", from, "--not", &known])?;
+        count.trim().parse().context("unexpected `git rev-list` output")
+    };
+    let commits = count(&hash)?;
+    // Fails when there is no main branch here, or it shares nothing with this one.
+    let shared = run(dir, &["merge-base", &hash, &format!("{HEADS}{main}")]).ok();
+    let of_main = shared.map_or(Ok(0), |shared| count(shared.trim()))?;
+    Ok(Outgoing { hash, commits, of_main, remote, known })
+}
+
+/// Pushes what is new on a branch to the repository at `address`, where the header `login` lets it in. The branch only
+/// moves forward there, and no tags go along. What the user has set for git doesn't count, or it could go there in their
+/// name.
+pub fn push(dir: &Path, address: &str, login: &str, branch: &str, new: &Outgoing) -> Result<()> {
+    let to = format!("{}:{HEADS}{branch}", new.hash);
+    let mut git =
+        command(dir, &["push", "--quiet", "--no-follow-tags", "--recurse-submodules=no", address, &to]);
+    git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TERMINAL_PROMPT", "0");
+    // Not as an argument, which every program on the computer can read.
+    let header = format!("http.{address}.extraHeader");
+    git.env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", "credential.helper")
+        .env("GIT_CONFIG_VALUE_0", "")
+        .env("GIT_CONFIG_KEY_1", header)
+        .env("GIT_CONFIG_VALUE_1", login);
+    output(git, "push")?;
+    // As git itself notes it for a remote with a name.
+    run(dir, &["update-ref", &format!("refs/remotes/{}/{branch}", new.remote), &new.hash])?;
+    Ok(())
 }
 
 /// Whether a remote has a commit, as of the last fetch.

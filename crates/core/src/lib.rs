@@ -2,7 +2,7 @@
 //! Everything Sidestack stores goes to its own data folder. In a project it only changes `TODO.md` and
 //! adds a missing README, when the user asks for that in the window, and it creates the folder of a new one.
 //! The user's git config gets a line when they want their commits to be checked. GitHub is only asked once they have
-//! connected it.
+//! connected it, and gets the branch of an agent that wants to open a pull request.
 
 pub mod agents;
 pub mod architecture;
@@ -32,6 +32,7 @@ pub mod review;
 pub mod river;
 pub mod scope;
 pub mod security;
+pub mod sending;
 pub mod sessions;
 pub mod store;
 pub mod terminals;
@@ -70,6 +71,7 @@ use security::rights::{self, Right};
 use security::secrets::{self, Secrets};
 use security::updates::{self, Updates};
 use security::{licenses, sbom};
+use sending::{Proposal, Sent};
 use sessions::Session;
 use todo::{Change, Ticket};
 use trend::Earlier;
@@ -368,6 +370,12 @@ impl Sidestack {
     /// One of them, with what it changes and what was said about it.
     pub fn pull(&self, at: &Repository, number: u64) -> Result<Pull> {
         self.github().pull(at, number)
+    }
+
+    /// Pushes the branch that is checked out in a project, in the name of the user's app, and opens a pull request with
+    /// the proposal unless there is one.
+    pub fn send(&self, facts: &Facts, proposal: Option<Proposal>) -> Result<Sent> {
+        sending::send(&self.github(), facts, proposal, &secrets::revoked(&self.data)?)
     }
 
     /// Has the LLM write a README for a project without one.

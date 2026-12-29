@@ -774,3 +774,33 @@ Not chosen:
 - A second account for agents. GitHub allows one, but it needs an e-mail address and an invitation to each repository.
 - Reading the changes with `git fetch`. It would write to the project, and GitHub's line numbers are those of its own changes. The price
   is that only three lines around each change are there.
+
+## 75. Agents push their own branch, in the name of the app (user, details by agent, 2026-12-29)
+The user wants agents to open pull requests, and gave the app the right to write code for it. This changes decision 74, where the app
+couldn't push, and is an exception to decision 2: Sidestack pushes, but only what an agent has committed, and only when it is told to.
+
+GitHub has no right for pushing only. The one it takes also allows merging, tags and releases, and in this project a tag publishes a
+release. The user knows that. So the limits are in two places:
+
+- `sidestack pr` only pushes the branch that is checked out, never the main one or a tag, and never by force. Git's settings of the
+  user don't count for it, as they could send it there in the user's name.
+- Rulesets on GitHub keep the app from the main branch, whatever an agent does with its token. The user sets them up. They can't stop an
+  agent that takes the user's own login from the file, which the README says.
+
+Agent's choices:
+
+- New apps still begin without the right. Who only wants to look at pull requests shouldn't have to give it. The README has the steps,
+  and the command names what is missing, with the address.
+- It refuses when the branch has commits of the main branch that GitHub doesn't have. The first real case had 33 of those: they would
+  have become public with a pull request about one. There is no option for it, because an agent would use it.
+- It looks for keys and tokens in each commit, not only in the files, as what is pushed once is public for good.
+- A branch that is on GitHub without a pull request is left alone. It could be the pages of a website or somebody's work.
+- The token is for one repository and ends after an hour. Git gets it through its environment, not as an argument that every program can
+  read. It isn't stored.
+- Agents only open a pull request when the user asks for it. Tickets are still merged here (decision 35).
+- `aws-lc-rs` signs for the app. It was there already, for HTTPS.
+
+Not chosen:
+
+- The user's SSH key or login: the pull request would be the user's, who couldn't approve it then.
+- Asking the user in the app before each push. They have asked the agent for it, and can look at the pull request before they merge it.
