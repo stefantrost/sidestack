@@ -746,3 +746,31 @@ Decision 72 left them out, because they are outside of the folders that the user
 - Licenses that one can choose from are always in the same order, or `MIT OR Apache-2.0` and `Apache-2.0 OR MIT` would count as two.
 
 Not chosen: `cargo metadata` and `go list`, which can download things, and asking crates.io, which would tell it the packages.
+
+## 74. Pull requests, through a GitHub app of the user's own (user, details by agent, 2026-12-29)
+The user wants to see pull requests, comment on them for coworkers or agents, and have agents comment, too, all of it also on GitHub.
+Agents should have an identity of their own there. This is the first time that Sidestack talks to GitHub: decision 2 still holds for
+projects, which it doesn't fetch into, and the changes come from GitHub.
+
+- Each user creates an app on GitHub. In its own name, it can write for agents, as `NAME[bot]`, and in the user's name for them. There
+  can't be one for all, because its private key would have to be in Sidestack, where anybody could take it out.
+- The app is private. So it can't be installed by others, but only works in repositories of the user's own account. The user said that
+  this is enough. For organizations, it would have to be public, or belong to the organization.
+- It may read code and write on pull requests. Pushing and merging need the right to write code, which it doesn't have. GitHub has no
+  smaller right for comments, so it could also approve: Sidestack must never send that.
+- GitHub fills in the app's settings from a form and leads back to a page on this computer. A random word tells its answers from those
+  of others, and only requests to this very address are answered. The port stays the same, as the app on GitHub knows it.
+- The login is in a file that only the user can read, like the keys in `~/.ssh`. The keychain would ask again after each update of a
+  local build, once for the app and once for the command, as macOS doesn't know them again (decision 37 had that with Ghostty).
+- Being connected is the setting. There is no switch in the config file that could say something else.
+- GitHub is asked when the tab is opened, when the user comes back to the window and with ⌘R. When only something on this computer has
+  changed, not again within five minutes. Nothing is stored.
+- Threads are below their lines, by Rune's diff view. Those whose line is gone or not among the changes are in the conversation.
+
+Not chosen:
+
+- GitHub's `gh` command, which the agent had proposed first. It would keep the login and need no app, but agents would write in the
+  user's name, and each agent on the computer could do all that the user can.
+- A second account for agents. GitHub allows one, but it needs an e-mail address and an invitation to each repository.
+- Reading the changes with `git fetch`. It would write to the project, and GitHub's line numbers are those of its own changes. The price
+  is that only three lines around each change are there.

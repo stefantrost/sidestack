@@ -8,6 +8,7 @@ mod menu;
 mod new_project;
 mod outside;
 mod placement;
+mod pulls;
 mod security;
 mod settings;
 mod sidebar;
@@ -34,7 +35,7 @@ fn on_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
     if shell::is_sidebar_toggle(ev) {
         s.sidebar.toggle();
     } else if ev.is_command('r') {
-        s.scan();
+        s.refresh();
     } else if ev.is_command('j') {
         s.toggle_split(s.split.side);
     } else {
@@ -126,6 +127,8 @@ fn main() {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
     use std::os::unix::fs::PermissionsExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -139,6 +142,7 @@ mod tests {
     use serde_json::{Value, json};
     use sidestack_core::config::{Day, Provider};
     use sidestack_core::git::Commit;
+    use sidestack_core::github::Site;
     use sidestack_core::security::download::Sources;
     use sidestack_core::tools::Tool;
     use sidestack_core::turns::State;
@@ -220,6 +224,7 @@ mod tests {
             // Nobody answers there.
             let nowhere = || "http://127.0.0.1:9".to_owned();
             sidestack.sources = Sources { holes: nowhere(), exploited: nowhere(), likelihoods: nowhere() };
+            sidestack.site = Site::at(&nowhere());
             let env = Env { system_dark: true, scale: 2.0 };
             let rt = app(App::new(Ok(sidestack), outside)).headless_runtime(size, env);
             let mut window = Window { home, rt };
@@ -2161,6 +2166,159 @@ mod tests {
         write(&mut window, "g h");
         window.wait("the space after a field", |w| w.prints("[g h]"));
         assert_eq!(window.rt.state.planning.ticket.text, "e f");
+    }
+
+    /// A stand-in for GitHub. Finds the answer to a request by a part of it, the first that fits.
+    fn github(answers: &Arc<Mutex<Vec<(&'static str, String)>>>) -> Site {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = Site::at(&format!("http://{}", listener.local_addr().unwrap()));
+        let answers = answers.clone();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut reader = BufReader::new(&stream);
+                let (mut request, mut length) = (String::new(), 0);
+                while !request.ends_with("\r\n\r\n") && reader.read_line(&mut request).unwrap() > 0 {
+                    let field = request.lines().next_back().unwrap_or_default().to_lowercase();
+                    let value = field.strip_prefix("content-length: ");
+                    length = value.map_or(length, |value| value.parse().unwrap());
+                }
+                reader.take(length).read_to_string(&mut request).unwrap();
+                let answers = answers.lock().unwrap();
+                let answer = answers.iter().find(|(part, _)| request.contains(part));
+                let (status, body) = answer.map_or(("404 Not Found", "{}"), |(_, body)| ("200 OK", body));
+                let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\n", body.len());
+                let _ = stream.write_all(format!("{head}Connection: close\r\n\r\n{body}").as_bytes());
+            }
+        });
+        site
+    }
+
+    /// A window on alpha, which is on GitHub at `site`. The user has connected that when `is_connected`.
+    fn window_on_github(site: Site, is_connected: bool) -> Window {
+        let mut window = Window::open(REPLY, RECORD);
+        let home = window.home.path().to_owned();
+        let alpha = home.join("Projects/playground/alpha");
+        for args in [&["init", "-q"][..], &["remote", "add", "origin", "git@github.com:zoe/alpha.git"]] {
+            assert!(Command::new("git").args(args).current_dir(&alpha).status().unwrap().success());
+        }
+        if is_connected {
+            let app =
+                json!({"id": 7, "slug": "zoe-agents", "client_id": "a", "client_secret": "b", "pem": "c"});
+            let tokens = json!({"access": "d", "refresh": null, "until": null});
+            let login = json!({"app": app, "port": 0, "user": {"name": "zoe", "tokens": tokens}});
+            fs::create_dir_all(home.join("data")).unwrap();
+            fs::write(home.join("data/github.json"), login.to_string()).unwrap();
+        }
+        let config = Config::load(&home.join(".config/sidestack/config.json")).unwrap();
+        let mut sidestack = Sidestack::new(config, home.clone(), home.join("data"));
+        sidestack.site = site;
+        let env = Env { system_dark: true, scale: 2.0 };
+        window.rt = app(App::new(Ok(sidestack), RECORD)).headless_runtime((1040.0, 680.0), env);
+        window.until("the first scan", |s| s.projects.is_some());
+        window.click("playground/alpha");
+        window
+    }
+
+    #[test]
+    fn github_is_connected_from_the_tab_for_pull_requests() {
+        let mut window = window_on_github(Site::at("http://127.0.0.1:9"), false);
+        window.click("tab-pulls");
+        window.click("connect-github");
+        assert!(window.rt.find("connecting").is_some() && window.rt.find("connect-github").is_none());
+        window.click("stop-connecting");
+        assert!(window.rt.find("connecting").is_none() && window.rt.find("connect-github").is_some());
+        // Its login leads to a port that something else has.
+        let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+        let app = json!({"id": 7, "slug": "zoe-agents", "client_id": "a", "client_secret": "b", "pem": "c"});
+        let login = json!({"app": app, "port": taken.local_addr().unwrap().port(), "user": null});
+        fs::create_dir_all(window.home.path().join("data")).unwrap();
+        fs::write(window.home.path().join("data/github.json"), login.to_string()).unwrap();
+        window.click("connect-github");
+        window.wait("why it doesn't work", |w| w.rt.find("github-problem").is_some());
+        assert!(window.shows("GitHub wants you to sign in again."));
+        // A project that is elsewhere has no such tab.
+        window.click("personal/zeta");
+        assert!(window.rt.find("tab-pulls").is_none());
+        assert_eq!(window.offers("pulls"), None);
+    }
+
+    #[test]
+    fn a_pull_request_shows_its_threads_below_their_lines() {
+        let nodes = |nodes: &[Value]| json!({"totalCount": nodes.len(), "nodes": nodes});
+        let said = |body: &str| {
+            let author = json!({"login": "mika", "__typename": "User"});
+            json!({"author": author, "time": "2026-01-01T10:00:00Z", "body": body, "verdict": "SUBMITTED"})
+        };
+        let thread = |id: &str, line: Value, is_resolved: bool, bodies: &[&str]| {
+            let comments: Vec<Value> = bodies.iter().map(|body| said(body)).collect();
+            json!({"id": id, "path": "a.txt", "line": line, "original_line": 1, "side": "RIGHT",
+                   "is_resolved": is_resolved, "is_outdated": false, "comments": nodes(&comments)})
+        };
+        let summary = json!({
+            "number": 12, "title": "Add login", "url": "https://github.com/zoe/alpha/pull/12", "state": "OPEN",
+            "is_draft": false, "updated": "2026-01-01T10:00:00Z", "added": 1, "removed": 1, "head": "login",
+            "base": "main", "decision": null, "author": null, "open_threads": {"nodes": []},
+        });
+        let pull = |threads: &[Value]| {
+            let mut pull = summary.clone();
+            (pull["body"], pull["comments"]) = ("Closes **#3**".into(), nodes(&[said("Looks fine")]));
+            (pull["reviews"], pull["threads"]) = (nodes(&[]), nodes(threads));
+            json!({"data": {"repository": {"pull": pull}}}).to_string()
+        };
+        let threads = [
+            thread("one", json!(1), false, &["Why that?"]),
+            thread("two", json!(2), true, &["Settled here"]),
+            // This line isn't among the changes.
+            thread("far", json!(90), false, &["Elsewhere"]),
+        ];
+        let patch =
+            "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n";
+        let list = json!({"data": {"repository": {"pulls": nodes(std::slice::from_ref(&summary))}}});
+        let answers = Arc::new(Mutex::new(vec![
+            ("GET /api/repos/zoe/alpha/pulls/12 ", patch.to_owned()),
+            ("$number", pull(&threads)),
+            ("/api/graphql", list.to_string()),
+        ]));
+
+        let mut window = window_on_github(github(&answers), true);
+        window.pick("pulls");
+        window.wait("the list", |w| w.shows("1 pull request is open."));
+        window.click("pull-12");
+        window.wait("the changes", |w| w.rt.find("thread-one").is_some());
+        assert!(window.shows("Why that?") && window.rt.find("message").is_some());
+        assert!(window.rt.find("thread-far").is_none() && !window.shows("Settled here"));
+        window.click("resolved-two");
+        window.settle();
+        assert!(window.shows("Settled here"));
+        window.click("show-talk");
+        window.settle();
+        assert!(window.shows("Looks fine") && window.shows("Elsewhere") && !window.shows("Why that?"));
+        window.click("show-changes");
+
+        // Somebody answers. The page only asks again when the user comes back to it, or wants to.
+        let answered = [thread("one", json!(1), false, &["Why that?", "Because"])];
+        answers.lock().unwrap()[1].1 = pull(&answered);
+        window.rt.state.scan();
+        window.until("the scan", |s| !s.is_looking());
+        window.settle();
+        assert!(!window.shows("Because"));
+        window.rt.state.refresh();
+        window.wait("the answer", |w| w.shows("Because") && !w.shows("Settled here"));
+
+        // What is there stays when GitHub can't be asked, and it can be left.
+        answers.lock().unwrap().clear();
+        window.rt.state.refresh();
+        window.until("the scan", |s| matches!(&s.pulls.as_ref().unwrap().list, Some(Err(_))));
+        assert!(window.shows("Because"));
+        window.click("back-from-pull");
+        window.settle();
+        assert!(window.shows("Can't read the pull requests: GitHub answered 404"));
+
+        // Without the login, nothing of it is left.
+        window.rt.update(|s, _| s.disconnect_github());
+        window.settle();
+        assert!(window.rt.find("connect-github").is_some());
+        assert!(!window.home.path().join("data/github.json").exists());
     }
 
     static SENT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());

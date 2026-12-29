@@ -13,7 +13,7 @@ start, without ever having written a note for it, and when it reminds them of pr
 
 Not a goal: managing tasks, changing projects, or tracking employer projects.
 
-## Where it stands (2026-12-28)
+## Where it stands (2026-12-29)
 
 - Works: finding projects, git facts, plans, sessions, the `sidestack` command, and a window with the project list and a
   page for each project.
@@ -50,6 +50,9 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   sign in the window's top bar tells what can't wait, and the gate refuses new keys (decision 68). The user agreed to all of it, but
   hasn't seen it yet, nor clicked "Download the lists". Without that click, the sign only knows about secrets. Since 2026-12-29, the tab
   also asks to read licenses in `~/.cargo` and `~/go` (decision 73).
+- Since 2026-12-29, a tab PRs shows the open pull requests of projects on GitHub, once the user has connected it (decision 74, milestone
+  16). Only tried with a stand-in for GitHub: the user has to create the app there. Writing comments, and agents that do, are the two
+  tickets about PRs under New.
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
   user asked for the map first.
 - Since 2026-12-26, no modules in `app` or `crates/core` need each other anymore (decision 57). Only two in `crates/metrics` do.
@@ -625,6 +628,33 @@ Found out (2026-12-28):
 - To see the tab with real lists without the network or the user's settings, give the app its own `HOME` and `SIDESTACK_DATA`, set
   `known_holes`, and copy `known-holes.db` there.
 - Tests make up their tokens when they run. One that is written out would be on the list, and GitHub refuses to take it.
+
+## Milestone 16: pull requests
+
+After this, the user reviews pull requests in Sidestack, and agents work on what was said, all of it also on GitHub.
+
+- [x] A GitHub app of the user's own, created from the PRs tab, also in the View menu with ⇧⌘P
+- [x] The open pull requests, and one with its changes, the threads below their lines, and the conversation
+- [ ] The user connects their real account
+- [ ] Comments, answers and resolved threads in the user's name
+- [ ] Agents read the open threads and answer them, in the name of the app
+
+Done when: an agent has fixed something that the user or a coworker asked for in a comment, and answered there.
+
+Pointers: in `crates/core/src/github/`, `connect.rs` leads the user through GitHub, `login.rs` keeps and renews the login, and `pulls.rs`
+reads. `crates/core/src/describe/pulls.rs` has the words, `app/src/pulls.rs` and `app/src/pulls/page.rs` draw the tab and a pull request,
+`app/src/state/pulls.rs` keeps them. `crates/core/tests/github.rs` has the stand-in for GitHub and for the browser.
+
+Found out (2026-12-29):
+
+- To see the tab without GitHub, set `SIDESTACK_GITHUB` to the address of a stand-in, whose API is below `/api`, and give the app its own
+  `HOME` and `SIDESTACK_DATA` with a `github.json`, as `sign_in` in the tests writes it.
+- GitHub publishes the schema of its GraphQL API at `https://docs.github.com/public/fpt/schema.docs.graphql`. Both queries were checked
+  against it with `graphql-core` for Python. Do that again after a change to them, as the stand-in in the tests takes any query.
+- A token of the user works for 8 hours. What renews it works once, and for 6 months. So `token` in `login.rs` holds a lock, also against
+  the command.
+- GitHub answers a request for a repository that the app doesn't have with `NOT_FOUND`, also when it exists. Public ones can always be
+  read.
 
 ## Known problems
 

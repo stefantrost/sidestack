@@ -4,7 +4,8 @@ Shows where your side projects stand, so you can pick one up again within a minu
 current state, what happened last and what's next, each with its sources.
 
 It uses git, READMEs and plans, and sessions from Claude Code, omp, pi, opencode and Hermes. It only reads them, except for
-`TODO.md`, where you can keep tickets, and a README that it writes when you ask for a missing one.
+`TODO.md`, where you can keep tickets, and a README that it writes when you ask for a missing one. Once you connect GitHub, it also
+shows [pull requests](#pull-requests).
 
 ## Install
 
@@ -191,6 +192,52 @@ They are also told two things that don't need a ticket: to begin the subject of 
 ask `sidestack insights` when you want something cleaned up. "Past bug fixes" in the Insights tab counts those commits, besides
 words such as "fix" and "bug".
 
+## Pull requests
+
+The PRs tab (⇧⌘P) lists the open pull requests of a project whose repository is on GitHub: who made each one, how it was reviewed, and
+how many threads aren't resolved.
+
+A click on one shows what it changes, with the comments below the lines they are about. A resolved thread is one line that opens with a
+click. `]`, `[`, `j` and `k` work as for a commit. **Conversation** has all that was said elsewhere: the description, general comments
+and reviews, and threads about code that has changed since. ⌘R asks GitHub again, and so does coming back to the window.
+
+You can't write comments in Sidestack yet. **Open on GitHub** leads to the page where you can.
+
+### Connect GitHub
+
+Nothing is asked of GitHub until you connect it. For that, you create a
+[GitHub app](https://docs.github.com/en/apps/overview) that belongs to you. That takes a minute, and once is enough for all projects:
+
+1. Click **Connect GitHub…** in the PRs tab of any project. Your browser opens GitHub, with the settings of the app filled in.
+2. Give the app a name and click **Create GitHub App**. Later, agents will write their comments under this name, so that others can tell
+   them from yours. No other app on GitHub may have the same.
+3. Allow the app to act for you.
+4. Choose the repositories it may use and click **Install**. Then go back to Sidestack.
+
+If the tab says that GitHub doesn't show a repository to your app, click **Choose repositories…** and add it.
+
+### What the app may do
+
+- **Read code and pull requests, and write on pull requests**, only in the repositories you chose. Sidestack only reads so far. The app
+  can't push or merge. It also gets to see what is public on GitHub anyway.
+- **It is private**: nobody else can install it. So it works in the repositories of your own account, but not in those of an
+  organization, even if you own that. Pull requests by others in your repositories are shown.
+- **Sidestack talks to GitHub directly**, with no server in between, and sends nothing from your projects.
+- **Your login and the app's private key** are in `github.json` in Sidestack's [data folder](#settings). Only your account on this
+  computer can read that file, but so can all programs that you run, agents too. Don't copy it anywhere.
+
+### Disconnect, and when something is wrong
+
+**Disconnect** in the settings (⌘,) deletes the login on this computer. The app stays on GitHub until you delete it there: **Open the app
+on GitHub** leads to it, and the button for deleting is under Advanced.
+
+- **GitHub wants you to sign in again**: click **Sign in**. This happens when you haven't looked at a pull request for six months, or
+  have revoked the app's access.
+- **GitHub shows “404” when you sign in**: the app was deleted. Disconnect, then connect again to create a new one.
+- **The port can't be opened**: GitHub leads your browser back to a port on this computer that the app remembers, and another program is
+  using it. Close that program, or disconnect and connect again.
+- **The changes are missing**: GitHub doesn't send very large ones. They are on its page.
+
 ## Security
 
 The Security tab (⇧⌘S) lists keys and tokens that are where they don't belong:
@@ -289,6 +336,7 @@ some.
 Sidestack keeps the title and folder of each session, and when it was worked in and may have made commits, in
 `~/Library/Application Support/sidestack` (`~/.local/share/sidestack` on Linux), because agents delete old sessions. It keeps
 nothing that was said in them: that is read from the agent's own files when you open a session, and is gone when they are.
+Your login for GitHub is in that folder, too, if you have [connected](#connect-github) it. Pull requests aren't stored.
 
 ## More
 

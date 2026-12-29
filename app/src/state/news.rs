@@ -225,11 +225,18 @@ impl App {
             self.background("scan projects", move || Some(News::Scanned(scan(&sidestack))));
     }
 
-    /// Reads the projects again, unless that is under way.
+    /// Reads the projects again, unless that is under way, and what others may have written on GitHub.
     fn come_back(&mut self) {
+        self.forget_pulls();
         if !self.underway.scanning {
             self.scan();
         }
+    }
+
+    /// Reads all of it again because the user asked for it.
+    pub fn refresh(&mut self) {
+        self.forget_pulls();
+        self.scan();
     }
 
     fn take_scan(&mut self, result: Result<Scan>) {

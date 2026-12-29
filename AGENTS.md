@@ -35,7 +35,7 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 
 ## Where things are
 
-- `crates/core`: everything Sidestack knows and does. Wording shared by both front ends is in `describe.rs`. `security/` never shows or stores a secret, and tests make up theirs when they run.
+- `crates/core`: everything Sidestack knows and does. Wording shared by both front ends is in `describe.rs`. `security/` never shows or stores a secret, and tests make up theirs when they run. `github/` keeps the user's login, and never prints it.
 - `crates/cli`: the `sidestack` command. Libraries that never know about Sidestack: `crates/metrics` measures code, `crates/flows` follows calls.
 - `gate` checks this: `crates/core` must not use `rune` or `rune_kit`, `crates/metrics` must not use `crates/core`, `crates/flows` must not use `crates/core`. New loops fail, too.
 - `app`: the window, built with Rune. `window` joins the pages, which draw what `state/` holds. The state knows no page: `main.rs`
@@ -47,7 +47,7 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 
 - Write only to `config::data_dir`, and when the user clicks: `TODO.md`, a missing README, a new folder, `~/.gitconfig`, a file they pick.
 - Never open anything outside the configured folders: employer projects sit next to them. `package_folders` allows licenses in `~/.cargo` and `~/go`.
-- Project data leaves the computer only when the user asks for a README and `llm.allow_remote` is set. Only `known_holes` allows downloads.
+- Project data leaves the computer only when the user asks for a README and `llm.allow_remote` is set. Only `known_holes` allows downloads, and GitHub is only asked once the user has connected it.
 - What Sidestack says about a project comes from code, never from the LLM. That one only writes a missing README.
 - Rune is pinned to one revision in `Cargo.toml`. Read its source and `examples/` at that revision under
   `~/.cargo/git/checkouts/rune-*`, because the API changes quickly.
@@ -55,5 +55,5 @@ Render the window without opening it (add `--script FILE.json` for clicks, see R
 ## Ask first
 
 - "Write a README" in the app sends the user's data to Claude and uses up their limit. Test with a stand-in, as the tests do.
-- Changing login items, notifications or the user's git config.
+- Changing login items, notifications, the user's git config, or anything on GitHub with their login. `SIDESTACK_GITHUB` is the address of a stand-in.
 - Pushing, also a tag, which publishes a release. Adding a remote, or updating Rune.

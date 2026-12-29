@@ -15,8 +15,9 @@ use sidestack_core::sessions::Session;
 use sidestack_core::{Facts, docs};
 
 use super::commit::{self, Opened, diff_key};
+use super::pulls::Pulled;
 use super::security::Finding;
-use super::{App, MapPage, News, Tab};
+use super::{App, MapPage, News, Tab, pull_key};
 use crate::terminal;
 
 /// A session shown in detail.
@@ -54,6 +55,8 @@ pub enum Answer {
     Map { request: u32, read: Result<Box<Map>> },
     /// Something for the Security tab.
     Security(Finding),
+    /// Something for the PRs tab.
+    Pulls(Pulled),
     /// What a commit changed, by its hash.
     Commit { hash: String, shown: Result<Box<commit::Shown>> },
 }
@@ -66,30 +69,39 @@ impl App {
             self.focus = Some(terminal::KEY.into());
         }
         self.leave_tickets();
-        if let Some(opened) =
-            self.commit.as_ref().filter(|_| tab == Tab::History && self.tab == Tab::Terminal)
-        {
+        if let Some(key) = self.changes_on(&tab).filter(|_| self.tab == Tab::Terminal) {
             // Back from nvim, which one of its files was opened in.
-            self.focus = Some(diff_key(&opened.commit.hash));
+            self.focus = Some(key);
             self.tab = tab;
             return;
         }
         self.open_tab(tab);
     }
 
+    /// Key of the changes that are open on a tab, in place of it.
+    fn changes_on(&self, tab: &Tab) -> Option<String> {
+        match tab {
+            Tab::History => self.commit.as_ref().map(|opened| diff_key(&opened.commit.hash)),
+            Tab::Pulls => Some(pull_key(self.pulls.as_ref()?.opened.as_ref()?.about.number)),
+            _ => None,
+        }
+    }
+
     /// Opens a tab as it is at first.
     pub(super) fn open_tab(&mut self, tab: Tab) {
         (self.tab, self.details) = (tab, None);
         self.close_commit();
+        self.forget_pulls();
         self.read_code();
     }
 
-    /// Reads what the tab shown is about, if that is the code or where secrets are.
+    /// Reads what the tab shown is about, if that is the code, where secrets are, or something on GitHub.
     pub(super) fn read_code(&mut self) {
         match self.tab {
             Tab::Insights => self.read_insights(),
             Tab::Map => self.read_map(),
             Tab::Security => self.read_security(),
+            Tab::Pulls => self.read_pulls(),
             _ => {}
         }
     }
@@ -138,6 +150,7 @@ impl App {
             Answer::Code { request, read } => self.take_insights(request, read),
             Answer::Map { request, read } => self.take_map(request, read),
             Answer::Security(finding) => self.take_finding(finding),
+            Answer::Pulls(pulled) => self.take_pulled(pulled),
             Answer::Commit { hash, shown } => self.take_commit(&hash, shown),
         }
     }
@@ -197,8 +210,12 @@ impl App {
         opened.about = Some(shown.map_err(|e| format!("{e:#}")));
     }
 
+    /// Closes the commit or pull request that is shown.
     pub fn close_commit(&mut self) {
         self.commit = None;
+        if let Some(page) = &mut self.pulls {
+            page.opened = None;
+        }
         self.diff = DiffState::default();
     }
 
