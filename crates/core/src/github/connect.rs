@@ -29,6 +29,8 @@ const REQUEST: u64 = 16 << 10;
 pub struct Visit<'a> {
     /// Whose repositories it is for. The app is named after them, unless the user changes that.
     pub owner: &'a str,
+    /// Whether a new app gets the right to push, for agents.
+    pub can_push: bool,
     /// Opens a page in the browser.
     pub browse: &'a dyn Fn(&str) -> Result<()>,
     /// Whether they still want to.
@@ -47,6 +49,7 @@ enum Answer {
 struct Guide<'a> {
     github: &'a GitHub<'a>,
     owner: &'a str,
+    can_push: bool,
     login: Option<Login>,
     port: u16,
     /// This computer, as the browser finds it.
@@ -68,8 +71,10 @@ impl GitHub<'_> {
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let here = format!("http://127.0.0.1:{port}");
-        let (owner, state) = (visit.owner, random()?);
-        let mut guide = Guide { github: self, owner, login, port, here, state, has_signed_in: false };
+        let Visit { owner, can_push, .. } = *visit;
+        let state = random()?;
+        let mut guide =
+            Guide { github: self, owner, can_push, login, port, here, state, has_signed_in: false };
         (visit.browse)(&guide.first_page())?;
         let start = Instant::now();
         while (visit.is_awaited)() && !guide.has_signed_in {
@@ -145,7 +150,10 @@ impl Guide<'_> {
             "redirect_url": format!("{}/created", self.here),
             "callback_urls": [self.sign_in_address()],
             "public": false,
-            "default_permissions": {"contents": "read", "pull_requests": "write"},
+            "default_permissions": {
+                "contents": if self.can_push { "write" } else { "read" },
+                "pull_requests": "write",
+            },
         });
         let settings = settings.to_string().replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;");
         page(&format!(

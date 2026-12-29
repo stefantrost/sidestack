@@ -2223,6 +2223,10 @@ mod tests {
     fn github_is_connected_from_the_tab_for_pull_requests() {
         let mut window = window_on_github(Site::at("http://127.0.0.1:9"), false);
         window.click("tab-pulls");
+        assert!(window.shows("They can't push or merge."));
+        window.click("lets-push");
+        window.settle();
+        assert!(window.shows("protect your main branch") && window.rt.state.github.lets_push);
         window.click("connect-github");
         assert!(window.rt.find("connecting").is_some() && window.rt.find("connect-github").is_none());
         window.click("stop-connecting");

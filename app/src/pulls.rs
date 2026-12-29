@@ -3,7 +3,7 @@
 pub mod page;
 
 use rune::{El, col, row};
-use rune_kit::{ButtonVariant, Kit, Link, LinkVariant, Spinner};
+use rune_kit::{ButtonVariant, Kit, Link, LinkVariant, Spinner, Switch};
 use sidestack_core::describe::pulls as words;
 use sidestack_core::github::Connection;
 use sidestack_core::github::pulls::{Found, Summary};
@@ -21,22 +21,33 @@ pub fn view(s: &App, k: &Kit) -> El {
             let page = s.pulls.as_ref().unwrap_or(&nothing);
             reading(&page.list, "the pull requests", k, |found| self::found(s, found, connection, k))
         }
-        Some(_) => question(s, "GitHub wants you to sign in again.", "Sign in", RENEW, k),
-        None => question(s, words::CONNECT, "Connect GitHub…", words::STEPS, k),
+        Some(_) => question(s, "GitHub wants you to sign in again.", "Sign in", RENEW, None, k),
+        None => question(s, words::CONNECT, "Connect GitHub…", words::STEPS, Some(pushing(s, k)), k),
     }
+}
+
+/// Whether the app gets the right to push. Changing that later is hard to find on GitHub.
+fn pushing(s: &App, k: &Kit) -> El {
+    let on = s.github.lets_push;
+    let label = "Let agents push";
+    let toggle = Switch::new(on).label(label).hide_label().key("lets-push");
+    let toggle = toggle.on_toggle(|s: &mut App| s.github.lets_push = !s.github.lets_push).build(k);
+    let line = row().items_center().gap(10.0).child(toggle).child(paragraph(label, k.c.text_base, k));
+    col().w_full().gap(4.0).py(6.0).child(line).child(small(words::pushing(on), k))
 }
 
 const RENEW: &str = "Your browser opens GitHub. If it doesn't know the app anymore, disconnect GitHub in the settings (⌘,) and \
                      connect it anew.";
 
 /// Asks the user to go to GitHub.
-fn question(s: &App, why: &str, label: &str, about: &str, k: &Kit) -> El {
+fn question(s: &App, why: &str, label: &str, about: &str, choice: Option<El>, k: &Kit) -> El {
     let problem = s.github.problem.as_ref().map(|problem| {
         paragraph(&format!("Can't connect GitHub: {problem}"), k.c.danger.fg, k).key("github-problem")
     });
     let connect = button(label, ButtonVariant::Outline, App::connect_github, k).key("connect-github");
     let why = paragraph(why, k.c.text_muted, k);
-    col().w_full().gap(10.0).children(problem).child(why).child(small(about, k)).child(row().child(connect))
+    let words = col().w_full().gap(10.0).children(problem).child(why).child(small(about, k));
+    words.children(choice).child(row().child(connect))
 }
 
 fn waiting(k: &Kit) -> El {

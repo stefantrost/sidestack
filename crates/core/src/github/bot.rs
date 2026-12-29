@@ -42,15 +42,17 @@ pub(crate) struct Opened {
 struct Installation {
     id: u64,
     html_url: String,
-    permissions: HashMap<String, String>,
+    permissions: Permissions,
 }
 
-impl Installation {
-    /// Whether the app may do that with the code and with pull requests.
-    fn can_write(&self) -> bool {
-        ["contents", "pull_requests"]
-            .iter()
-            .all(|name| self.permissions.get(*name).is_some_and(|may| may == "write"))
+/// What an app may do, by the names that GitHub has for it.
+#[derive(Deserialize)]
+struct Permissions(HashMap<String, String>);
+
+impl Permissions {
+    /// Whether it may push and open pull requests.
+    fn can_push(&self) -> bool {
+        ["contents", "pull_requests"].iter().all(|name| self.0.get(*name).is_some_and(|may| may == "write"))
     }
 }
 
@@ -63,16 +65,13 @@ impl GitHub<'_> {
         let app = login.app;
         let pass = app.pass(Timestamp::now())?;
         let place = self.installation(&app, at, &pass)?;
-        if !place.can_write() {
+        if !place.permissions.can_push() {
             bail!(
-                "the app {} may not push to {}/{}. The user can allow it: set Contents to “Read and write” at \
-                 {}/settings/apps/{}/permissions, then accept that at {}",
+                "the app {} may not push to {}/{}. {}",
                 app.slug,
                 at.owner,
                 at.name,
-                self.site.web,
-                app.slug,
-                place.html_url
+                self.way(&app, &place, &pass)?
             );
         }
         #[derive(Deserialize)]
@@ -86,6 +85,29 @@ impl GitHub<'_> {
         let reply = request.send_json(json!({"repositories": [at.name], "permissions": rights}))?;
         let Answer { token } = http::json(reply)?;
         Ok(Bot { site: self.site, at, token, name: format!("{}[bot]", app.slug) })
+    }
+
+    /// What the user can do so that the app may push. The right has to be in the app, and then accepted for the repositories
+    /// that it is installed on. Those are two pages on GitHub that look alike.
+    fn way(&self, app: &App, place: &Installation, pass: &str) -> Result<String> {
+        #[derive(Deserialize)]
+        struct About {
+            permissions: Permissions,
+        }
+        let request = agent().get(format!("{}/app", self.site.api)).header("Accept", JSON);
+        let about: About = http::json(request.header("Authorization", bearer(pass)).call()?)?;
+        if about.permissions.can_push() {
+            return Ok(format!(
+                "It has the right to, but the user has yet to accept that for their repositories, at {}",
+                place.html_url
+            ));
+        }
+        Ok(format!(
+            "It doesn't have the right to. The user can disconnect GitHub in the settings of Sidestack, then connect it again in \
+             the PRs tab with “Let agents push” turned on. Or they change the app at {}/settings/apps/{}/permissions: \
+             Contents, under Repository permissions, has to be “Read and write”. After Save changes, they accept that at {}",
+            self.site.web, app.slug, place.html_url
+        ))
     }
 
     fn installation(&self, app: &App, at: &Repository, pass: &str) -> Result<Installation> {

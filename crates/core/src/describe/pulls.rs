@@ -8,10 +8,22 @@ use crate::github::pulls::{Comment, Decision, State, Summary, Thread, Verdict};
 
 /// What connecting GitHub means, before the user does it.
 pub const CONNECT: &str = "Sidestack can show the open pull requests of this project, with their changes and comments. For that, \
-                           you create a GitHub app that belongs to you. It can read code and write on pull requests, but not push \
-                           or merge, and only in repositories that you choose.";
+                           you create a GitHub app that belongs to you. It can read code and write on pull requests, only in \
+                           repositories that you choose.";
 pub const STEPS: &str = "Your browser opens GitHub, with everything filled in. You name the app, allow it to act for you, and choose \
                          its repositories. It works in those of your own account, not in those of an organization.";
+
+/// What it means to let agents push, by whether they may.
+pub fn pushing(is_allowed: bool) -> &'static str {
+    match is_allowed {
+        false => "They can't push or merge. The easiest way to change that later is to connect GitHub again.",
+        true => {
+            "They can then open pull requests with the command sidestack pr. GitHub has no right for that alone: this one also allows \
+             merging, tags and changes to any branch. So protect your main branch on GitHub, as the README of Sidestack \
+             describes it."
+        }
+    }
+}
 
 /// How many are open, of which `listed` are shown.
 pub fn open(all: usize, listed: usize) -> String {

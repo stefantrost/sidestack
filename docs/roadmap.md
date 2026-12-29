@@ -658,7 +658,7 @@ Found out (2026-12-29):
 - A token of the user works for 8 hours. What renews it works once, and for 6 months. So `token` in `login.rs` holds a lock, also against
   the command.
 - A new right for the app only counts once the user has accepted it on the page of the installation, which is another one than that of
-  the app. `sidestack pr push` on a branch without a pull request tries all of it, without writing anything.
+  the app. That is hard to find, so the right is a switch before the app is created. `sidestack pr push` on a branch without a pull request tries all of it, without writing anything.
 - Git's own server is a program that comes with git, `git http-backend`. So a test can push over HTTP without anything else.
 - GitHub answers a request for a repository that the app doesn't have with `NOT_FOUND`, also when it exists. Public ones can always be
   read.

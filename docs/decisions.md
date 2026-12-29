@@ -804,3 +804,12 @@ Not chosen:
 
 - The user's SSH key or login: the pull request would be the user's, who couldn't approve it then.
 - Asking the user in the app before each push. They have asked the agent for it, and can look at the pull request before they merge it.
+
+## 76. The right to push is chosen before the app is created (agent, 2026-12-29)
+Changes decision 75, where new apps began without the right and the user had to add it on GitHub. The user wanted it from the start, and
+it is hard to find there: GitHub has two pages for it that look alike, and only one of them can change it.
+
+- “Let agents push” is a switch above the button that connects GitHub. It is off at first and says what the right includes.
+- An app that is there already can't be changed from here, as GitHub has no way for that. Disconnecting and connecting again creates a
+  new one, or the user changes it on GitHub.
+- The command asks GitHub whether the app lacks the right or the user has yet to accept it, and only names the step that is missing.

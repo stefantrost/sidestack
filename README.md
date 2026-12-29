@@ -209,7 +209,9 @@ You can't write comments in Sidestack yet. **Open on GitHub** leads to the page 
 Nothing is asked of GitHub until you connect it. For that, you create a
 [GitHub app](https://docs.github.com/en/apps/overview) that belongs to you. That takes a minute, and once is enough for all projects:
 
-1. Click **Connect GitHub…** in the PRs tab of any project. Your browser opens GitHub, with the settings of the app filled in.
+1. Open the PRs tab of any project. If agents should open pull requests, turn on **Let agents push**, and read
+   [what that means](#let-agents-push). Then click **Connect GitHub…**. Your browser opens GitHub, with the settings of the app filled
+   in.
 2. Give the app a name and click **Create GitHub App**. Agents appear on GitHub under this name, with `[bot]` behind it, so that others
    can tell them from you. No other app on GitHub may have the same.
 3. Allow the app to act for you.
@@ -230,15 +232,20 @@ If the tab says that GitHub doesn't show a repository to your app, click **Choos
 ### Let agents push
 
 With one more right, agents can push their branch and open a pull request. It comes from your app and not from you, so you can review
-and approve it. This is off until you do these three steps:
+and approve it.
 
-1. Click **Open the app on GitHub** in the settings (⌘,). Under **Permissions & events**, set **Contents** to “Read and write” and save.
-2. **Accept the change**: GitHub sends you a mail about it, and also asks on the page of the app under
-   [your installed apps](https://github.com/settings/installations). Until then, the app can't push.
+1. **Give the app the right**: turn on **Let agents push** before you connect GitHub. If it is connected already, click **Disconnect** in
+   the settings (⌘,) and connect it again. That creates a new app, so delete the old one on GitHub or choose another name.
+2. **Choose only the repositories** that agents should work in when you install it. The right counts in all of those.
 3. **Protect your main branch**, because GitHub has no right for pushing only: this one also allows merging, changing any branch, and
    making tags and releases. In the settings of each repository, under Rules, Rulesets, add a branch ruleset for the default branch
    with **Restrict updates**, and yourself (“Repository admin”) on the bypass list. If a tag starts something, such as a release, add a
    tag ruleset with **Restrict creations** as well. For private repositories, rulesets need a paid plan of GitHub.
+
+You can also keep the app and change it on GitHub. There are two pages for that, which look alike. **Open the app on GitHub** in the
+settings leads to the first: under **Permissions & events**, Repository permissions, set **Contents** to “Read and write”, and click
+**Save changes** at the bottom. The second is the app under [your installed apps](https://github.com/settings/installations), where you
+accept the change. It only counts then.
 
 Then tell an agent to open a pull request. Those that Sidestack starts know how, and others can read it in `sidestack --help`:
 
@@ -265,7 +272,8 @@ on GitHub** leads to it, and the button for deleting is under Advanced.
 - **GitHub wants you to sign in again**: click **Sign in**. This happens when you haven't looked at a pull request for six months, or
   have revoked the app's access.
 - **GitHub shows “404” when you sign in**: the app was deleted. Disconnect, then connect again to create a new one.
-- **An agent may not push**: the command says what is missing. Most often, step 2 of [Let agents push](#let-agents-push).
+- **An agent may not push**: the command says whether the app lacks the right, or you have yet to accept it. See
+  [Let agents push](#let-agents-push).
 - **The port can't be opened**: GitHub leads your browser back to a port on this computer that the app remembers, and another program is
   using it. Close that program, or disconnect and connect again.
 - **The changes are missing**: GitHub doesn't send very large ones. They are on its page.

@@ -158,14 +158,14 @@ impl World {
 
     /// Connects GitHub while `browser` does what the user would, beginning with the page that opens. Returns what that
     /// tells.
-    fn connect<T: Send + 'static>(&self, browser: fn(&str) -> T) -> (anyhow::Result<()>, T) {
+    fn connect<T: Send + 'static>(&self, can_push: bool, browser: fn(&str) -> T) -> (anyhow::Result<()>, T) {
         let (tell, told) = mpsc::channel();
         let browse = |page: &str| {
             let (page, tell) = (page.to_owned(), tell.clone());
             thread::spawn(move || tell.send(browser(&page)));
             Ok(())
         };
-        let visit = Visit { owner: "zoe", browse: &browse, is_awaited: &|| true };
+        let visit = Visit { owner: "zoe", can_push, browse: &browse, is_awaited: &|| true };
         let result = self.sidestack.connect(&visit);
         (result, told.recv().unwrap())
     }
@@ -204,7 +204,7 @@ fn the_user_creates_an_app_and_signs_in_with_their_browser() {
     assert_eq!(world.sidestack.connection().unwrap(), None);
     assert!(world.sidestack.pulls(&at()).unwrap_err().to_string().contains("isn't connected"));
 
-    let (result, told) = world.connect(|page| {
+    let (result, told) = world.connect(false, |page| {
         let form = get(page, None).2;
         let foreign = get(page, Some("evil.example")).0;
         let settings = between(&form, "value=\"", "\"").replace("&quot;", "\"");
@@ -236,7 +236,7 @@ fn the_user_creates_an_app_and_signs_in_with_their_browser() {
     // To sign in again, the app is there already.
     world.github.lock().unwrap().installations = 1;
     world.asked();
-    let (result, (first, last)) = world.connect(|page| (page.to_owned(), allow(page)));
+    let (result, (first, last)) = world.connect(false, |page| (page.to_owned(), allow(page)));
     result.unwrap();
     assert!(first.contains("/login/oauth/authorize?") && last.2.contains("GitHub is connected"));
     assert!(!world.asked().iter().any(|path| path.contains("manifests")));
@@ -244,13 +244,25 @@ fn the_user_creates_an_app_and_signs_in_with_their_browser() {
     world.sidestack.disconnect().unwrap();
     assert!(!file.exists() && world.sidestack.connection().unwrap().is_none());
     world.sidestack.disconnect().unwrap();
+
+    // An app for agents, too.
+    let (result, rights) = world.connect(true, |page| {
+        let form = get(page, None).2;
+        let settings = between(&form, "value=\"", "\"").replace("&quot;", "\"");
+        let settings: Value = serde_json::from_str(&settings).unwrap();
+        let (state, back) = (between(&form, "new?state=", "\""), settings["redirect_url"].as_str().unwrap());
+        allow(&get(&format!("{back}?code=created&state={state}"), None).1);
+        settings["default_permissions"].clone()
+    });
+    result.unwrap();
+    assert_eq!(rights, json!({"contents": "write", "pull_requests": "write"}));
 }
 
 #[test]
 fn a_user_who_declines_or_gives_up_is_not_connected() {
     let world = World::new();
     world.sign_in(Timestamp::now());
-    let (result, page) = world.connect(|page| {
+    let (result, page) = world.connect(false, |page| {
         let back = between(page, "redirect_uri=", "&").replace("%3A", ":").replace("%2F", "/");
         let state = page.split_once("&state=").unwrap().1;
         get(&format!("{back}?error=access_denied&state={state}"), None).2
@@ -258,7 +270,7 @@ fn a_user_who_declines_or_gives_up_is_not_connected() {
     assert_eq!(result.unwrap_err().to_string(), "it wasn't allowed on GitHub");
     assert!(page.contains("didn't work"));
 
-    let visit = Visit { owner: "zoe", browse: &|_| Ok(()), is_awaited: &|| false };
+    let visit = Visit { owner: "zoe", can_push: false, browse: &|_| Ok(()), is_awaited: &|| false };
     world.sidestack.connect(&visit).unwrap();
     assert!(world.asked().is_empty());
 }

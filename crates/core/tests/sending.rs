@@ -25,8 +25,10 @@ struct GitHub {
     repositories: PathBuf,
     /// The public key of the app.
     key: Vec<u8>,
-    /// What the app may do. `None` when it isn't installed.
+    /// What the app may do where it is installed. `None` when it isn't.
     rights: Option<Value>,
+    /// What it asks for.
+    asks_for: Value,
     pulls: Vec<Value>,
 }
 
@@ -80,7 +82,7 @@ impl GitHub {
     fn answer(&mut self, request: &Request) -> (u16, Value) {
         let repository = "/api/repos/zoe/app";
         let page = request.path.strip_prefix(repository);
-        if request.path.starts_with("/api/app/") || page == Some("/installation") {
+        if request.path.starts_with("/api/app") || page == Some("/installation") {
             return if self.is_app(&request.login) {
                 self.app(request)
             } else {
@@ -116,6 +118,7 @@ impl GitHub {
 
     fn app(&self, request: &Request) -> (u16, Value) {
         match (&self.rights, &*request.path) {
+            (_, "/api/app") => (200, json!({"permissions": self.asks_for})),
             (Some(_), "/api/app/installations/7/access_tokens") => {
                 let wanted: Value = serde_json::from_slice(&request.body).unwrap();
                 assert_eq!(wanted["repositories"], json!(["app"]));
@@ -208,6 +211,7 @@ impl World {
             repositories: home.join("github"),
             key: pair.public_key().as_ref().to_vec(),
             rights: Some(json!({"contents": "write", "pull_requests": "write", "metadata": "read"})),
+            asks_for: json!({"contents": "read", "pull_requests": "write"}),
             pulls: Vec::new(),
         }));
         let server = github.clone();
@@ -350,7 +354,12 @@ fn an_app_that_may_not_push_says_what_the_user_has_to_do() {
     world.commit("Work", "two");
     world.github.lock().unwrap().rights = Some(json!({"contents": "read", "pull_requests": "write"}));
     let why = world.refusal(NEW);
+    assert!(why.contains("doesn't have the right") && why.contains("“Let agents push” turned on"), "{why}");
     assert!(why.contains("/settings/apps/zoe-agents/permissions"), "{why}");
+    // The app has it by now, but it isn't accepted.
+    world.github.lock().unwrap().asks_for = json!({"contents": "write", "pull_requests": "write"});
+    let why = world.refusal(NEW);
+    assert!(why.contains("yet to accept") && !why.contains("/permissions"), "{why}");
     assert!(why.contains("https://github.com/settings/installations/7"), "{why}");
     world.github.lock().unwrap().rights = None;
     assert!(world.refusal(NEW).contains("isn't installed on zoe/app"));

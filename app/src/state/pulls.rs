@@ -23,6 +23,8 @@ const FRESH: SignedDuration = SignedDuration::from_mins(5);
 pub struct GitHub {
     /// `None` until the user has connected it.
     pub connection: Option<Connection>,
+    /// Whether an app that is created now gets the right to push.
+    pub lets_push: bool,
     /// Set while the user is busy with that in the browser. False tells the one who waits for them to stop.
     waiting: Option<Arc<AtomicBool>>,
     /// Why it can't be connected.
@@ -112,9 +114,10 @@ impl App {
         self.github.problem = None;
         let waiting = Arc::new(AtomicBool::new(true));
         let (browse, is_awaited) = (self.outside.browse, waiting.clone());
+        let can_push = self.github.lets_push;
         let connects = self.background("connect GitHub", move || {
             let is_awaited = || is_awaited.load(Ordering::Relaxed);
-            let visit = Visit { owner: &at.owner, browse: &browse, is_awaited: &is_awaited };
+            let visit = Visit { owner: &at.owner, can_push, browse: &browse, is_awaited: &is_awaited };
             let result = sidestack.connect(&visit);
             is_awaited().then_some(News::Answered(Answer::Pulls(Pulled::Connected(result))))
         });
@@ -142,8 +145,8 @@ impl App {
 
     /// Finds out whether GitHub still accepts the login.
     fn look_at_github(&mut self) {
-        let waiting = self.github.waiting.take();
-        self.github = GitHub { waiting, ..GitHub::load(self.sidestack.as_deref()) };
+        let (waiting, lets_push) = (self.github.waiting.take(), self.github.lets_push);
+        self.github = GitHub { waiting, lets_push, ..GitHub::load(self.sidestack.as_deref()) };
     }
 
     /// Asks GitHub for the pull requests of the project shown, unless it was asked lately. Until it answers, the page stays
