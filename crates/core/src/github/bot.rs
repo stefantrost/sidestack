@@ -52,7 +52,11 @@ struct Permissions(HashMap<String, String>);
 impl Permissions {
     /// Whether it may push and open pull requests.
     fn can_push(&self) -> bool {
-        ["contents", "pull_requests"].iter().all(|name| self.0.get(*name).is_some_and(|may| may == "write"))
+        self.can_write("contents") && self.can_write("pull_requests")
+    }
+
+    fn can_write(&self, what: &str) -> bool {
+        self.0.get(what).is_some_and(|may| may == "write")
     }
 }
 
@@ -64,7 +68,15 @@ impl GitHub<'_> {
             .context("GitHub isn't connected. The user can do that in the PRs tab of the app")?;
         let app = login.app;
         let pass = app.pass(Timestamp::now())?;
-        let place = self.installation(&app, at, &pass)?;
+        let place = self.installation(at, &pass)?.with_context(|| {
+            format!(
+                "the app {} isn't installed on {}/{}. The user can add the repository at {}",
+                app.slug,
+                at.owner,
+                at.name,
+                self.installation_page(&app)
+            )
+        })?;
         if !place.permissions.can_push() {
             bail!(
                 "the app {} may not push to {}/{}. {}",
@@ -74,17 +86,22 @@ impl GitHub<'_> {
                 self.way(&app, &place, &pass)?
             );
         }
+        let token = self.bot_token(at, &place, &pass)?;
+        Ok(Bot { site: self.site, at, token, name: format!("{}[bot]", app.slug) })
+    }
+
+    /// Works for an hour, in this repository only, and for no more than what is needed.
+    fn bot_token(&self, at: &Repository, place: &Installation, pass: &str) -> Result<String> {
         #[derive(Deserialize)]
         struct Answer {
             token: String,
         }
         let page = format!("{}/app/installations/{}/access_tokens", self.site.api, place.id);
-        // No more than what is needed.
         let rights = json!({"contents": "write", "pull_requests": "write"});
-        let request = agent().post(page).header("Accept", JSON).header("Authorization", bearer(&pass));
+        let request = agent().post(page).header("Accept", JSON).header("Authorization", bearer(pass));
         let reply = request.send_json(json!({"repositories": [at.name], "permissions": rights}))?;
         let Answer { token } = http::json(reply)?;
-        Ok(Bot { site: self.site, at, token, name: format!("{}[bot]", app.slug) })
+        Ok(token)
     }
 
     /// What the user can do so that the app may push. The right has to be in the app, and then accepted for the repositories
@@ -110,19 +127,19 @@ impl GitHub<'_> {
         ))
     }
 
-    fn installation(&self, app: &App, at: &Repository, pass: &str) -> Result<Installation> {
+    /// `None` when it isn't installed there.
+    fn installation(&self, at: &Repository, pass: &str) -> Result<Option<Installation>> {
         let page = format!("{}/repos/{}/{}/installation", self.site.api, at.owner, at.name);
         let reply = agent().get(page).header("Accept", JSON).header("Authorization", bearer(pass)).call()?;
-        if reply.status() == 404 {
-            bail!(
-                "the app {} isn't installed on {}/{}. The user can add the repository at {}",
-                app.slug,
-                at.owner,
-                at.name,
-                self.installation_page(app)
-            );
-        }
-        http::json(reply)
+        if reply.status() == 404 { Ok(None) } else { http::json(reply).map(Some) }
+    }
+
+    /// Whether the user can comment in a repository: only where the app is installed. That their login can read it doesn't
+    /// tell, as it can read all that is public.
+    pub fn can_comment(&self, at: &Repository) -> Result<bool> {
+        let app = self.login()?.context("GitHub isn't connected")?.app;
+        let place = self.installation(at, &app.pass(Timestamp::now())?)?;
+        Ok(place.is_some_and(|place| place.permissions.can_write("pull_requests")))
     }
 }
 

@@ -5,6 +5,7 @@ use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -12,7 +13,8 @@ use std::thread;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use sidestack_core::describe::pulls as words;
-use sidestack_core::github::pulls::{Found, Verdict};
+use sidestack_core::github::pulls::{Found, Side, Verdict};
+use sidestack_core::github::writing::{Lines, Place};
 use sidestack_core::github::{Repository, Site, Visit};
 use sidestack_core::{Config, Sidestack};
 use tempfile::TempDir;
@@ -29,6 +31,10 @@ struct Answers {
     patch: Option<String>,
     /// All requests, with the token or form of those that have one.
     asked: Vec<String>,
+    /// What the app may do in the repository. `None` when it isn't installed there.
+    rights: Option<Value>,
+    /// What was written, and where.
+    written: Vec<(String, Value)>,
 }
 
 struct World {
@@ -64,8 +70,26 @@ impl Answers {
         if let Some(open) = open {
             return ("200 OK", open.to_string());
         }
+        if path == "/api/repos/zoe/app/installation" {
+            // The app asks for itself. That it signs well is tested with what it sends.
+            return match &self.rights {
+                Some(rights) => {
+                    ("200 OK", json!({"id": 7, "html_url": "", "permissions": rights}).to_string())
+                }
+                None => ("404 Not Found", json!({"message": "Not Found"}).to_string()),
+            };
+        }
         if token != format!("Bearer {}", self.access) {
             return ("401 Unauthorized", json!({"message": "Bad credentials"}).to_string());
+        }
+        if body.contains("/refused") {
+            let errors = json!([{"message": "pull_request_review_thread.path is invalid"}]);
+            let why = json!({"message": "Validation Failed", "errors": errors});
+            return ("422 Unprocessable Entity", why.to_string());
+        }
+        if path.contains("/comments") || body.contains("mutation") {
+            self.written.push((path.to_owned(), serde_json::from_str(body).unwrap()));
+            return ("201 Created", json!({"id": 5, "data": {}}).to_string());
         }
         match path {
             "/api/user" => ("200 OK", json!({"login": "zoe"}).to_string()),
@@ -126,6 +150,8 @@ impl World {
             pull: Value::Null,
             patch: Some(String::new()),
             asked: Vec::new(),
+            rights: None,
+            written: Vec::new(),
         }));
         let answers = github.clone();
         thread::spawn(move || {
@@ -346,7 +372,7 @@ fn a_pull_request_has_its_changes_and_all_that_was_said() {
                "is_resolved": is_resolved, "is_outdated": line.is_null(), "comments": comments})
     };
     let mut pull = summary(12, "Add login");
-    pull["body"] = json!("Closes #3.");
+    (pull["body"], pull["commit"]) = (json!("Closes #3."), json!("c0ffee"));
     pull["comments"] = nodes(2, &[said(zoe(), 5, None, "Ready")]);
     pull["reviews"] = nodes(
         3,
@@ -379,13 +405,85 @@ fn a_pull_request_has_its_changes_and_all_that_was_said() {
     let places: Vec<String> = read.threads.iter().map(words::place).collect();
     assert_eq!(places, ["src/a.rs:2, resolved", "src/a.rs:4, changed since"]);
     assert_eq!(words::resolved(&read.threads[0]), "Resolved · 2 comments");
-    assert_eq!(read.left_out, 3);
+    assert_eq!((read.left_out, &*read.commit), (3, "c0ffee"));
+    assert!(read.can_comment, "whether the app is installed there can't be known without its key");
 
     world.github.lock().unwrap().patch = None;
     assert_eq!(world.sidestack.pull(&at(), 12).unwrap().patch, None);
     world.github.lock().unwrap().pull =
         json!({"data": {"repository": {"pull": null}}, "errors": [{"type": "NOT_FOUND", "message": "No"}]});
     assert_eq!(world.sidestack.pull(&at(), 12).unwrap_err().to_string(), "GitHub doesn't show it anymore");
+}
+
+#[test]
+fn a_comment_goes_to_its_lines_its_thread_or_the_whole_pull_request() {
+    let world = World::new();
+    world.sign_in(Timestamp::now() + SignedDuration::from_hours(8));
+    let on = |path: &str, from: (Side, u32), to: (Side, u32)| {
+        Place::Lines(Lines { commit: "c0ffee".into(), path: path.into(), from, to })
+    };
+    let (old, new) = ((Side::Left, 3), (Side::Right, 5));
+    let thread = Place::Thread { id: "T1".into(), first: "77".into() };
+    for place in [on("a.rs", new, new), on("a.rs", old, new), thread, Place::Whole] {
+        world.sidestack.comment(&at(), 12, &place, "Why?\n\"So\"").unwrap();
+    }
+    world.sidestack.resolve("T1", true).unwrap();
+    world.sidestack.resolve("T1", false).unwrap();
+
+    let written = std::mem::take(&mut world.github.lock().unwrap().written);
+    let (path, body) = ("/api/repos/zoe/app", "Why?\n\"So\"");
+    let line = json!({"body": body, "commit_id": "c0ffee", "path": "a.rs", "side": "RIGHT", "line": 5});
+    let mut lines = line.clone();
+    (lines["start_side"], lines["start_line"]) = (json!("LEFT"), json!(3));
+    let expected = [
+        (format!("{path}/pulls/12/comments"), line),
+        (format!("{path}/pulls/12/comments"), lines),
+        (format!("{path}/pulls/12/comments/77/replies"), json!({"body": body})),
+        (format!("{path}/issues/12/comments"), json!({"body": body})),
+    ];
+    assert_eq!(written[..4], expected);
+    for (sent, action) in written[4..].iter().zip([" resolveReviewThread", " unresolveReviewThread"]) {
+        assert!(sent.1["query"].as_str().unwrap().contains(action) && sent.1["variables"]["thread"] == "T1");
+    }
+
+    let why = world.sidestack.comment(&at(), 12, &on("/refused", new, new), "Why?").unwrap_err();
+    assert_eq!(
+        format!("{why:#}"),
+        "GitHub answered 422 Unprocessable Entity: Validation Failed, pull_request_review_thread.path is invalid"
+    );
+    let words =
+        [on("a.rs", new, new), on("a.rs", (Side::Right, 2), new), on("a.rs", old, new)].map(|place| {
+            let Place::Lines(lines) = place else { unreachable!() };
+            words::lines(&lines)
+        });
+    assert_eq!(words, ["a.rs, line 5", "a.rs, lines 2 to 5", "a.rs, the lines above"]);
+}
+
+#[test]
+fn a_public_repository_without_the_app_can_only_be_read() {
+    let world = World::new();
+    world.sign_in(Timestamp::now() + SignedDuration::from_hours(8));
+    // Made up here, as a key that is written out would be found in this repository.
+    let (key, file) = (world.dir.path().join("key"), world.dir.path().join("data/github.json"));
+    let make = ["-q", "-t", "rsa", "-b", "2048", "-m", "PEM", "-N", "", "-f"];
+    assert!(Command::new("ssh-keygen").args(make).arg(&key).status().unwrap().success());
+    let mut login: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    login["app"]["pem"] = json!(fs::read_to_string(&key).unwrap());
+    fs::write(&file, login.to_string()).unwrap();
+
+    let mut pull = summary(12, "Add login");
+    (pull["body"], pull["commit"]) = (json!(""), json!("c0ffee"));
+    for part in ["comments", "reviews", "threads"] {
+        pull[part] = nodes(0, &[]);
+    }
+    world.github.lock().unwrap().pull = json!({"data": {"repository": {"pull": pull}}});
+    let can_comment = |rights: Option<Value>| {
+        world.github.lock().unwrap().rights = rights;
+        world.sidestack.pull(&at(), 12).unwrap().can_comment
+    };
+    assert!(!can_comment(None));
+    assert!(!can_comment(Some(json!({"pull_requests": "read"}))));
+    assert!(can_comment(Some(json!({"pull_requests": "write"}))));
 }
 
 #[test]

@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 use jiff::{SignedDuration, Timestamp};
-use rune_kit::diff::{Annotation, DiffMode, FileDiff, LineRef, PreparedDiff, Side, parse};
-use sidestack_core::github::pulls::{Found, Pull, Side as Part, Summary, Thread};
+use rune_kit::diff::{DiffMode, PreparedDiff, parse};
+use sidestack_core::github::pulls::{Found, Pull, Summary};
 use sidestack_core::github::{Connection, Repository, Visit};
 use sidestack_core::{Facts, Sidestack, Status};
 
@@ -62,6 +62,8 @@ pub struct PullsPage {
 }
 
 pub struct OpenedPull {
+    /// Number of the request whose answer is awaited or shown.
+    request: u32,
     pub about: Summary,
     /// Key of what was clicked.
     pub from: String,
@@ -71,13 +73,20 @@ pub struct OpenedPull {
     pub shows_talk: bool,
     /// Resolved threads to show in full, by id.
     pub whole: HashSet<String>,
+    /// Threads that are being resolved or opened again.
+    pub resolving: HashSet<String>,
 }
 
 /// Something about GitHub that was asked in the background.
 pub enum Pulled {
     /// By the number of the request.
     List(u32, Result<Found>),
-    One(u64, Result<Box<(Pull, PreparedDiff)>>),
+    /// The same.
+    One(u32, Result<Box<(Pull, PreparedDiff)>>),
+    /// A comment was sent, by the number of its draft.
+    Written(u32, Result<()>),
+    /// A thread was resolved or opened again, by its id.
+    Resolved(String, Result<()>),
     /// The user has signed in.
     Connected(Result<()>),
 }
@@ -92,18 +101,9 @@ pub fn has_pulls(facts: &Facts) -> bool {
     facts.status != Status::Gone && Repository::of(facts).is_some()
 }
 
-/// Where a thread belongs in the changes. `None` when its line isn't in there.
-fn at_line(files: &[FileDiff], thread: &Thread) -> Option<Annotation> {
-    let side = if thread.side == Part::Left { Side::Old } else { Side::New };
-    let at = LineRef::new(side, thread.line?);
-    let file = files.iter().position(|file| file.path() == thread.path)?;
-    files[file].line_text(at)?;
-    Some(Annotation::new(file, at, thread.id.clone()))
-}
-
 impl App {
     /// The repository of the project shown.
-    fn repository(&self) -> Option<Repository> {
+    pub(super) fn repository(&self) -> Option<Repository> {
         Repository::of(self.project()?)
     }
 
@@ -170,6 +170,12 @@ impl App {
         self.read_pull();
     }
 
+    /// Reads them at once, after something was changed there.
+    pub(super) fn read_pulls_again(&mut self) {
+        self.forget_pulls();
+        self.read_pulls();
+    }
+
     /// Has GitHub asked again the next time.
     pub(super) fn forget_pulls(&mut self) {
         if let Some(page) = &mut self.pulls {
@@ -181,7 +187,9 @@ impl App {
     pub fn show_pull(&mut self, about: Summary, from: String) {
         self.close_commit();
         let Some(page) = &mut self.pulls else { return };
-        page.opened = Some(OpenedPull { about, from, read: None, shows_talk: false, whole: HashSet::new() });
+        let (whole, resolving) = Default::default();
+        let opened = OpenedPull { request: 0, about, from, read: None, shows_talk: false, whole, resolving };
+        page.opened = Some(opened);
         self.error = None;
         self.read_pull();
     }
@@ -194,14 +202,16 @@ impl App {
 
     fn read_pull(&mut self) {
         let (Some(sidestack), Some(at)) = (self.sidestack.clone(), self.repository()) else { return };
-        let opened = self.pulls.as_ref().and_then(|page| page.opened.as_ref());
-        let Some(number) = opened.map(|opened| opened.about.number) else { return };
+        let Some(opened) = self.pulls.as_mut().and_then(|page| page.opened.as_mut()) else { return };
+        self.requests += 1;
+        let (request, number) = (self.requests, opened.about.number);
+        opened.request = request;
         self.background("read the pull request", move || {
             let read = sidestack.pull(&at, number).map(|pull| {
                 let files = pull.patch.as_deref().map(parse).unwrap_or_default();
                 Box::new((pull, PreparedDiff::with_options(files, DiffMode::Unified, true, None)))
             });
-            Some(News::Answered(Answer::Pulls(Pulled::One(number, read))))
+            Some(News::Answered(Answer::Pulls(Pulled::One(request, read))))
         });
     }
 
@@ -222,17 +232,20 @@ impl App {
                     page.list = Some(found.map_err(|e| format!("{e:#}")));
                 }
             }
-            Pulled::One(number, read) => self.take_pull(number, read),
+            Pulled::One(request, read) => self.take_pull(request, read),
+            Pulled::Written(id, result) => self.take_written(id, result),
+            Pulled::Resolved(thread, result) => self.take_resolved(&thread, result),
         }
     }
 
-    fn take_pull(&mut self, number: u64, read: Result<Box<(Pull, PreparedDiff)>>) {
+    fn take_pull(&mut self, request: u32, read: Result<Box<(Pull, PreparedDiff)>>) {
         if read.is_err() {
             self.look_at_github();
         }
         let has_keys = self.terminal_is_shown();
         let opened = self.pulls.as_mut().and_then(|page| page.opened.as_mut());
-        let Some(opened) = opened.filter(|opened| opened.about.number == number) else { return };
+        let Some(opened) = opened.filter(|opened| opened.request == request) else { return };
+        opened.resolving.clear();
         let (pull, diff) = match read {
             Ok(read) => *read,
             Err(e) => {
@@ -240,7 +253,7 @@ impl App {
                 if !matches!(opened.read, Some(Ok(_))) {
                     opened.read = Some(Err(format!("{e:#}")));
                 }
-                return;
+                return self.drop_sent();
             }
         };
         let before = opened.read.as_ref().and_then(|read| Some(read.as_ref().ok()?.patch.as_ref()));
@@ -250,13 +263,12 @@ impl App {
         }
         // For its keys, as with a commit.
         if before.is_none() && !has_keys {
-            self.focus = Some(pull_key(number));
+            self.focus = Some(pull_key(opened.about.number));
         }
-        let threads = pull.threads.iter().filter_map(|thread| at_line(self.diff.files(), thread));
-        let threads = threads.collect();
-        self.diff.set_annotations(threads);
         opened.about = pull.about.clone();
         opened.read = Some(Ok(pull));
+        // Also puts the threads below their lines.
+        self.drop_sent();
     }
 
     /// Goes from the changes to all that was said, or back.

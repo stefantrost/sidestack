@@ -58,6 +58,7 @@ pub use config::Config;
 pub use facts::{Facts, Status};
 use gate::Gate;
 use github::pulls::{Found, Pull};
+use github::writing::Place;
 use github::{Connection, GitHub, Repository, Site, Visit};
 use hook::{CommitCheck, Hook};
 use insights::{Insights, Single};
@@ -370,6 +371,16 @@ impl Sidestack {
     /// One of them, with what it changes and what was said about it.
     pub fn pull(&self, at: &Repository, number: u64) -> Result<Pull> {
         self.github().pull(at, number)
+    }
+
+    /// Writes a comment on a pull request in the user's name. Others see it at once.
+    pub fn comment(&self, at: &Repository, number: u64, place: &Place, body: &str) -> Result<()> {
+        self.github().comment(at, number, place, body)
+    }
+
+    /// Marks a thread as resolved, by its id, or opens it again.
+    pub fn resolve(&self, thread: &str, is_resolved: bool) -> Result<()> {
+        self.github().resolve(thread, is_resolved)
     }
 
     /// Pushes the branch that is checked out in a project, in the name of the user's app, and opens a pull request with

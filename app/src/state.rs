@@ -14,6 +14,7 @@ mod security;
 mod tabs;
 mod terminal;
 mod tickets;
+mod writing;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -58,6 +59,7 @@ pub use river::{RiverPage, Room, Zoom};
 pub use security::SecurityPage;
 pub use tabs::Tab;
 pub use tickets::Editing;
+pub use writing::{Draft, Drafts};
 
 #[derive(Default)]
 pub struct App {
@@ -98,6 +100,8 @@ pub struct App {
     pub github: GitHub,
     /// The pull requests of the project, since the PRs tab was first opened.
     pub pulls: Option<PullsPage>,
+    /// What the user writes on them.
+    drafts: Drafts,
     /// By the keys of projects, when it was last looked for something that can't wait, and what there is.
     alarms: HashMap<String, (Timestamp, Option<Sign>)>,
     /// Whether the lists of known holes are being downloaded.

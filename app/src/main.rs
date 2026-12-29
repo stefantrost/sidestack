@@ -2222,7 +2222,41 @@ mod tests {
         assert_eq!(window.rt.state.planning.ticket.text, "e f");
     }
 
-    /// A stand-in for GitHub. Finds the answer to a request by a part of it, the first that fits.
+    /// The one pull request there, #12, with these threads. Its changes are in `PATCH`.
+    fn pull_with(threads: &[Value]) -> Value {
+        let nodes = |nodes: &[Value]| json!({"totalCount": nodes.len(), "nodes": nodes});
+        json!({
+            "number": 12, "title": "Add login", "url": "https://github.com/zoe/alpha/pull/12", "state": "OPEN",
+            "is_draft": false, "updated": "2026-01-01T10:00:00Z", "added": 1, "removed": 1, "head": "login",
+            "base": "main", "decision": null, "author": null, "open_threads": {"nodes": []}, "commit": "c0ffee",
+            "body": "Closes **#3**", "comments": nodes(&[said("Looks fine")]), "reviews": nodes(&[]),
+            "threads": nodes(threads),
+        })
+    }
+
+    const PATCH: &str =
+        "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n";
+
+    fn said(body: &str) -> Value {
+        let author = json!({"login": "mika", "__typename": "User"});
+        json!({"id": "77", "author": author, "time": "2026-01-01T10:00:00Z", "body": body, "verdict": "SUBMITTED"})
+    }
+
+    /// One about `a.txt` that the user can resolve.
+    fn talk(id: &str, line: u32, is_resolved: bool, bodies: &[&str]) -> Value {
+        let comments: Vec<Value> = bodies.iter().map(|body| said(body)).collect();
+        json!({"id": id, "path": "a.txt", "line": line, "original_line": 1, "side": "RIGHT", "is_outdated": false,
+               "is_resolved": is_resolved, "can_resolve": true, "can_reopen": true,
+               "comments": {"totalCount": comments.len(), "nodes": comments}})
+    }
+
+    fn answer_with(pull: &Value) -> String {
+        json!({"data": {"repository": {"pull": pull, "pulls": {"totalCount": 1, "nodes": [pull]}}}})
+            .to_string()
+    }
+
+    /// A stand-in for GitHub. Finds the answer to a request by a part of it, the first that fits. One that begins with
+    /// `4` is refused.
     fn github(answers: &Arc<Mutex<Vec<(&'static str, String)>>>) -> Site {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let site = Site::at(&format!("http://{}", listener.local_addr().unwrap()));
@@ -2239,7 +2273,13 @@ mod tests {
                 reader.take(length).read_to_string(&mut request).unwrap();
                 let answers = answers.lock().unwrap();
                 let answer = answers.iter().find(|(part, _)| request.contains(part));
-                let (status, body) = answer.map_or(("404 Not Found", "{}"), |(_, body)| ("200 OK", body));
+                let (status, body) = match answer {
+                    Some((_, refused)) if refused.starts_with('4') => {
+                        ("422 Unprocessable Entity", &refused[1..])
+                    }
+                    Some((_, body)) => ("200 OK", &**body),
+                    None => ("404 Not Found", "{}"),
+                };
                 let head = format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\n", body.len());
                 let _ = stream.write_all(format!("{head}Connection: close\r\n\r\n{body}").as_bytes());
             }
@@ -2249,6 +2289,10 @@ mod tests {
 
     /// A window on alpha, which is on GitHub at `site`. The user has connected that when `is_connected`.
     fn window_on_github(site: Site, is_connected: bool) -> Window {
+        window_with(RECORD, site, is_connected)
+    }
+
+    fn window_with(outside: Outside, site: Site, is_connected: bool) -> Window {
         let mut window = Window::open(REPLY, RECORD);
         let home = window.home.path().to_owned();
         let alpha = home.join("Projects/playground/alpha");
@@ -2267,7 +2311,7 @@ mod tests {
         let mut sidestack = Sidestack::new(config, home.clone(), home.join("data"));
         sidestack.site = site;
         let env = Env { system_dark: true, scale: 2.0 };
-        window.rt = app(App::new(Ok(sidestack), RECORD)).headless_runtime((1040.0, 680.0), env);
+        window.rt = app(App::new(Ok(sidestack), outside)).headless_runtime((1040.0, 680.0), env);
         window.until("the first scan", |s| s.projects.is_some());
         window.click("playground/alpha");
         window
@@ -2301,41 +2345,153 @@ mod tests {
     }
 
     #[test]
-    fn a_pull_request_shows_its_threads_below_their_lines() {
-        let nodes = |nodes: &[Value]| json!({"totalCount": nodes.len(), "nodes": nodes});
-        let said = |body: &str| {
-            let author = json!({"login": "mika", "__typename": "User"});
-            json!({"author": author, "time": "2026-01-01T10:00:00Z", "body": body, "verdict": "SUBMITTED"})
-        };
-        let thread = |id: &str, line: Value, is_resolved: bool, bodies: &[&str]| {
-            let comments: Vec<Value> = bodies.iter().map(|body| said(body)).collect();
-            json!({"id": id, "path": "a.txt", "line": line, "original_line": 1, "side": "RIGHT",
-                   "is_resolved": is_resolved, "is_outdated": false, "comments": nodes(&comments)})
-        };
-        let summary = json!({
-            "number": 12, "title": "Add login", "url": "https://github.com/zoe/alpha/pull/12", "state": "OPEN",
-            "is_draft": false, "updated": "2026-01-01T10:00:00Z", "added": 1, "removed": 1, "head": "login",
-            "base": "main", "decision": null, "author": null, "open_threads": {"nodes": []},
-        });
-        let pull = |threads: &[Value]| {
-            let mut pull = summary.clone();
-            (pull["body"], pull["comments"]) = ("Closes **#3**".into(), nodes(&[said("Looks fine")]));
-            (pull["reviews"], pull["threads"]) = (nodes(&[]), nodes(threads));
-            json!({"data": {"repository": {"pull": pull}}}).to_string()
-        };
-        let threads = [
-            thread("one", json!(1), false, &["Why that?"]),
-            thread("two", json!(2), true, &["Settled here"]),
-            // This line isn't among the changes.
-            thread("far", json!(90), false, &["Elsewhere"]),
-        ];
-        let patch =
-            "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n-old\n+new\n same\n";
-        let list = json!({"data": {"repository": {"pulls": nodes(std::slice::from_ref(&summary))}}});
+    fn a_comment_stays_until_github_has_it() {
+        const COMMENT: &str = "POST /api/repos/zoe/alpha/pulls/12/comments ";
+        const REFUSED: &str = r#"4{"message": "Validation Failed"}"#;
         let answers = Arc::new(Mutex::new(vec![
-            ("GET /api/repos/zoe/alpha/pulls/12 ", patch.to_owned()),
-            ("$number", pull(&threads)),
-            ("/api/graphql", list.to_string()),
+            (COMMENT, REFUSED.to_owned()),
+            ("GET /api/repos/zoe/alpha/pulls/12 ", PATCH.to_owned()),
+            ("/api/graphql", answer_with(&pull_with(&[]))),
+        ]));
+        let mut window = window_on_github(github(&answers), true);
+        window.pick("pulls");
+        window.wait("the list", |w| w.rt.find("pull-12").is_some());
+        window.click("pull-12");
+        window.wait("the changes", |w| w.rt.find("plus").is_some());
+
+        window.click("plus");
+        window.settle();
+        let id = window.rt.state.drafts()[0].id;
+        window.write("Why j and k?");
+        assert_eq!(window.rt.state.drafts()[0].text.text, "Why j and k?", "its field has the keys");
+        window.settle();
+        window.click(&format!("send-{id}"));
+        window.wait("the refusal", |w| w.rt.find(&format!("problem-{id}")).is_some());
+        assert!(window.shows("It wasn't sent: GitHub answered 422 Unprocessable Entity: Validation Failed"));
+
+        // It outlives the page, and the code that it is about.
+        window.click("back-from-pull");
+        window.settle();
+        assert!(window.shows("1 comment not sent yet"));
+        answers.lock().unwrap()[1].1 = PATCH.replace("a.txt", "b.txt");
+        window.rt.state.refresh();
+        window.click("pull-12");
+        window.wait("the other changes", |w| w.rt.find("plus").is_some());
+        assert!(!window.shows("Why j and k?"));
+        window.click("show-talk");
+        window.settle();
+        assert!(window.shows("Why j and k?") && window.rt.find(&format!("send-{id}")).is_some());
+
+        // Then GitHub takes it, and the page shows what it has.
+        {
+            let mut answers = answers.lock().unwrap();
+            (answers[0].1, answers[1].1) = ("{}".into(), PATCH.into());
+            answers[2].1 = answer_with(&pull_with(&[talk("new", 1, false, &["Why j and k?"])]));
+        }
+        window.click(&format!("send-{id}"));
+        window.wait("the comment", |w| w.rt.state.drafts().is_empty());
+        window.click("show-changes");
+        window.settle();
+        assert!(window.rt.find("thread-new").is_some() && window.shows("Why j and k?"));
+    }
+
+    #[test]
+    fn a_comment_can_be_written_while_the_terminal_is_beside_it() {
+        let answers = Arc::new(Mutex::new(vec![
+            ("GET /api/repos/zoe/alpha/pulls/12 ", PATCH.to_owned()),
+            ("/api/graphql", answer_with(&pull_with(&[]))),
+        ]));
+        let programs = || vec![("playground/alpha".into(), "%1 sh".into())];
+        let mut window = window_with(Outside { programs, ..RECORD }, github(&answers), true);
+        window.until("the session", |s| s.session().is_some());
+        window.pick("pulls");
+        window.wait("the list", |w| w.rt.find("pull-12").is_some());
+        window.click("pull-12");
+        window.wait("the changes", |w| w.rt.find("plus").is_some());
+        window.rt.update(|s, _| s.toggle_split(s.split.side));
+        let command = ["/bin/sh", "-c", "cat"].map(String::from);
+        let (home, size) = (window.home.path().to_owned(), Screen::fitting(400.0, 300.0));
+        let screen = Screen::run(&command, "playground/alpha", &home, size, true, Arc::new(|| {}));
+        window.rt.state.screen = Some(screen.unwrap());
+        window.settle();
+
+        window.click("plus");
+        window.settle();
+        window.write("Why?");
+        assert_eq!(window.rt.state.drafts()[0].text.text, "Why?");
+        let id = window.rt.state.drafts()[0].id;
+        // Without the field, the keys are the terminal's again.
+        window.scroll_and_click(&format!("discard-{id}"));
+        window.write("ls");
+        window.wait("what is typed", |w| w.prints("ls"));
+        assert!(window.rt.state.drafts().is_empty());
+    }
+
+    #[test]
+    fn threads_are_answered_and_resolved_and_the_whole_is_commented_on() {
+        let answers = Arc::new(Mutex::new(vec![
+            ("mutation", r#"{"errors": [{"message": "Not allowed"}]}"#.to_owned()),
+            ("POST /api/repos/zoe/alpha/pulls/12/comments/77/replies ", "{}".to_owned()),
+            ("POST /api/repos/zoe/alpha/issues/12/comments ", "{}".to_owned()),
+            ("GET /api/repos/zoe/alpha/pulls/12 ", PATCH.to_owned()),
+            ("/api/graphql", answer_with(&pull_with(&[talk("one", 1, false, &["Why that?"])]))),
+        ]));
+        let mut window = window_on_github(github(&answers), true);
+        window.pick("pulls");
+        window.wait("the list", |w| w.rt.find("pull-12").is_some());
+        window.click("pull-12");
+        window.wait("the thread", |w| w.rt.find("answer-one").is_some());
+
+        window.click("answer-one");
+        window.settle();
+        let id = window.rt.state.drafts()[0].id;
+        assert!(window.rt.find("answer-one").is_none());
+        window.click(&format!("send-{id}"));
+        assert!(!window.rt.state.drafts()[0].is_sending, "there is nothing to send");
+        window.click(&format!("write-{id}"));
+        window.write("Because");
+        window.settle();
+        answers.lock().unwrap()[4].1 =
+            answer_with(&pull_with(&[talk("one", 1, false, &["Why that?", "Because"])]));
+        window.click(&format!("send-{id}"));
+        window.wait("the answer", |w| w.rt.state.drafts().is_empty() && w.rt.find("said-one-1").is_some());
+
+        window.click("resolve-one");
+        window.wait("the refusal", |w| w.shows("Can't change the thread: GitHub answered: Not allowed"));
+        answers.lock().unwrap()[0].1 = r#"{"data": {}}"#.into();
+        answers.lock().unwrap()[4].1 =
+            answer_with(&pull_with(&[talk("one", 1, true, &["Why that?", "Because"])]));
+        window.click("resolve-one");
+        window.wait("that it is resolved", |w| w.rt.find("resolved-one").is_some());
+        assert!(!window.shows("Because"));
+
+        window.click("show-talk");
+        window.settle();
+        window.scroll_and_click("comment-whole");
+        window.write("Thanks");
+        window.settle();
+        let id = window.rt.state.drafts()[0].id;
+        window.scroll_and_click(&format!("send-{id}"));
+        window.wait("that it is sent", |w| w.rt.state.drafts().is_empty());
+
+        // One that isn't wanted anymore goes at once.
+        window.scroll_and_click("comment-whole");
+        let id = window.rt.state.drafts()[0].id;
+        window.scroll_and_click(&format!("discard-{id}"));
+        assert!(window.rt.state.drafts().is_empty());
+    }
+
+    #[test]
+    fn a_pull_request_shows_its_threads_below_their_lines() {
+        let threads = [
+            talk("one", 1, false, &["Why that?"]),
+            talk("two", 2, true, &["Settled here"]),
+            // This line isn't among the changes.
+            talk("far", 90, false, &["Elsewhere"]),
+        ];
+        let answers = Arc::new(Mutex::new(vec![
+            ("GET /api/repos/zoe/alpha/pulls/12 ", PATCH.to_owned()),
+            ("/api/graphql", answer_with(&pull_with(&threads))),
         ]));
 
         let mut window = window_on_github(github(&answers), true);
@@ -2354,8 +2510,8 @@ mod tests {
         window.click("show-changes");
 
         // Somebody answers. The page only asks again when the user comes back to it, or wants to.
-        let answered = [thread("one", json!(1), false, &["Why that?", "Because"])];
-        answers.lock().unwrap()[1].1 = pull(&answered);
+        let answered = [talk("one", 1, false, &["Why that?", "Because"])];
+        answers.lock().unwrap()[1].1 = answer_with(&pull_with(&answered));
         window.rt.state.scan();
         window.until("the scan", |s| !s.is_looking());
         window.settle();

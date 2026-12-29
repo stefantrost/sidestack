@@ -5,6 +5,7 @@ mod connect;
 mod http;
 mod login;
 pub mod pulls;
+pub mod writing;
 
 use std::path::Path;
 

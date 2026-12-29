@@ -1,10 +1,11 @@
 //! The PRs tab: the open pull requests of the project, or the way to connect GitHub. See decision 74.
 
 pub mod page;
+mod writing;
 
 use rune::{El, col, row};
 use rune_kit::{ButtonVariant, Kit, Link, LinkVariant, Spinner, Switch};
-use sidestack_core::describe::pulls as words;
+use sidestack_core::describe::{count, pulls as words};
 use sidestack_core::github::Connection;
 use sidestack_core::github::pulls::{Found, Summary};
 
@@ -92,6 +93,9 @@ fn row_of(s: &App, pull: &Summary, k: &Kit) -> El {
         .on_press(move |s: &mut App| s.show_pull(opened.clone(), from.clone()))
         .build(k);
     let standing = Some(words::standing(pull)).filter(|words| !words.is_empty());
-    let about = [Some(words::about(pull, s.now)), standing].into_iter().flatten().map(|line| small(&line, k));
+    let unsent = s.unsent(pull.number);
+    let unsent = (unsent > 0).then(|| format!("{} not sent yet", count(unsent, "comment")));
+    let about = [Some(words::about(pull, s.now)), standing, unsent];
+    let about = about.into_iter().flatten().map(|line| small(&line, k));
     col().w_full().items_start().gap(2.0).child(title.key(key)).children(about)
 }

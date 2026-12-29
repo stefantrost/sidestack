@@ -163,9 +163,8 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
       there. Read in the code on 2026-12-28, not tried. The field in the Security tab has it.
 - [x] PRs: connect GitHub with an app of the user's own, and show the open pull requests with their changes and comments
       A tab PRs. The app is private, so it works in the user's own repositories, not in those of organizations (decision 74).
-- [ ] PRs: write comments, answer them and resolve threads in the user's name
-      `on_comment` of Rune's diff view has the “+” beside a line. Threads are resolved with GraphQL, not REST. A public repository that
-      the app isn't installed on can be read, but not written to: say so before somebody has typed a comment.
+- [x] PRs: write comments, answer them and resolve threads in the user's name
+      A “+” beside each line, “Answer” and “Resolve” in the threads, and a field below the conversation (decision 77).
 - [ ] PRs: agents read the open threads and answer them, in the name of the app
       More for the command `sidestack pr`, and a button that starts an agent on a pull request. `bot.rs` in `crates/core/src/github/` acts
       in the name of the app. Only pass on comments of the owner, members and collaborators (`authorAssociation`), as anybody can write

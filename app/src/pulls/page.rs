@@ -2,15 +2,17 @@
 //! place of the whole page, as a commit does.
 
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::diff::Annotation;
+use rune_kit::diff::{Annotation, LineRange};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, SegmentedControl, glyphs};
 use sidestack_core::describe::pulls as words;
 use sidestack_core::describe::{count, insights::number};
 use sidestack_core::github::pulls::{Comment, Pull, Thread};
+use sidestack_core::github::writing::Place;
 use sidestack_core::text::opening;
 
+use super::writing;
 use crate::changes;
-use crate::state::{App, OpenedPull, pull_key};
+use crate::state::{App, Draft, OpenedPull, pull_key};
 use crate::view::{WIDTH, document, paragraph, reading, section, small, viewport};
 
 /// Height that the changes keep in a small window. What is above them scrolls then.
@@ -28,7 +30,8 @@ pub fn view(s: &App, top: El, opened: &OpenedPull, k: &Kit) -> El {
     // All of it is with the comments.
     let body = body.map(|pull| document(opening(&pull.body), "", k).key("message"));
     let top = top.child(row().w_full().child(back(opened, k))).child(title).children(body);
-    let top = top.child(switch(s, opened, pull, k)).pb(16.0);
+    let why_not = pull.filter(|pull| !pull.can_comment).and_then(|_| writing::why_not(s, k));
+    let top = top.child(switch(s, opened, pull, k)).children(why_not).pb(16.0);
     let about =
         col().key("about-pull").w_full().shrink().scroll(ScrollSpec { stick_bottom: false }).child(top);
     let content = reading(&opened.read, "the pull request", k, |pull| match opened.shows_talk {
@@ -77,19 +80,33 @@ fn code(s: &App, opened: &OpenedPull, pull: &Pull, k: &Kit) -> El {
         Some(_) => {
             let (key, kit) = (pull_key(opened.about.number), k.clone());
             let thread = move |s: &App, at: &Annotation| below_line(s, &at.id, &kit);
-            return changes::view(s, key, |diff| diff.annotation(thread), k);
+            let write = |s: &mut App, lines: LineRange, _: &mut Tx| s.write_on_lines(lines);
+            let can_comment = pull.can_comment;
+            return changes::view(
+                s,
+                key,
+                |diff| {
+                    let diff = diff.annotation(thread);
+                    if can_comment { diff.on_comment(write) } else { diff }
+                },
+                k,
+            );
         }
     };
     col().px(24.0).child(paragraph(note, k.c.text_muted, k))
 }
 
-/// The thread with this id, as it stands in the code.
+/// The thread with this id, or the field for a new one, as it stands in the code.
 fn below_line(s: &App, id: &str, k: &Kit) -> El {
+    let place = col().w_full().max_w(WIDTH).px(12.0).py(8.0);
+    if let Some(draft) = s.drafts().iter().find(|draft| draft.key() == id) {
+        return place.child(card(k).child(writing::field(draft, k)));
+    }
     let opened = s.shown_pull();
     let pull = opened.and_then(|opened| opened.read.as_ref()?.as_ref().ok());
     let thread = pull.and_then(|pull| pull.threads.iter().find(|thread| thread.id == id));
     let (Some(opened), Some(thread)) = (opened, thread) else { return col() };
-    col().w_full().max_w(WIDTH).px(12.0).py(8.0).child(self::thread(s, opened, thread, k))
+    place.child(self::thread(s, opened, thread, k))
 }
 
 /// Its comments. When it is resolved, only that, until a click.
@@ -103,7 +120,8 @@ fn thread(s: &App, opened: &OpenedPull, thread: &Thread, k: &Kit) -> El {
     let is_whole = !thread.is_resolved || opened.whole.contains(&thread.id);
     let comments = thread.comments().iter().filter(|_| is_whole).enumerate();
     let comments = comments.map(|(i, one)| comment(s, one, k).key(format!("said-{}-{i}", thread.id)));
-    card(k).key(format!("thread-{}", thread.id)).children(toggle).children(comments)
+    let below = is_whole.then(|| writing::below_thread(s, opened, thread, k)).flatten();
+    card(k).key(format!("thread-{}", thread.id)).children(toggle).children(comments).children(below)
 }
 
 fn card(k: &Kit) -> El {
@@ -122,17 +140,23 @@ fn loose<'a>(s: &'a App, pull: &'a Pull) -> impl Iterator<Item = &'a Thread> {
     pull.threads.iter().filter(move |thread| !is_placed(thread))
 }
 
+/// Fields for comments whose lines are gone since they were begun.
+fn loose_drafts(s: &App, k: &Kit) -> Vec<El> {
+    let is_placed = |draft: &Draft| s.diff.annotations().iter().any(|at| at.id == draft.key());
+    let loose = s.drafts().iter().filter(|draft| matches!(draft.place, Place::Lines(_)) && !is_placed(draft));
+    loose.map(|draft| card(k).child(writing::field(draft, k))).collect()
+}
+
 /// What the author wrote, and all that was said elsewhere than at a line.
 fn talk(s: &App, opened: &OpenedPull, pull: &Pull, k: &Kit) -> El {
     let body = (!pull.body.is_empty()).then(|| document(&pull.body, "", k).key("description"));
     let comments = pull.comments.iter().enumerate();
     let comments = comments.map(|(i, one)| card(k).key(format!("comment-{i}")).child(comment(s, one, k)));
-    let threads: Vec<El> = loose(s, pull)
-        .map(|one| {
-            let place = small(&words::place(one), k);
-            col().w_full().gap(4.0).child(place).child(thread(s, opened, one, k))
-        })
-        .collect();
+    let threads = loose(s, pull).map(|one| {
+        let place = small(&words::place(one), k);
+        col().w_full().gap(4.0).child(place).child(thread(s, opened, one, k))
+    });
+    let threads: Vec<El> = threads.chain(loose_drafts(s, k)).collect();
     let threads = (!threads.is_empty()).then(|| {
         let title = "About files, or code that has changed since";
         section(title, vec![col().w_full().gap(14.0).children(threads)], k)
@@ -143,5 +167,6 @@ fn talk(s: &App, opened: &OpenedPull, pull: &Pull, k: &Kit) -> El {
         .then(|| small(&format!("GitHub has {}.", count(pull.left_out, "more comment")), k));
     let content = col().w_full().max_w(WIDTH).px(24.0).pb(24.0).gap(18.0).children(body).children(comments);
     let content = content.children(threads).children(nothing).children(more);
+    let content = content.children(writing::whole(s, pull.can_comment, k));
     k.scroll_bar(viewport(format!("talk-{}", opened.about.number)).child(content))
 }

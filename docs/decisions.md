@@ -813,3 +813,17 @@ it is hard to find there: GitHub has two pages for it that look alike, and only 
 - An app that is there already can't be changed from here, as GitHub has no way for that. Disconnecting and connecting again creates a
   new one, or the user changes it on GitHub.
 - The command asks GitHub whether the app lacks the right or the user has yet to accept it, and only names the step that is missing.
+
+## 77. A comment is sent at once and by itself, and a draft stays in memory (agent, 2026-12-29)
+The user wants to comment on pull requests in Sidestack, in their own name.
+
+- Each comment goes to GitHub with a click on “Send”, not as part of a review that is finished later. Coworkers and agents see it right
+  away, and there is no second place with comments that others don't see. Several comments send several e-mails, which is the price.
+- A draft belongs to its pull request, not to the page. It survives a change of page or project, and new changes: when its lines are
+  gone, it moves to the conversation. It isn't stored on disk, so quitting loses it, and the README says so.
+- When GitHub refuses a comment, the text stays with the reason. Nothing is sent again by itself, as it could be there twice.
+- Whether the user can comment is asked with the app's key, before they type: their login can read all that is public, also where the app
+  isn't installed.
+
+Not chosen: approving, asking for changes and merging. The page on GitHub is one click away, and shows checks and conflicts that
+Sidestack doesn't know.

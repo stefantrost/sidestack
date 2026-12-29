@@ -82,6 +82,10 @@ pub struct Pull {
     pub left_out: usize,
     /// What it changes, as `git diff` prints it. `None` when that is too large for GitHub to send.
     pub patch: Option<String>,
+    /// The last commit of these changes.
+    pub commit: String,
+    /// Whether the user can comment on it. Anybody can read a public repository, but the app has to be installed there.
+    pub can_comment: bool,
 }
 
 /// Comments about a place in the code.
@@ -98,6 +102,11 @@ pub struct Thread {
     pub is_resolved: bool,
     /// Whether the code was changed since.
     pub is_outdated: bool,
+    /// Whether the user can resolve it, or open it again when it is.
+    #[serde(default)]
+    pub can_resolve: bool,
+    #[serde(default)]
+    pub can_reopen: bool,
     comments: Nodes<Comment>,
 }
 
@@ -117,6 +126,9 @@ pub enum Side {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Comment {
+    /// To answer it.
+    #[serde(default)]
+    pub id: Option<String>,
     #[serde(deserialize_with = "name")]
     pub author: String,
     pub time: Timestamp,
@@ -190,7 +202,7 @@ fn unresolved<'de, D: Deserializer<'de>>(from: D) -> Result<usize, D::Error> {
 const SUMMARY: &str = "number title url state is_draft: isDraft updated: updatedAt added: additions removed: deletions \
                        head: headRefName base: baseRefName decision: reviewDecision author { login __typename } \
                        open_threads: reviewThreads(first: 100) { nodes { is_resolved: isResolved } }";
-const COMMENT: &str = "author { login __typename } time: createdAt body";
+const COMMENT: &str = "id: fullDatabaseId author { login __typename } time: createdAt body";
 
 fn list_query() -> String {
     format!(
@@ -203,33 +215,30 @@ fn list_query() -> String {
 fn pull_query() -> String {
     format!(
         "query($owner: String!, $name: String!, $number: Int!) {{ repository(owner: $owner, name: $name) {{ \
-           pull: pullRequest(number: $number) {{ {SUMMARY} body \
+           pull: pullRequest(number: $number) {{ {SUMMARY} body commit: headRefOid \
              comments(last: 50) {{ totalCount nodes {{ {COMMENT} }} }} \
              reviews(last: 50) {{ totalCount nodes {{ {COMMENT} verdict: state }} }} \
              threads: reviewThreads(last: 100) {{ totalCount nodes {{ id path line original_line: originalLine \
                side: diffSide is_resolved: isResolved is_outdated: isOutdated \
+               can_resolve: viewerCanResolve can_reopen: viewerCanUnresolve \
                comments(first: 50) {{ totalCount nodes {{ {COMMENT} verdict: state }} }} }} }} }} }} }}"
     )
 }
 
 /// What comes of a query.
 #[derive(Deserialize)]
-struct Answer {
-    data: Option<Data>,
+pub(super) struct Answer {
     #[serde(default)]
-    errors: Vec<Problem>,
+    data: Value,
+    #[serde(default)]
+    pub errors: Vec<Problem>,
 }
 
 #[derive(Deserialize)]
-struct Data {
-    repository: Option<Value>,
-}
-
-#[derive(Deserialize)]
-struct Problem {
+pub(super) struct Problem {
     #[serde(rename = "type", default)]
     kind: String,
-    message: String,
+    pub message: String,
 }
 
 impl GitHub<'_> {
@@ -257,13 +266,14 @@ impl GitHub<'_> {
             about: Summary,
             #[serde(deserialize_with = "clean")]
             body: String,
+            commit: String,
             comments: Nodes<Comment>,
             reviews: Nodes<Comment>,
             threads: Nodes<Thread>,
         }
         let variables = json!({"owner": at.owner, "name": at.name, "number": number});
         let found: Option<Repository> = self.query(&pull_query(), variables)?;
-        let Said { about, body, comments, reviews, threads } =
+        let Said { about, body, commit, comments, reviews, threads } =
             found.context("GitHub doesn't show it anymore")?.pull;
         let in_threads: usize = threads.nodes.iter().map(|thread| thread.comments.left_out()).sum();
         let left_out = comments.left_out() + reviews.left_out() + threads.left_out() + in_threads;
@@ -272,7 +282,9 @@ impl GitHub<'_> {
         let mut comments: Vec<Comment> = comments.nodes.into_iter().chain(reviews).collect();
         comments.sort_by_key(|comment| comment.time);
         let patch = self.patch(at, number)?;
-        Ok(Pull { about, body, comments, threads: threads.nodes, left_out, patch })
+        // When that can't be known, trying tells.
+        let can_comment = self.can_comment(at).unwrap_or(true);
+        Ok(Pull { about, body, comments, threads: threads.nodes, left_out, patch, commit, can_comment })
     }
 
     fn patch(&self, at: &Repository, number: u64) -> Result<Option<String>> {
@@ -293,20 +305,23 @@ impl GitHub<'_> {
 
     /// The `repository` that a query asks for. `None` when GitHub doesn't show it.
     fn query<T: DeserializeOwned>(&self, query: &str, variables: Value) -> Result<Option<T>> {
+        let mut answer = self.graphql(query, variables)?;
+        match answer.errors.first() {
+            Some(problem) if matches!(&*problem.kind, "NOT_FOUND" | "FORBIDDEN") => Ok(None),
+            Some(problem) => bail!("GitHub answered: {}", text::clean(&problem.message)),
+            None => {
+                let found = answer.data.get_mut("repository").map(Value::take).unwrap_or_default();
+                serde_json::from_value(found).context("GitHub's answer has another form than expected")
+            }
+        }
+    }
+
+    pub(super) fn graphql(&self, query: &str, variables: Value) -> Result<Answer> {
         let request = json!({"query": query, "variables": variables});
         let reply = self.ask(|token| {
             let post = agent().post(format!("{}/graphql", self.site.api));
             Ok(post.header("Authorization", format!("Bearer {token}")).send_json(&request)?)
         })?;
-        let answer: Answer = http::json(reply)?;
-        match answer.errors.first() {
-            Some(problem) if matches!(&*problem.kind, "NOT_FOUND" | "FORBIDDEN") => Ok(None),
-            Some(problem) => bail!("GitHub answered: {}", text::clean(&problem.message)),
-            None => {
-                let found = answer.data.and_then(|data| data.repository);
-                let found = found.map(serde_json::from_value).transpose();
-                found.context("GitHub's answer has another form than expected")
-            }
-        }
+        http::json(reply)
     }
 }

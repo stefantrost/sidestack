@@ -5,6 +5,7 @@ use jiff::Timestamp;
 use super::insights::number;
 use super::{ago, count};
 use crate::github::pulls::{Comment, Decision, State, Summary, Thread, Verdict};
+use crate::github::writing::Lines;
 
 /// What connecting GitHub means, before the user does it.
 pub const CONNECT: &str = "Sidestack can show the open pull requests of this project, with their changes and comments. For that, \
@@ -82,6 +83,22 @@ pub fn place(thread: &Thread) -> String {
         (false, false) => "",
     };
     format!("{}{line}{state}", thread.path)
+}
+
+/// What a new comment is about.
+pub fn lines(lines: &Lines) -> String {
+    let Lines { path, from: (from_side, from), to: (side, to), .. } = lines;
+    match (from_side == side, from == to) {
+        (true, true) => format!("{path}, line {to}"),
+        (true, false) => format!("{path}, lines {from} to {to}"),
+        // Their numbers are those of two versions.
+        (false, _) => format!("{path}, the lines above"),
+    }
+}
+
+/// Why a pull request can only be read.
+pub fn cannot_comment(app: &str) -> String {
+    format!("To comment here, let your app {app} into this repository.")
 }
 
 /// A resolved thread in one line.

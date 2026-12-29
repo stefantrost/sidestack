@@ -204,8 +204,20 @@ A click on one shows what it changes, with the comments below the lines they are
 click. `]`, `[`, `j` and `k` work as for a commit. **Conversation** has all that was said elsewhere: the description, general comments
 and reviews, and threads about code that has changed since. ⌘R asks GitHub again, and so does coming back to the window.
 
-You can't write comments in Sidestack yet. **Open on GitHub** leads to the page where you can. Agents can open pull requests, if you
-[let them push](#let-agents-push).
+### Comment
+
+- **On a line**: point at it and click the **+** beside its number. For several lines, first drag over their numbers.
+- **In a thread**: click **Answer**. **Resolve** closes the thread, and **Open again** is there once you open a resolved one.
+- **On the pull request as a whole**: click **Write a comment** at the end of **Conversation**.
+
+**Send** puts the comment on GitHub at once, in your name. Until then, only you see it. It stays when you go to another page or project,
+and the list says which pull requests have one, but it is lost when you quit Sidestack.
+
+If there is no **+**, your app isn't in this repository: a note above the changes leads to the page where you add it. To approve a pull
+request, ask for changes or merge it, use **Open on GitHub**. If you have begun a review there, finish it first, as GitHub may refuse
+other comments until then.
+
+Agents can open pull requests, if you [let them push](#let-agents-push).
 
 ### Connect GitHub
 
