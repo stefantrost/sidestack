@@ -1,6 +1,7 @@
 //! Reads side projects and the traces they leave behind: git, docs and coding-agent sessions.
 //! Everything Sidestack stores goes to its own data folder. In a project it only changes `TODO.md` and
-//! adds a missing README, when the user asks for that in the window, and it creates the folder of a new one.
+//! adds a missing README, when the user asks for that in the window, makes worktrees for agents that they start, and creates
+//! the folder of a new one.
 //! The user's git config gets a line when they want their commits to be checked. GitHub is only asked once they have
 //! connected it, and gets the branch of an agent that wants to open a pull request.
 
@@ -43,6 +44,7 @@ pub mod tools;
 pub mod trace;
 pub mod trend;
 pub mod turns;
+pub mod worktrees;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -76,6 +78,11 @@ use sending::{Proposal, Sent};
 use sessions::Session;
 use todo::{Change, Ticket};
 use trend::Earlier;
+use worktrees::Worktree;
+
+fn git_of(facts: &Facts) -> Result<&git::Git> {
+    facts.git.as_ref().context("the project isn't in git")
+}
 
 #[derive(Clone)]
 pub struct Sidestack {
@@ -195,16 +202,44 @@ impl Sidestack {
         facts::collect(places.projects()?, sessions, &places, Timestamp::now())
     }
 
-    /// Facts for the project that `path` is in, with links resolved. Quicker than [`Sidestack::scan`]: it looks
-    /// for no sessions.
+    /// Facts for the project that `path` is in, with links resolved. In a worktree, they are about what is checked out
+    /// there. Quicker than [`Sidestack::scan`]: it looks for no sessions.
     pub fn facts_at(&self, path: &Path) -> Result<Facts> {
+        let (project, path) = self.project_at(path)?;
+        let path = worktrees::around(&project.path, &path);
+        Ok(facts::read(Project { path, ..project }, Vec::new(), Timestamp::now()))
+    }
+
+    /// The project that `path` is in, and that path. Both with links resolved.
+    fn project_at(&self, path: &Path) -> Result<(Project, PathBuf)> {
         let path = path.canonicalize().with_context(|| format!("can't open {}", path.display()))?;
         let projects = self.places()?.resolved().projects()?;
         let project = projects.into_iter().find(|project| path.starts_with(&project.path));
         let project = project.with_context(|| {
             format!("{} is in none of the projects that `sidestack list` shows", path.display())
         })?;
-        Ok(facts::read(project, Vec::new(), Timestamp::now()))
+        Ok((project, path))
+    }
+
+    /// A folder of its own for a branch of the project that `path` is in, so that others can work there meanwhile. The
+    /// one that is there, or a new one.
+    pub fn branch_at(&self, path: &Path, branch: &str) -> Result<Worktree> {
+        let facts = facts::read(self.project_at(path)?.0, Vec::new(), Timestamp::now());
+        worktrees::add(&facts.project.path, git_of(&facts)?, branch)
+    }
+
+    /// The same for work on `about`, such as the title of a ticket, or for work that isn't known yet.
+    pub fn branch_for(&self, facts: &Facts, about: Option<&str>) -> Result<Worktree> {
+        let (dir, git) = (&facts.project.path, git_of(facts)?);
+        match about {
+            Some(about) => worktrees::add_for(dir, git, about),
+            None => worktrees::add_unnamed(dir, git),
+        }
+    }
+
+    /// Deletes such a folder, by its name. Its branch stays, unless the main one has all of it.
+    pub fn remove_worktree(&self, facts: &Facts, name: &str) -> Result<()> {
+        worktrees::remove(&facts.project.path, git_of(facts)?, name)
     }
 
     /// The same with its sessions.

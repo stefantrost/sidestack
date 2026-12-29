@@ -12,8 +12,8 @@ This file is loaded into every session. Keep it under 60 lines and put detail in
 2. Before changing how something fundamental works, read `docs/decisions.md`.
 3. Do one ticket at a time. Change behavior and its test together.
 4. Run the checks below. Also try the change for real: use the command, or render the window (see below).
-5. In the same commit, tick the ticket if you saw it working, and put new ones under New. In `docs/roadmap.md`, update
-   "Where it stands" and note anything the next session would otherwise have to find out again.
+5. Tick the ticket if you saw it working, and put new ones under New: in the same commit, or in `../../TODO.md` when you work below
+   `.worktrees`. In `docs/roadmap.md`, update "Where it stands" and note what the next session would have to find out again.
 6. Record a decision in `docs/decisions.md` when you choose between real alternatives.
 7. After a change to the app, run `scripts/bundle.sh --install`, without being asked. It updates and reopens the app.
 
@@ -46,7 +46,7 @@ You run in the user's tmux. Never run `tmux kill-server`: it once ended all thei
 
 ## Rules
 
-- Write only to `config::data_dir`, and when the user clicks: `TODO.md`, a missing README, a new folder, `~/.gitconfig`, a file they pick.
+- Write only to `config::data_dir`, and when the user clicks: `TODO.md`, a missing README, a new folder, `.worktrees`, `~/.gitconfig`, a file they pick.
 - Never open anything outside the configured folders: employer projects sit next to them. `package_folders` allows licenses in `~/.cargo` and `~/go`.
 - Project data leaves the computer only when the user asks for a README and `llm.allow_remote` is set. Only `known_holes` allows downloads, and GitHub is only asked once the user has connected it. Only `sending.rs` pushes: an agent's branch, never the main one, tags or by force.
 - What Sidestack says about a project comes from code, never from the LLM. That one only writes a missing README.
