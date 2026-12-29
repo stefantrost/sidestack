@@ -63,6 +63,9 @@ A click on a commit shows what it changed. Unchanged lines are folded and open w
 the previous file, `j` and `k` to the next and the previous change. While the terminal is next to it, that gets all keys.
 **Open in nvim** opens a file as it is now, not as it was in the commit.
 
+When a commit or pull request changes several files, they are listed beside the changes, and a click leads to one. The list goes away
+while the terminal is shown below or beside the page, and in a narrow window, as the code needs the room then.
+
 ## Insights
 
 The Insights tab (⌘I) shows where work on the code is hard. Each list starts with the worst, and a click opens the file in nvim:

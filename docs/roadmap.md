@@ -644,10 +644,12 @@ After this, the user reviews pull requests in Sidestack, and agents work on what
 
 Done when: an agent has fixed something that the user or a coworker asked for in a comment, and answered there.
 
-Pointers: in `crates/core/src/github/`, `connect.rs` leads the user through GitHub, `login.rs` keeps and renews the login, and `pulls.rs`
-reads. `bot.rs` there acts in the name of the app, and `crates/core/src/sending.rs` decides what may be pushed. Its tests in
-`crates/core/tests/sending.rs` push to a real repository. `crates/core/src/describe/pulls.rs` has the words, `app/src/pulls.rs` and `app/src/pulls/page.rs` draw the tab and a pull request,
-`app/src/state/pulls.rs` keeps them. `crates/core/tests/github.rs` has the stand-in for GitHub and for the browser.
+Pointers: in `crates/core/src/github/`, `connect.rs` leads the user through GitHub, `login.rs` keeps and renews the login, and
+`pulls.rs` reads. `bot.rs` there acts in the name of the app, and `crates/core/src/sending.rs` decides what may be pushed. Its tests
+in `crates/core/tests/sending.rs` push to a real repository. `crates/core/src/describe/pulls.rs` has the words, `app/src/pulls.rs`
+and `app/src/pulls/page.rs` draw the tab and a pull request, `app/src/state/pulls.rs` keeps them. `app/src/changes.rs` has the
+changes themselves and the list of their files, also for commits. `crates/core/tests/github.rs` has the stand-in for GitHub and for
+the browser.
 
 Found out (2026-12-29):
 

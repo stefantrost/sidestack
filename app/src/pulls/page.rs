@@ -2,13 +2,14 @@
 //! place of the whole page, as a commit does.
 
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::diff::{Annotation, DiffView};
+use rune_kit::diff::Annotation;
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, SegmentedControl, glyphs};
 use sidestack_core::describe::pulls as words;
 use sidestack_core::describe::{count, insights::number};
 use sidestack_core::github::pulls::{Comment, Pull, Thread};
 use sidestack_core::text::opening;
 
+use crate::changes;
 use crate::state::{App, OpenedPull, pull_key};
 use crate::view::{WIDTH, document, paragraph, reading, section, small, viewport};
 
@@ -32,7 +33,7 @@ pub fn view(s: &App, top: El, opened: &OpenedPull, k: &Kit) -> El {
         col().key("about-pull").w_full().shrink().scroll(ScrollSpec { stick_bottom: false }).child(top);
     let content = reading(&opened.read, "the pull request", k, |pull| match opened.shows_talk {
         true => talk(s, opened, pull, k),
-        false => changes(s, opened, pull, k),
+        false => code(s, opened, pull, k),
     });
     // Notes keep away from the edge, like the text above them.
     let content = if pull.is_some() { content.h_full() } else { content.px(24.0) };
@@ -69,18 +70,14 @@ fn switch(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
 }
 
 /// The files with their changes and the threads below their lines, or a note when there are none to show.
-fn changes(s: &App, opened: &OpenedPull, pull: &Pull, k: &Kit) -> El {
+fn code(s: &App, opened: &OpenedPull, pull: &Pull, k: &Kit) -> El {
     let note = match &pull.patch {
         None => "GitHub doesn't send changes that are this large. Its page has them.",
         Some(_) if s.diff.files().is_empty() => "This pull request changes no files.",
         Some(_) => {
-            let kit = k.clone();
-            return DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff)
-                .key(pull_key(opened.about.number))
-                .annotation(move |s: &App, at: &Annotation| below_line(s, &at.id, &kit))
-                .focusable(true)
-                .scroll_bar(true)
-                .build(s, k);
+            let (key, kit) = (pull_key(opened.about.number), k.clone());
+            let thread = move |s: &App, at: &Annotation| below_line(s, &at.id, &kit);
+            return changes::view(s, key, |diff| diff.annotation(thread), k);
         }
     };
     col().px(24.0).child(paragraph(note, k.c.text_muted, k))

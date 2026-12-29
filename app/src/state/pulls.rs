@@ -246,7 +246,7 @@ impl App {
         let before = opened.read.as_ref().and_then(|read| Some(read.as_ref().ok()?.patch.as_ref()));
         // The same changes stay where they are scrolled to.
         if before != Some(pull.patch.as_ref()) {
-            self.diff = diff.into_state();
+            (self.diff, self.chosen_file) = (diff.into_state(), None);
         }
         // For its keys, as with a commit.
         if before.is_none() && !has_keys {

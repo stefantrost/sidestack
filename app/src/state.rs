@@ -108,6 +108,8 @@ pub struct App {
     pub commit: Option<Opened>,
     /// What it changed, or the pull request that is shown.
     pub diff: DiffState,
+    /// The file of these changes that the user chose last.
+    chosen_file: Option<usize>,
     /// Paths of that project's plans to show in full.
     pub whole_plans: HashSet<String>,
     /// Keys of projects whose README is being written.

@@ -1,3 +1,4 @@
+mod changes;
 mod commit;
 mod details;
 mod history;
@@ -877,6 +878,59 @@ mod tests {
         window.rt.state.scan();
         window.wait("what is left", |w| w.shows("What was said is gone"));
         assert!(lists_them(&window) && window.rt.find("conversation").is_none());
+    }
+
+    #[test]
+    fn the_files_of_a_commit_are_listed_beside_its_changes_unless_the_terminal_is() {
+        let mut window = Window::with_program("read line");
+        let cwd = window.home.path().join("Projects/playground/alpha");
+        for name in ["a", "b", "c", "d"] {
+            fs::write(cwd.join(format!("{name}.txt")), format!("{name}\n").repeat(80)).unwrap();
+        }
+        // Too short to get to the top.
+        fs::write(cwd.join("e.txt"), "end\n").unwrap();
+        fs::remove_file(cwd.join("TODO.md")).unwrap();
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            let out = Command::new("git").args(who).args(args).current_dir(&cwd).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-qb", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "Five files"]);
+        let hash = git(&["log", "--format=%h"]);
+        window.rt.state.scan();
+        window.until("the commit", |s| s.project().is_some_and(|f| f.git.is_some()));
+        window.click("tab-history");
+        window.scroll_and_click(&format!("commit-{hash}"));
+        window.wait("the list", |w| w.rt.find("file-4").is_some());
+
+        let marked = |window: &Window| window.rt.state.marked_file();
+        assert_eq!(marked(&window), 0);
+        window.click("file-2");
+        window.settle();
+        assert_eq!((marked(&window), window.rt.state.diff.visible_file()), (2, 2));
+        // The changes have the keys, and the list follows.
+        window.write("[");
+        assert_eq!(marked(&window), 1);
+        window.click("file-4");
+        window.settle();
+        assert_eq!(marked(&window), 4);
+        assert_ne!(window.rt.state.diff.visible_file(), 4, "it is marked though it isn't at the top");
+        // One that was closed opens.
+        window.rt.update(|s, _| s.diff.set_collapsed(0, true));
+        window.click("file-0");
+        window.settle();
+        assert!(!window.rt.state.diff.collapsed(0) && marked(&window) == 0);
+
+        // The terminal needs the room.
+        window.rt.update(|s, _| s.toggle_split(s.split.side));
+        window.settle();
+        assert!(window.rt.find("file-0").is_none() && window.shows("a.txt"));
+        window.rt.update(|s, _| s.toggle_split(s.split.side));
+        window.settle();
+        assert!(window.rt.find("file-0").is_some());
     }
 
     #[test]

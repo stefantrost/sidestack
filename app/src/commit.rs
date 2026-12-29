@@ -2,11 +2,11 @@
 
 use jiff::tz::TimeZone;
 use rune::{El, ScrollSpec, Tx, col, row, text};
-use rune_kit::diff::DiffView;
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, Spinner, glyphs};
 use sidestack_core::describe::{count, when};
 use sidestack_core::text::clip;
 
+use crate::changes;
 use crate::state::{App, Opened, diff_key};
 use crate::view::{paragraph, small};
 
@@ -92,13 +92,9 @@ fn changes(s: &App, opened: &Opened, k: &Kit) -> El {
             col().px(24.0).child(paragraph("This commit changes no files.", k.c.text_muted, k))
         }
         Some(Ok(_)) => {
-            let kit = k.clone();
-            DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff)
-                .key(diff_key(&opened.commit.hash))
-                .header_actions(move |s, file| row().children(open_button(s, file, &kit)))
-                .focusable(true)
-                .scroll_bar(true)
-                .build(s, k)
+            let (key, kit) = (diff_key(&opened.commit.hash), k.clone());
+            let open = move |s: &App, file| row().children(open_button(s, file, &kit));
+            changes::view(s, key, |diff| diff.header_actions(open), k)
         }
     }
 }

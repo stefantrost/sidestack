@@ -27,7 +27,7 @@ pub struct Arranging {
     pub drop: Option<Section>,
     /// Key of a project just created, to show once it is found.
     pub(super) created: Option<String>,
-    /// Key of a project to scroll to in the list.
+    /// Key of a project to scroll to in the list, or of a file in the one beside changes.
     pub(super) reveal: Option<String>,
 }
 

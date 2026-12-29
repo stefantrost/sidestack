@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use jiff::Timestamp;
-use rune_kit::diff::DiffState;
+use rune::Tx;
+use rune_kit::diff::{DiffRowKind, DiffState};
 use sidestack_core::git::Commit;
 use sidestack_core::insights::Insights;
 use sidestack_core::map::Map;
@@ -216,7 +217,31 @@ impl App {
         if let Some(page) = &mut self.pulls {
             page.opened = None;
         }
-        self.diff = DiffState::default();
+        (self.diff, self.chosen_file) = (DiffState::default(), None);
+    }
+
+    /// Scrolls the changes to a file. `changes` is their key.
+    pub fn choose_file(&mut self, file: usize, changes: &str, tx: &mut Tx) {
+        self.chosen_file = Some(file);
+        self.diff.set_collapsed(file, false);
+        self.diff.scroll_to_file(file, tx);
+        // They have keys of their own.
+        tx.focus(changes, false);
+    }
+
+    /// The file to mark in the list: the one that was chosen while it can be seen, or else the one at the top. The last
+    /// ones can't get to the top.
+    pub fn marked_file(&self) -> usize {
+        let is_seen = |file: &usize| {
+            let rows = self.diff.visible_rows().filter_map(|row| self.diff.row_meta(row));
+            rows.into_iter().any(|row| row.file == *file && row.kind == DiffRowKind::FileHeader)
+        };
+        self.chosen_file.filter(is_seen).unwrap_or(self.diff.visible_file())
+    }
+
+    /// Has the list of files follow when the changes are scrolled to another one. `key` is that of a file there.
+    pub fn follow_changes(&mut self, key: fn(usize) -> String) {
+        self.arranging.reveal = Some(key(self.marked_file()));
     }
 
     /// Whether a commit is on screen, in place of the project's page.
