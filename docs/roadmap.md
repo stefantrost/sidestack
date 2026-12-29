@@ -48,7 +48,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   close known holes (decision 69), all packages, also as an SBOM (decision 72, which they had to ask for three times), requests by what
   runs before them (decision 70), and what runs without asking (decision 71). A red
   sign in the window's top bar tells what can't wait, and the gate refuses new keys (decision 68). The user agreed to all of it, but
-  hasn't seen it yet, nor clicked "Download the lists". Without that click, the sign only knows about secrets.
+  hasn't seen it yet, nor clicked "Download the lists". Without that click, the sign only knows about secrets. Since 2026-12-29, the tab
+  also asks to read licenses in `~/.cargo` and `~/go` (decision 73).
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
   user asked for the map first.
 - Since 2026-12-26, no modules in `app` or `crates/core` need each other anymore (decision 57). Only two in `crates/metrics` do.
@@ -597,13 +598,14 @@ After this, the user knows what in a project could do harm, and what to do about
 - [x] Requests, by what runs before them, such as a check for the login
 - [x] Workflows on GitHub without set permissions, agents that may do too much, and an icon in the top bar for what can't wait
 - [x] An overview of all packages with what brings them, and an SBOM as CycloneDX
+- [x] Licenses of Rust and Go packages, from `~/.cargo` and `~/go` once the user allows it
 - [ ] The user finds the tab useful, and says what is missing
 
 Done when: the user has fixed something because of this tab.
 
 Pointers: `crates/core/src/security/patterns.rs` knows what keys look like, `secrets.rs` beside it where to look. `packages.rs` reads
 lockfiles with `lockfiles.rs`, `download.rs` gets the lists of known holes, `lists.rs` keeps them in `known-holes.db`, and `updates.rs`
-compares both. `licenses.rs` looks for licenses, and `sbom.rs` writes the SBOM.
+compares both. `licenses.rs` looks for licenses, `downloaded.rs` for those outside of the project, and `sbom.rs` writes the SBOM.
 `requests.rs` groups requests. What runs before them is found in `crates/flows/src/flows/`, `requests.rs` and `around.rs`. `rights.rs`
 has workflows and agents. `look_for_harm` in `app/src/state/security.rs` searches for the sign in the top bar.
 `crates/core/src/describe/security.rs` has the words, `app/src/security.rs` draws the page, `app/src/state/security.rs` keeps it.
@@ -619,6 +621,7 @@ Found out (2026-12-28):
 - Results were compared with a separate script on eleven projects: the same but for six holes, where the script was wrong.
 - The SBOMs of four projects fit the official schema. Packages and links were the same as those of `npm sbom`, `uv export` and
   `cargo metadata`. pnpm, Yarn, Bun and Poetry were only tried with small files in the tests.
+- The licenses of the 205 packages that `cargo metadata` lists for this project are the same as there (2026-12-29).
 - To see the tab with real lists without the network or the user's settings, give the app its own `HOME` and `SIDESTACK_DATA`, set
   `known_holes`, and copy `known-holes.db` there.
 - Tests make up their tokens when they run. One that is written out would be on the list, and GitHub refuses to take it.

@@ -1388,6 +1388,42 @@ mod tests {
     }
 
     #[test]
+    fn licenses_are_read_in_other_folders_once_the_user_says_so() {
+        let mut window = Window::open(REPLY, RECORD);
+        let home = window.home.path().to_owned();
+        let alpha = home.join("Projects/playground/alpha");
+        fs::write(alpha.join("requirements.txt"), "django==5.2.8\n").unwrap();
+        window.rt.state.scan();
+        window.click("playground/alpha");
+        window.click("tab-security");
+        window.wait("the packages", |w| w.shows("1 Python package."));
+        assert!(window.rt.find("allow-package-folders").is_none(), "there is nothing to ask for");
+
+        let package = |name: &str| {
+            let source = "registry+https://github.com/rust-lang/crates.io-index";
+            format!("[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\nsource = \"{source}\"\n\n")
+        };
+        fs::write(alpha.join("Cargo.lock"), package("left") + &package("windows")).unwrap();
+        let folder = home.join(".cargo/registry/src/index/left-1.0.0");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("Cargo.toml"), "[package]\nlicense = \"ISC\"\n").unwrap();
+        window.rt.state.scan();
+        window.wait("the question", |w| w.rt.find("allow-package-folders").is_some());
+        assert!(window.shows("in ~/.cargo and ~/go, with their licenses.") && !window.shows("ISC"));
+
+        window.scroll_and_click("allow-package-folders");
+        window.wait("the license", |w| w.shows("Licenses: 1 ISC, 2 not known."));
+        assert!(window.rt.find("allow-package-folders").is_none());
+        assert!(window.shows("were never downloaded here"));
+        assert_eq!(saved(&window)["package_folders"], true);
+
+        // Taken back in the settings.
+        window.rt.state.change_settings(json!({"package_folders": false}));
+        window.wait("no license", |w| !w.shows("1 ISC"));
+        assert!(window.rt.find("allow-package-folders").is_some());
+    }
+
+    #[test]
     fn lists_of_known_holes_are_downloaded_once_the_user_says_so() {
         let mut window = Window::open(REPLY, RECORD);
         let alpha = window.home.path().join("Projects/playground/alpha");
@@ -2138,14 +2174,17 @@ mod tests {
             notify: Some(|m| SENT.lock().unwrap().push((m.title.clone(), m.body.clone()))),
             ..RECORD
         };
-        Window::with(outside, REPLY, SETTINGS, |state| {
+        let mut window = Window::with(outside, REPLY, SETTINGS, |state| {
             let spec = AppSpec {
                 setup: Some(App::start),
                 poll: Some(|s, _, _| s.receive()),
                 ..AppSpec::new("Settings", SETTINGS, || unreachable!(), settings::view)
             };
             spec.with_state(state)
-        })
+        });
+        // The part about commits comes with that, and moves what is below it away from a click.
+        window.until("what git says", |s| s.checking.is_on().is_some());
+        window
     }
 
     fn saved(window: &Window) -> Value {
@@ -2176,6 +2215,18 @@ mod tests {
         let llm = &window.rt.state.config().unwrap().llm;
         assert_eq!((llm.provider, llm.allow_remote), (Provider::ClaudeCode, true));
         assert!(llm.command.ends_with("/claude"), "unrelated settings are kept");
+
+        window.click("package-folders");
+        assert_eq!(
+            (&saved(&window)["package_folders"], &saved(&window)["known_holes"]),
+            (&json!(true), &Value::Null)
+        );
+        window.click("package-folders");
+        window.click("known-holes");
+        assert_eq!(
+            (&saved(&window)["package_folders"], &saved(&window)["known_holes"]),
+            (&json!(false), &json!(true))
+        );
     }
 
     #[test]

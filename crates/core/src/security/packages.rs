@@ -65,7 +65,7 @@ pub struct Package {
     pub version: String,
     /// Where it is from, when that isn't where most packages of its ecosystem are, such as a repository.
     pub from: Option<String>,
-    /// As the package says it. `None` when that isn't in the project's folder.
+    /// As the package says it. `None` when that isn't in the files that may be read.
     pub license: Option<String>,
     /// The lockfiles that name it.
     pub files: Vec<String>,
@@ -116,6 +116,12 @@ impl Packages {
             }
         }
         packages
+    }
+
+    /// Whether licenses are missing that can be where Cargo and Go keep what they download.
+    pub fn lacks_downloaded_licenses(&self) -> bool {
+        let is_there = |package: &Package| matches!(package.ecosystem, Ecosystem::Rust | Ecosystem::Go);
+        self.all.iter().any(|package| is_there(package) && package.license.is_none())
     }
 
     /// What a package needs, also by way of others.

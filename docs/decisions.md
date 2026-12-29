@@ -731,3 +731,18 @@ a project is built from, not only what has a hole.
 - Licenses are only known for npm and Python, where they are in the lockfile or the project's folder. Those of Rust and Go are in
   folders of the user, such as `~/.cargo`, and Sidestack only opens the folders that the user has chosen.
 - `go.mod` doesn't tell which module needs which, so neither do the list and the SBOM.
+
+## 73. Licenses of Rust and Go packages, once the user allows it (user asked, 2026-12-29)
+Decision 72 left them out, because they are outside of the folders that the user has chosen. The user wants to be asked instead.
+
+- The question is in the list of all packages, and only while a Rust or Go package there has no license. The answer is a setting,
+  `package_folders`, off at first. The question names both folders in each project, because the answer counts for all of them.
+- Only `~/.cargo/registry/src`, `~/.cargo/git/checkouts` and `~/go/pkg/mod` are looked at, and in there the `Cargo.toml` and the text of the
+  license. Links and names in a lockfile that lead elsewhere aren't followed. `~/.cargo` also has the user's login for crates.io.
+- Folders that were moved with `CARGO_HOME` or `GOPATH` aren't found. An app that is opened from the Dock doesn't see these variables, and
+  the user has only allowed the two.
+- Go modules only have the text of their license. It is told by phrases that only one license has. When a text has several, all are named
+  with “and”, because it isn't known whether one can choose. A text without such a phrase stays unknown.
+- Licenses that one can choose from are always in the same order, or `MIT OR Apache-2.0` and `Apache-2.0 OR MIT` would count as two.
+
+Not chosen: `cargo metadata` and `go list`, which can download things, and asking crates.io, which would tell it the packages.

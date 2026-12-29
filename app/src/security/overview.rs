@@ -1,4 +1,4 @@
-//! All packages that the project is built from, and the way to an SBOM. See decision 72.
+//! All packages that the project is built from, and the way to an SBOM. See decisions 72 and 73.
 
 use rune::{El, FileDialogOptions, Tx, col, row};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
@@ -11,14 +11,14 @@ use super::entry;
 use super::packages::weight;
 use crate::insights::{Entry, Open, part};
 use crate::state::{App, SecurityPage};
-use crate::view::{paragraph, small};
+use crate::view::{button, paragraph, small};
 
 const TITLE: &str = "All packages";
 /// Lines before the user asks for all. Most projects ask for fewer packages, so that all of those are there at once.
 const FIRST: usize = 30;
 
 /// `None` until they were read, and without any. Then the part about updates says that no lockfile names them.
-pub fn overview(page: &SecurityPage, name: &str, k: &Kit) -> Option<El> {
+pub fn overview(s: &App, page: &SecurityPage, k: &Kit) -> Option<El> {
     let read = match page.packages.as_ref()? {
         Ok(read) => read,
         Err(why) => {
@@ -30,13 +30,25 @@ pub fn overview(page: &SecurityPage, name: &str, k: &Kit) -> Option<El> {
         Ok(file) => small(&format!("Saved as {file}."), k).key("sbom-saved"),
         Err(why) => paragraph(&format!("Can't save the SBOM: {why}"), k.c.danger.fg, k).key("sbom-problem"),
     });
+    let is_allowed = s.config().is_some_and(|config| config.package_folders);
     let about = format!(
-        "{} A click shows what a package brings along.{}",
+        "{}{} A click shows what a package brings along.{}",
         words::licenses(read),
+        words::not_downloaded(read, is_allowed),
         words::unknown(read)
     );
-    let content = list(page, read, name, k).into_iter().chain(saved);
+    let question = (read.lacks_downloaded_licenses() && !is_allowed).then(|| question(k));
+    let name = s.project().map_or("", |facts| &facts.project.name);
+    let content = question.into_iter().chain(list(page, read, name, k)).chain(saved);
     (!read.all.is_empty()).then(|| part(TITLE, &words::packages(read), &about, content, k))
+}
+
+/// Whether Sidestack may look for licenses outside of the folders that the user has chosen.
+fn question(k: &Kit) -> El {
+    let allow = button("Allow reading the licenses", ButtonVariant::Outline, App::allow_package_folders, k);
+    let why = paragraph(words::PACKAGE_FOLDERS, k.c.text_muted, k);
+    let allow = row().child(allow.key("allow-package-folders"));
+    col().w_full().gap(10.0).pb(6.0).child(why).child(allow).key("package-folders-question")
 }
 
 /// Those that the project asks for first, and the buttons below them.

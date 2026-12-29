@@ -218,8 +218,11 @@ npm, 39 for Python, 13 for Go, 4 for Rust and 5 for the other two, and later wha
 languages your projects are in, but none of your packages. A switch in the settings turns it off.
 
 **All packages** shows what the project is built from: the packages it asks for, with their licenses and how many others each one brings
-along. A click shows those, and **Show all** lists every package with what it comes with. Licenses are only known for npm and Python, as
-those of Rust and Go aren't in the project's folder.
+along. A click shows those, and **Show all** lists every package with what it comes with.
+
+Licenses of npm and Python packages are in the lockfile or the project's folder. Those of Rust and Go are in `~/.cargo` and `~/go`, where
+Cargo and Go keep what they download. Sidestack asks before it reads them there, opens nothing else in these folders, and a switch in the
+settings turns it off. Go packages only have the text of their license, so an unusual one isn't known.
 
 **Save as SBOM…** writes the same list for other programs, in the format [CycloneDX](https://cyclonedx.org) 1.6.
 
@@ -254,7 +257,8 @@ edit by hand; the app reads it when it starts. These are the defaults:
         "allow_remote": false
       },
       "reminder": { "enabled": true, "day": "friday", "time": "16:00" },
-      "known_holes": false
+      "known_holes": false,
+      "package_folders": false
     }
 
 Agents, nvim and shells open in the project's Terminal tab. They run in [tmux](https://github.com/tmux/tmux),
@@ -266,7 +270,7 @@ Sidestack also finds agents you started elsewhere. One in tmux shows in the Term
 ⌘J, or one of the two buttons at the top right, shows the terminal below or beside the page.
 
 Every folder directly inside one of `folders` is a project, and so is each of `projects` itself. Sidestack reads
-nothing outside them. You can add and remove both in the settings.
+nothing outside them, except the licenses in `~/.cargo` and `~/go` if you allow that. You can add and remove both in the settings.
 
 The list shows projects by activity, or in your own groups: choose **Groups** above it, then drag projects into a
 group or right-click them. Projects without a group are listed by the folder they are in.

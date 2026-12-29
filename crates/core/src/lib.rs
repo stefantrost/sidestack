@@ -232,10 +232,12 @@ impl Sidestack {
         secrets::revoke(&self.data, mark, is_revoked)
     }
 
-    /// The packages that a project is built from, with their licenses where those are in its folder.
+    /// The packages that a project is built from, with their licenses where those are in its folder, or in the folders of
+    /// Cargo and Go when the user has allowed to read them there.
     pub fn packages(&self, facts: &Facts) -> Result<Packages> {
         let mut packages = packages::read(facts)?;
-        licenses::add(&facts.project.path, &mut packages);
+        let home = self.config.package_folders.then_some(self.home.as_path());
+        licenses::add(&facts.project.path, home, &mut packages);
         Ok(packages)
     }
 

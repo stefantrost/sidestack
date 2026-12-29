@@ -1,5 +1,5 @@
 //! The Security tab: secrets where they don't belong, packages with known holes, all packages, and requests. See
-//! decisions 67 and 69 to 72.
+//! decisions 67 and 69 to 73.
 
 mod overview;
 mod packages;
@@ -26,7 +26,7 @@ pub fn page(s: &App, k: &Kit) -> El {
             Some(leaks(page, read, k)),
             open_files(&read.open, k),
             Some(packages::updates(s, page, k)),
-            overview::overview(page, s.project().map_or("", |facts| &facts.project.name), k),
+            overview::overview(s, page, k),
             requests::requests(page, k),
             rights(&page.rights, k),
             Some(packages::uses(page, k)),

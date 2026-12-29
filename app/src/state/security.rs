@@ -210,6 +210,11 @@ impl App {
         self.keep_lists_fresh();
     }
 
+    /// Has licenses read where Cargo and Go keep the packages that they download. The project is read again for that.
+    pub fn allow_package_folders(&mut self) {
+        self.change_settings(json!({"package_folders": true}));
+    }
+
     /// Looks for the package that was typed in all projects.
     pub fn look_for_package(&mut self) {
         let Some(sidestack) = self.sidestack.clone() else { return };

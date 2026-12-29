@@ -488,6 +488,67 @@ fn all_packages_are_listed_with_what_brings_them_and_written_as_an_sbom() {
 }
 
 #[test]
+fn licenses_of_rust_and_go_packages_are_only_read_when_the_user_allows_it() {
+    let mut world = World::new();
+    let registry = "registry+https://github.com/rust-lang/crates.io-index";
+    let git = "git+https://a.dev/me/ui?rev=abcdef0#abcdef0123456789";
+    let packages = [
+        ("left", "1.0.0", registry),
+        // No program writes such a name, but a lockfile can come from anybody.
+        ("../../../../Projects/work/client", "1.0.0", registry),
+        ("linked", "1.0.0", registry),
+        ("ui", "0.2.0", git),
+        ("ui-parts", "0.2.0", git),
+        ("windows", "1.0.0", registry),
+    ];
+    let lock = packages.map(|(name, version, source)| {
+        format!("[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"{source}\"\n\n")
+    });
+    world.write("Projects/personal/app/Cargo.lock", &lock.concat());
+    let modules = "module a.dev/app\n\nrequire (\n\tgithub.com/Burnt/toml v1.4.0\n\ta.dev/own v0.1.0\n)\n";
+    world.write("Projects/personal/app/go.mod", modules);
+
+    let crates = ".cargo/registry/src/index.crates.io-1";
+    let manifest = |license: &str| format!("[package]\nname = \"x\"\nlicense = \"{license}\"\n");
+    world.write(&format!("{crates}/left-1.0.0/Cargo.toml"), &manifest("MIT/Apache-2.0"));
+    let secret = world.write("Projects/work/client-1.0.0/Cargo.toml", &manifest("Client"));
+    fs::create_dir_all(world.dir.path().join(crates).join("linked-1.0.0")).unwrap();
+    let link = world.dir.path().join(crates).join("linked-1.0.0/Cargo.toml");
+    std::os::unix::fs::symlink(secret, link).unwrap();
+    let checkout = ".cargo/git/checkouts/ui-1/abcdef0";
+    world.write(&format!("{checkout}/Cargo.toml"), "[workspace.package]\nlicense = \"MPL-2.0\"\n");
+    let shared = "[package]\nname = \"ui\"\nlicense.workspace = true\n";
+    world.write(&format!("{checkout}/crates/ui/Cargo.toml"), shared);
+    let own = "[package]\nname = \"ui-parts\"\nlicense = \"ISC\"\n";
+    world.write(&format!("{checkout}/crates/ui/parts/Cargo.toml"), own);
+    // The same repository at another commit.
+    world.write(".cargo/git/checkouts/ui-1/1234567/Cargo.toml", &manifest("Old").replace("\"x\"", "\"ui\""));
+    let toml = "go/pkg/mod/github.com/!burnt/toml@v1.4.0";
+    world.write(&format!("{toml}/COPYING.md"), "Apache License\nVersion 2.0, January 2004\n");
+    world.write(&format!("{toml}/LICENSE-3RD-PARTY"), "Mozilla Public License Version 2.0\n");
+
+    let licenses = |world: &World| -> Vec<(String, Option<String>)> {
+        let read = world.sidestack.packages(&world.facts("personal/app")).unwrap();
+        // Go itself is only there when it is installed.
+        let all = read.all.into_iter().filter(|package| package.name != "stdlib");
+        all.map(|package| (package.name, package.license)).collect()
+    };
+    assert!(licenses(&world).iter().all(|(_, license)| license.is_none()));
+
+    world.sidestack.config.package_folders = true;
+    let read = licenses(&world);
+    let known: Vec<(&str, &str)> =
+        read.iter().filter_map(|(name, license)| Some((name.as_str(), license.as_deref()?))).collect();
+    let expected = [
+        ("left", "Apache-2.0 OR MIT"),
+        ("ui", "MPL-2.0"),
+        ("ui-parts", "ISC"),
+        ("github.com/Burnt/toml", "Apache-2.0"),
+    ];
+    assert_eq!((read.len(), known), (8, expected.to_vec()));
+}
+
+#[test]
 fn workflows_and_agents_that_may_do_a_lot_are_listed() {
     let world = World::new();
     let rights = || -> (Option<String>, Vec<String>) {

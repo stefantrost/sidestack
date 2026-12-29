@@ -41,7 +41,14 @@ pub fn packages(sidestack: &Sidestack, here: &Path) -> Result<String> {
     order.sort_by_key(|at| !read.all[*at].is_asked);
     let mut out = words::packages(&read) + "\n";
     if !read.all.is_empty() {
-        out += &format!("{}{}\n\n", words::licenses(&read), words::unknown(&read));
+        let is_allowed = sidestack.config.package_folders;
+        let ask = match read.lacks_downloaded_licenses() && !is_allowed {
+            true => {
+                " Those of Rust and Go are in ~/.cargo and ~/go. The user can allow to read them there in the Security tab."
+            }
+            false => words::not_downloaded(&read, is_allowed),
+        };
+        out += &format!("{}{ask}{}\n\n", words::licenses(&read), words::unknown(&read));
     }
     for at in order {
         let package = &read.all[at];

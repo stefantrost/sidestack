@@ -20,6 +20,8 @@ pub struct Config {
     pub reminder: Reminder,
     /// Whether to download public lists of known holes in packages. That tells which languages the projects are in.
     pub known_holes: bool,
+    /// Whether to read licenses in `~/.cargo` and `~/go`, where Cargo and Go keep the packages that they download.
+    pub package_folders: bool,
 }
 
 /// The weekly reminder of projects left hanging, in local time.

@@ -40,7 +40,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             .child(reminder(s, config, &k, &mut layer))
             .child(general(s, &k))
             .children(s.checking.is_on().map(|on| commits(s, on, &k)))
-            .child(known_holes(config, &k))
+            .child(security(config, &k))
             .child(readmes(s, config, &k, &mut layer))
             .child(folders(s, config, &k)),
         None => body.child(note("The settings can't be read.", &k)),
@@ -151,15 +151,26 @@ pub fn commits(s: &App, on: bool, k: &Kit) -> El {
         .children(problem.map(|problem| problem.key("commits-problem")))
 }
 
-fn known_holes(config: &Config, k: &Kit) -> El {
-    let on = config.known_holes;
-    let toggle = Switch::new(on).label("Look up known holes").hide_label().key("known-holes");
-    let toggle = toggle.on_toggle(move |s: &mut App| s.change_settings(json!({"known_holes": !on})));
-    let about = "For the Security tab, Sidestack then downloads public lists about the languages of your projects, once a \
+fn security(config: &Config, k: &Kit) -> El {
+    let switch = |label: &str, key: &'static str, name: &'static str, on: bool| {
+        let toggle = Switch::new(on).label(label).hide_label().key(key);
+        let toggle = toggle.on_toggle(move |s: &mut App| s.change_settings(json!({name: !on})));
+        line(label, toggle.build(k), k)
+    };
+    let holes = "For the Security tab, Sidestack then downloads public lists about the languages of your projects, once a \
                  day at most. Which packages they have isn't told.";
+    let licenses = "For the list of all packages. They are in ~/.cargo and ~/go, outside of your project folders. Sidestack \
+                    opens nothing else in them.";
     section("Security", k)
-        .child(line("Look up known holes in packages", toggle.build(k), k))
-        .child(note(about, k))
+        .child(switch("Look up known holes in packages", "known-holes", "known_holes", config.known_holes))
+        .child(note(holes, k))
+        .child(switch(
+            "Read the licenses of Rust and Go packages",
+            "package-folders",
+            "package_folders",
+            config.package_folders,
+        ))
+        .child(note(licenses, k))
 }
 
 pub fn readmes(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
@@ -216,7 +227,7 @@ fn writer_changes(writer: &str) -> Value {
 }
 
 pub fn folders(s: &App, config: &Config, k: &Kit) -> El {
-    let about = "Sidestack only reads what is in these folders, and agent sessions from there. Removing one \
+    let about = "Sidestack only reads what is in these folders, agent sessions from there, and what you allow above. Removing one \
                  changes nothing in it.";
     let mut section = section("Projects", k).child(note(about, k));
     for folder in &config.folders {

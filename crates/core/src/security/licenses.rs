@@ -1,5 +1,4 @@
-//! The licenses of packages, as far as their files are in the project's folder: npm and Python put them there. Those of
-//! Rust and Go are in a folder of the user, which Sidestack doesn't open.
+//! The licenses of packages. Those of npm and Python are in the project's folder, see `downloaded.rs` for the others.
 
 use std::collections::HashMap;
 use std::fs;
@@ -7,11 +6,14 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::lockfiles::python_name;
+use super::downloaded::{Downloaded, text};
+use super::lockfiles::{GO_ITSELF, python_name};
 use super::packages::{Ecosystem, Packages};
 
 /// A longer one is the text of the license itself.
 const LONGEST: usize = 80;
+/// Go comes with it, and isn't where its modules are.
+const OF_GO: &str = "BSD-3-Clause";
 /// Where Python packages of a project are usually installed.
 const ENVIRONMENTS: [&str; 2] = [".venv", "venv"];
 
@@ -26,31 +28,30 @@ const STANDARD: &str = "\
 /// By name and version.
 type Installed = HashMap<(String, String), String>;
 
-/// Adds the licenses that the lockfiles don't have.
-pub(crate) fn add(project: &Path, packages: &mut Packages) {
-    let Ok(project) = project.canonicalize() else { return };
+/// Adds the licenses that the lockfiles don't have. `home` is the user's folder, if they have allowed to read what was
+/// downloaded there.
+pub(crate) fn add(project: &Path, home: Option<&Path>, packages: &mut Packages) {
     let mut python: HashMap<PathBuf, Installed> = HashMap::new();
+    let mut downloaded = home.map(Downloaded::new);
     for package in packages.all.iter_mut().filter(|package| package.license.is_none()) {
         let folders = package.files.iter().filter_map(|file| project.join(file).parent().map(Path::to_owned));
         let folders: Vec<PathBuf> = folders.collect();
         package.license = folders.iter().find_map(|folder| match package.ecosystem {
-            Ecosystem::Npm => of_npm(&project, folder, &package.name, &package.version),
+            Ecosystem::Npm => of_npm(project, folder, &package.name, &package.version),
             Ecosystem::Python => {
-                let installed = python.entry(folder.clone()).or_insert_with(|| of_python(&project, folder));
+                let installed = python.entry(folder.clone()).or_insert_with(|| of_python(project, folder));
                 installed.get(&(package.name.clone(), package.version.clone())).cloned()
             }
+            Ecosystem::Go if package.name == GO_ITSELF => Some(OF_GO.into()),
             Ecosystem::Rust | Ecosystem::Go => None,
         });
+        if package.license.is_none() {
+            package.license = downloaded.as_mut().and_then(|downloaded| downloaded.license(package));
+        }
     }
     for license in packages.all.iter_mut().filter_map(|package| package.license.as_mut()) {
         *license = spelled(license);
     }
-}
-
-/// The text of a file, unless a link leads out of the project.
-fn text(project: &Path, file: &Path) -> Option<String> {
-    let file = file.canonicalize().ok().filter(|file| file.starts_with(project))?;
-    fs::read_to_string(file).ok()
 }
 
 fn of_npm(project: &Path, folder: &Path, name: &str, version: &str) -> Option<String> {
@@ -101,9 +102,25 @@ fn spelled(license: &str) -> String {
         "bsd 3-clause" | "3-clause bsd license" | "bsd-3" => "BSD-3-Clause",
         "bsd 2-clause" => "BSD-2-Clause",
         "bsd license" => "BSD",
-        _ => license,
+        _ => return one_order(license),
     };
     known.to_owned()
+}
+
+/// Those that one can choose from, always in the same order. Old packages of Rust have a `/` between them.
+fn one_order(license: &str) -> String {
+    let is_choice = !license.contains(['(', ')']) && !license.contains(" AND ");
+    let old = || license.split('/').map(str::trim).collect::<Vec<_>>();
+    let mut choices: Vec<&str> = match license.split(" OR ").collect::<Vec<_>>() {
+        // Other texts have a `/`, too, such as addresses.
+        whole if whole.len() == 1 && old().iter().all(|name| is_standard(name)) => old(),
+        choices => choices,
+    };
+    if is_choice {
+        choices.sort_unstable();
+        return choices.join(" OR ");
+    }
+    license.to_owned()
 }
 
 /// Whether other programs understand it: names from the list of SPDX, joined by `AND`, `OR` and `WITH`.
@@ -131,7 +148,12 @@ mod tests {
     fn only_names_that_others_know_are_standard() {
         for (text, expected) in [
             ("MIT License", "MIT"),
-            ("(MIT OR CC0-1.0)", "MIT OR CC0-1.0"),
+            ("(MIT OR CC0-1.0)", "CC0-1.0 OR MIT"),
+            ("MIT/Apache-2.0", "Apache-2.0 OR MIT"),
+            ("Apache-2.0 / MIT", "Apache-2.0 OR MIT"),
+            ("(MIT OR Apache-2.0) AND ISC", "(MIT OR Apache-2.0) AND ISC"),
+            ("MIT AND ISC", "MIT AND ISC"),
+            ("https://a.dev/license", "https://a.dev/license"),
             ("Apache 2.0", "Apache-2.0"),
             ("Own", "Own"),
         ] {

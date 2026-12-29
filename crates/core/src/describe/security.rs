@@ -248,6 +248,12 @@ fn are(n: usize) -> String {
     if n == 1 { "1 is".into() } else { format!("{} are", number(n)) }
 }
 
+/// What to tell before the user allows to look for licenses there. Always names both folders, because the answer counts
+/// for all projects.
+pub const PACKAGE_FOLDERS: &str = "Rust and Go keep the packages they download in ~/.cargo and ~/go, with their licenses. \
+                                   These are outside of your project folders, so Sidestack only reads them there if you \
+                                   allow it. It opens nothing else in them.";
+
 /// How many packages have which license, the most common first. Says why when none is known.
 pub fn licenses(read: &Packages) -> String {
     /// More aren't named one by one.
@@ -257,7 +263,7 @@ pub fn licenses(read: &Packages) -> String {
         *licenses.entry(license).or_default() += 1;
     }
     if licenses.is_empty() {
-        return "Their licenses aren't in the project's folder.".into();
+        return "Their licenses aren't in the files that Sidestack may read.".into();
     }
     let known: usize = licenses.values().sum();
     let mut licenses: Vec<(&str, usize)> = licenses.into_iter().collect();
@@ -275,6 +281,16 @@ pub fn unknown(read: &Packages) -> &'static str {
     let is_module = |package: &Package| package.ecosystem == Ecosystem::Go && package.name != GO_ITSELF;
     match read.all.iter().any(is_module) {
         true => " For Go, that isn't known: go.mod doesn't tell which module needs which.",
+        false => "",
+    }
+}
+
+/// Why licenses are still missing after the user has allowed to look for them. Begins with a space.
+pub fn not_downloaded(read: &Packages, is_allowed: bool) -> &'static str {
+    match is_allowed && read.lacks_downloaded_licenses() {
+        true => {
+            " Rust and Go packages without one were never downloaded here, or have a text that isn't a common one."
+        }
         false => "",
     }
 }
