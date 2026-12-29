@@ -277,6 +277,9 @@ Found out:
 - To see it without tmux, run the app with `sandbox-exec` and a profile that denies reading tmux.
 - In scripts for the window, `{"hold": "cmd"}` holds ⌘ for clicks.
 - Tests must give tmux their own `HOME` too, not only `TMUX_TMPDIR`: its programs get the server's environment.
+- Inside of tmux, the variable `TMUX` counts more than `TMUX_TMPDIR`. On 2026-12-29, an agent that had tried the app cleaned up with
+  `env TMUX_TMPDIR=… tmux kill-server`, and ended the user's own tmux with five agents in it. So trials go through
+  `scripts/try.sh`, which names its tmux by the socket, and the rules for agents forbid that command in all projects.
 - While an agent worked in the terminal, the app took 13 to 20 % of a core (2026-12-23), nearly all of it for drawing.
   omp prints 20 times a second to animate its status line, and each time the whole window was built and drawn again, at
   about 6 ms of CPU time. 40 % of that was building and laying out the list, the page and the terminal, 6 % reading what
@@ -289,8 +292,7 @@ Found out:
   without drawing the window, unless something covers the mark. The 4 % measured before didn't come back.
 - To measure this, build with `CARGO_PROFILE_RELEASE_STRIP=none`, `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` and
   `LIBGHOSTTY_VT_SYS_OPTIMIZE=ReleaseFast` into another target folder, then use `sample`. Without the last one, the engine
-  becomes a debug build, which is much slower. Start it with its own `SIDESTACK_DATA` and `TMUX_TMPDIR`, without `TMUX`, and
-  let a script in its tmux print like an agent.
+  becomes a debug build, which is much slower. Start it as `scripts/try.sh` does, and let a script in its tmux print like an agent.
 
 Done when: the user continues a project's last conversation and works in it without leaving Sidestack, and it
 survives an update of Sidestack.

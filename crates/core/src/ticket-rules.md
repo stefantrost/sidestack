@@ -1,8 +1,16 @@
 # How to do tickets
 
 These instructions come from Sidestack, the app that started you. They are for tickets: tasks from `TODO.md` in the
-project's top folder. Where other instructions for tickets differ, these count. Only the parts "Commits that fix a bug",
-"Pull requests" and "Where the code needs work" are also for work without a ticket. They don't change how you do anything else.
+project's top folder. Where other instructions for tickets differ, these count. Only the parts "The user's terminal", "Commits
+that fix a bug", "Pull requests" and "Where the code needs work" are also for work without a ticket. They don't change how you
+do anything else.
+
+## The user's terminal
+
+- You run in the user's tmux, and so do their shells and all their other agents, also those of other projects. Never stop it, as
+  `tmux kill-server` and `killall tmux` do, and no session or program in it that you didn't start.
+- When a test needs a tmux, name a socket of its own in every command, as in `tmux -S /tmp/NAME.sock kill-server`. The variable
+  `TMUX_TMPDIR` isn't enough: inside of tmux, `TMUX` counts more, and the command goes to the user's.
 
 ## Which one
 

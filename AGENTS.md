@@ -28,10 +28,11 @@ Run `scripts/zig.sh` once: building the app needs Zig, the core and the command 
 
 All must pass before a commit. A linker warning about `__eh_frame` in debug builds of the app is known.
 
-Render the window without opening it (add `--script FILE.json` for clicks, see Rune's README):
+Render the window without opening it, with a home folder of its own (add `--script FILE.json` for clicks, see Rune's README):
 
-    cargo build -p sidestack-app
-    target/debug/sidestack-app --realtime --at 3 --snap out.png --size 1040x860 --theme dark
+    scripts/try.sh /tmp/trial --realtime --at 3 --snap out.png --size 1040x860 --theme dark
+
+You run in the user's tmux. Never run `tmux kill-server`: it once ended all their agents. The script stops its own tmux.
 
 ## Where things are
 
