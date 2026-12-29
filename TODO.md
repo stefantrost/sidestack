@@ -13,6 +13,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [x] Open links in READMEs and summaries with a click
       Assumed: a link to a file of the project opens in nvim, or in its tab when it has one. To change that, see `follow` in
       `app/src/state/page.rs`.
+- [ ] Make Insights the first and default tab, then Plan, History, Map, Security, and Readme. throw agends.md as tab away
 
 ## New
 
