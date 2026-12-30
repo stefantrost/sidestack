@@ -4,6 +4,8 @@ use std::{fs, io};
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
+use crate::text::hyphenated;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Project {
     /// The folder it is in, by name.
@@ -149,18 +151,7 @@ pub fn check_name(name: &str) -> Result<()> {
 
 /// A name for the folder of a project that is still an idea: its first words, up to 24 characters.
 pub fn suggest_name(idea: &str) -> String {
-    let mut name = String::new();
-    let idea = idea.replace(['\'', '’'], "");
-    for word in idea.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()) {
-        if !name.is_empty() {
-            if name.chars().count() + word.chars().count() >= 24 {
-                break;
-            }
-            name.push('-');
-        }
-        name.push_str(&word.to_lowercase());
-    }
-    name
+    hyphenated(idea, 24)
 }
 
 /// Makes an empty folder. Fails when there is anything of that name already.

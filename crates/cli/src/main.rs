@@ -21,6 +21,7 @@ Usage:
   sidestack insights [<list> | <path>]
   sidestack gate [--staged]
   sidestack security [packages | sbom | uses <package>]
+  sidestack branch <name>
   sidestack pr create <title> <description>
   sidestack pr push
 
@@ -50,6 +51,12 @@ Usage:
   packages  list all packages that the project is built from, with what brings them
   sbom      print the same as an SBOM, in the format CycloneDX 1.6
   uses      list the projects that are built from a package, with each version of it
+
+  branch makes a folder for a branch of the project in this folder, and prints where it is. So
+  several agents can work on a project at once, each on a branch of its own. The branch is
+  made from the main one, unless it is there already. The folder is a worktree of git, below
+  .worktrees in the project, which git ignores. Files that git ignores aren't in it, such as
+  dependencies and builds. `git worktree remove` deletes it.
 
   pr is for agents, to get their work to GitHub when the user wants a pull request. It pushes
   the branch that is checked out in this folder, in the name of the app that the user has
@@ -93,6 +100,8 @@ enum Request<'a> {
         staged: bool,
     },
     Security(Security<'a>),
+    /// By name.
+    Branch(&'a str),
     /// With what to say about a new one.
     Pull(Option<Proposal<'a>>),
 }
@@ -155,6 +164,7 @@ fn parse_with_flags(args: &[String]) -> Result<Option<Request<'_>>> {
             let what = Security::parse(what).with_context(|| format!("unknown command\n\n{USAGE}"))?;
             (Request::Security(what), &[])
         }
+        ["branch", name] => (Request::Branch(name), &[]),
         [] => return Ok(None),
         _ => bail!("unknown command\n\n{USAGE}"),
     };
@@ -178,17 +188,25 @@ fn run(args: &[String]) -> Result<String> {
         Request::Insights(what) => insights::run(&sidestack, what, &style),
         Request::Gate { .. } => insights::gate(&sidestack),
         Request::Security(what) => what.run(&sidestack, &style),
+        Request::Branch(name) => {
+            let made = sidestack.branch_at(&insights::here()?, name)?;
+            Ok(format!("{}\n", made.path.display()))
+        }
         Request::Pull(proposal) => pulls::run(&sidestack, &insights::here()?, proposal),
-        Request::List { json } => {
-            let all = sidestack.scan()?;
-            if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) }
-        }
-        Request::Show { name, json } => {
-            let all = sidestack.scan()?;
-            let facts = project::find(&all, name, |f| &f.project)?;
-            if json { pretty(&json!(facts)) } else { Ok(render::show(facts, &style)) }
-        }
+        Request::List { json } => list(&sidestack, json, &style),
+        Request::Show { name, json } => show(&sidestack, name, json, &style),
     }
+}
+
+fn list(sidestack: &Sidestack, json: bool, style: &render::Style) -> Result<String> {
+    let all = sidestack.scan()?;
+    if json { pretty(&json!(all)) } else { Ok(render::list(&all, style)) }
+}
+
+fn show(sidestack: &Sidestack, name: &str, json: bool, style: &render::Style) -> Result<String> {
+    let all = sidestack.scan()?;
+    let facts = project::find(&all, name, |f| &f.project)?;
+    if json { pretty(&json!(facts)) } else { Ok(render::show(facts, style)) }
 }
 
 /// Fails as long as nobody has said where the projects are.

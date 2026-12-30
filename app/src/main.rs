@@ -1,3 +1,4 @@
+mod branches;
 mod changes;
 mod commit;
 mod details;
@@ -310,7 +311,9 @@ mod tests {
         fn opened(&self) -> Vec<(String, String, Option<String>)> {
             let all = OPENED.lock().unwrap();
             let here = all.iter().filter_map(|(session, dir, command)| {
-                let dir = dir.strip_prefix(self.home.path()).ok()?;
+                // Git names folders with links resolved.
+                let home = self.home.path().canonicalize().unwrap();
+                let dir = dir.strip_prefix(self.home.path()).or_else(|_| dir.strip_prefix(home)).ok()?;
                 Some((session.clone(), dir.to_str()?.to_owned(), command.clone()))
             });
             here.collect()
@@ -2098,6 +2101,83 @@ mod tests {
         window.click("start-ticket");
         window.settle();
         assert_eq!(window.opened().len(), before);
+    }
+
+    #[test]
+    fn agents_work_at_once_each_on_a_branch_of_its_own() {
+        let mut window = Window::open(REPLY, Outside { tools: || vec![Tool::Claude], ..RECORD });
+        let alpha = window.home.path().canonicalize().unwrap().join("Projects/playground/alpha");
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+            let out = Command::new("git").args(who).args(args).current_dir(&alpha).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8(out.stdout).unwrap()
+        };
+        fs::write(alpha.join("TODO.md"), "## Next\n\n- [ ] Add login\n- [ ] Fix the menu\n").unwrap();
+        git(&["init", "-qb", "main"]);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "First"]);
+        let refresh = |window: &mut Window, trees: usize| {
+            window.rt.state.scan();
+            window.until("the scan", |s| s.worktrees().len() == trees && s.can_branch());
+            window.click("tab-plan");
+            window.settle();
+        };
+        window.click("playground/alpha");
+        refresh(&mut window, 0);
+        assert!(window.rt.find("branches").is_none());
+
+        // One after the other, without waiting for the first agent to be seen.
+        let (folder, command) = window.click_and_open("start-ticket");
+        assert_eq!(folder, "Projects/playground/alpha/.worktrees/add-login");
+        assert!(command.unwrap().starts_with("claude 'Do this ticket from TODO.md: \"Add login\"."));
+        window.click("tab-plan");
+        window.settle();
+        assert!(window.shows("does the first ticket that nobody is at"));
+        let (folder, _) = window.click_and_open("start-ticket");
+        assert_eq!(folder, "Projects/playground/alpha/.worktrees/fix-the-menu");
+        refresh(&mut window, 2);
+        assert!(window.rt.find("start-ticket").is_none(), "nothing is left to start");
+        let (folder, command) = window.pick_and_open("branch-claude");
+        assert_eq!(folder, "Projects/playground/alpha/.worktrees/work-1");
+        assert_eq!(command, window.with_rules("claude", "--append-system-prompt-file"));
+
+        // The agents are seen where they work.
+        let login = alpha.join(".worktrees/add-login");
+        fs::write(login.join("login.txt"), "x").unwrap();
+        refresh(&mut window, 3);
+        window.until("the last look to end", |s| !s.is_looking());
+        window.rt.update(|s, _| {
+            s.agents = vec![Agent {
+                project: "playground/alpha".into(),
+                tool: Tool::Claude,
+                state: State::Working,
+                since: None,
+                cwd: login.clone(),
+                pid: 8,
+                tty: "ttys008".into(),
+            }];
+        });
+        window.settle();
+        assert!(window.shows("On add-login. Claude Code is working."));
+        assert!(window.shows("On fix-the-menu. No agent is open."));
+        assert!(window.rt.find("remove-add-login").is_none(), "somebody works there");
+        let went = window.click_and_open("go-on-add-login");
+        assert_eq!(went.1.as_deref(), Some("go to"));
+        window.click("tab-plan");
+        window.settle();
+        let went = window.click_and_open("go-on-fix-the-menu");
+        assert_eq!(went, ("Projects/playground/alpha/.worktrees/fix-the-menu".into(), None));
+
+        // Only what holds nothing new is deleted.
+        window.rt.state.agents.clear();
+        refresh(&mut window, 3);
+        window.click("remove-add-login");
+        window.wait("the refusal", |w| w.shows("Can't delete the folder add-login: there are changes in it"));
+        window.click("remove-fix-the-menu");
+        window.until("one less", |s| s.worktrees().len() == 2);
+        assert!(!git(&["branch"]).contains("fix-the-menu") && login.join("login.txt").exists());
+        assert_eq!(git(&["status", "--porcelain"]), "");
     }
 
     #[test]

@@ -23,6 +23,7 @@ use crate::review::{Left, Review};
 use crate::sessions::{Period, Session, Turn, maker};
 use crate::text;
 use crate::turns::State;
+use crate::worktrees::Worktree;
 
 /// A sentence about a running agent.
 pub fn running(agent: &Agent, now: Timestamp) -> String {
@@ -38,6 +39,17 @@ pub fn running(agent: &Agent, now: Timestamp) -> String {
         (State::Idle, Some(when)) => format!("{name} is open, last active {when}."),
         (State::Idle, None) | (State::Unknown, _) => format!("{name} is open."),
     }
+}
+
+/// How far the work in a folder of its own is.
+pub fn worktree(tree: &Worktree, agent: Option<&Agent>, now: Timestamp) -> String {
+    let branch = match &tree.branch {
+        Some(branch) => format!("On {branch}"),
+        None => "On no branch".into(),
+    };
+    let commits = (tree.commits > 0).then(|| format!(", {}", count(tree.commits, "commit")));
+    let agent = agent.map_or_else(|| "No agent is open.".into(), |agent| running(agent, now));
+    format!("{branch}{}. {agent}", commits.unwrap_or_default())
 }
 
 impl Status {

@@ -47,6 +47,8 @@ pub enum News {
     Answered(Answer),
     /// Something the user asked for didn't work.
     Failed(String),
+    /// Something they asked for has changed a project.
+    Changed,
     Setting(Setting),
     /// Time has passed: the reminder may be due.
     Tick,
@@ -298,7 +300,11 @@ impl App {
             News::Answered(answer) => self.take_answer(answer),
             News::Written { key, result } => self.take_readme(key, result),
             News::Setting(setting) => self.take_setting(setting),
-            News::Failed(why) => self.error = Some(why),
+            News::Failed(why) => {
+                self.error = Some(why);
+                self.forget_starting();
+            }
+            News::Changed => self.scan(),
         }
         true
     }

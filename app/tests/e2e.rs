@@ -367,6 +367,35 @@ fn a_groups_name_does_not_end_up_in_the_terminal() {
 }
 
 #[test]
+fn two_agents_get_a_branch_a_folder_and_a_tab_each() {
+    let world = World::new();
+    let _server = Tmux(&world);
+    world.write("Projects/personal/app/TODO.md", "## Next\n\n- [ ] Add login\n- [ ] Fix the menu\n");
+    let git = |args: &[&str]| {
+        let who = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+        let out = Command::new("git").args(who).args(args).current_dir(world.app()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init", "-qb", "main"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "First"]);
+
+    let app = world.click(&["personal/app", "tab-plan", "start-ticket", "tab-plan", "start-ticket"]);
+    let call = |ticket: &str, name: &str| {
+        let message = format!(
+            "Do this ticket from TODO.md: \"{ticket}\". Do only this one, and keep to Sidestack's instructions for tickets."
+        );
+        let folder = world.app().join(".worktrees").join(name);
+        format!("omp {message} --append-system-prompt {} in {}", world.rules(), folder.display())
+    };
+    world.expect(app, &[call("Add login", "add-login"), call("Fix the menu", "fix-the-menu")]);
+    assert_eq!(tmux(&world, &["list-windows", "-a", "-F", "#{window_name}"]), "add-login\nfix-the-menu\n");
+    assert_eq!(git(&["branch", "--format=%(refname:short)"]), "add-login\nfix-the-menu\nmain\n");
+    assert_eq!(git(&["status", "--porcelain", "--branch"]), "## main\n");
+}
+
+#[test]
 fn a_ticket_goes_from_the_field_to_the_file_to_an_agent() {
     let world = World::new();
     let _server = Tmux(&world);

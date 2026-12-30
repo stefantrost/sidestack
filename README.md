@@ -4,8 +4,8 @@ Shows where your side projects stand, so you can pick one up again within a minu
 current state, what happened last and what's next, each with its sources.
 
 It uses git, READMEs and plans, and sessions from Claude Code, omp, pi, opencode and Hermes. It only reads them, except for
-`TODO.md`, where you can keep tickets, and a README that it writes when you ask for a missing one. Once you connect GitHub, it also
-shows [pull requests](#pull-requests).
+`TODO.md`, where you can keep tickets, a README that it writes when you ask for a missing one, and [folders for
+agents](#several-agents-at-once) that you start. Once you connect GitHub, it also shows [pull requests](#pull-requests).
 
 ## Install
 
@@ -126,7 +126,7 @@ counts is what you commit, not what else is on disk. If Sidestack is gone or can
 
 - Nothing is written to your projects. Your own git config gets one line, which leads to two files in Sidestack's data folder. It
   goes away when you turn the switch off. A project's own hooks still run.
-- Only repositories in your folders are checked. A worktree somewhere else isn't.
+- Only repositories in your folders are checked, with the worktrees in there. A worktree somewhere else isn't.
 - To leave out one project: `git config hook.sidestack.enabled false` in its folder. For a single commit: `git commit --no-verify`.
 - `sidestack gate --staged` tells the same without a commit. Tests aren't measured, nor are functions in languages that Sidestack can't
   read.
@@ -177,23 +177,45 @@ The Plan tab lists the tickets in a project's `TODO.md`. Adding the first one cr
     - [ ] Found by an agent
 
 Drag tickets to change their order, or from New to Next. The place in the file is the order. The bin deletes a ticket, and
-Undo puts it back until you leave the tab. "Start next ticket" opens an agent and gives it the first one.
+Undo puts it back until you leave the tab. "Start next ticket" has an agent do the first one, on a [branch of its
+own](#several-agents-at-once).
 
-Agents started or continued from Sidestack do each ticket on a branch of its own, merge it when it is done, and don't wait
-when a question comes up. If the answer is easy to change later, they assume one and note it below the ticket. If it is only
+Agents started or continued from Sidestack don't wait when a question comes up. If the answer is easy to change later, they assume one and note it below the ticket. If it is only
 about a part, that part becomes a ticket under New. Otherwise they park the ticket:
 
     - [ ] Export plans as PDF
           Question: one file per project, or one for all?
           Started on branch `pdf-export`.
 
-"Start next ticket" skips it until you add a line `Answer: ...` below the question. What exactly agents are told is in
+"Start next ticket" skips it until you add a line `Answer: ...` below the question. Then it goes on where the work stopped. What exactly agents are told is in
 `crates/core/src/ticket-rules.md`. opencode and Hermes get it only with "Start next ticket", and Claude Code not in sessions
 that were started elsewhere. For those, and for agents you start yourself, add rules to their global instructions.
 
 They are also told two things that don't need a ticket: to begin the subject of each commit that fixes a bug with `fix:`, and to
 ask `sidestack insights` when you want something cleaned up. "Past bug fixes" in the Insights tab counts those commits, besides
 words such as "fix" and "bug".
+
+### Several agents at once
+
+Each agent that you start with "Start next ticket" gets a folder of its own with a branch of its own, so you can start the next one
+while others are still working. For work without a ticket, use **New Session on a Branch** in the menu Project.
+
+- **The Plan tab lists them** under “On branches of their own”: what each one is about, its branch, and what its agent is doing. From
+  there you go to the agent, or go on with its last session. In the terminal, each has a tab with its name.
+- **At the end, an agent opens a pull request**, if the project is on GitHub and you [let agents push](#let-agents-push) there. Otherwise
+  it merges its branch into the main one on your computer, as long as your project's folder has that checked out.
+- **`TODO.md` stays yours**: all agents tick and note things in the one in your project's folder, and don't commit it. That way you see
+  it at once, and branches don't get in each other's way.
+- **The bin deletes a folder** that you don't need anymore, such as after its pull request was merged. It refuses while something in there
+  isn't committed. The branch stays, unless your main branch has all of it. Its sessions can't go on after that.
+
+The folders are in `.worktrees` in the project, as [worktrees of git](https://git-scm.com/docs/git-worktree), and git ignores them. They
+need room on your disk: dependencies and builds are there again for each one. Agents are told to copy those in a way that takes no
+space on a Mac until something changes.
+
+Agents that you started elsewhere can do the same: `sidestack branch NAME` makes such a folder and prints where it is. Tell them in their
+global instructions. A project without git or without a commit has no branches. There, one agent works at a time, in the project's
+folder.
 
 ## Pull requests
 
@@ -220,7 +242,7 @@ If there is no **+**, your app isn't in this repository: a note above the change
 request, ask for changes or merge it, use **Open on GitHub**. If you have begun a review there, finish it first, as GitHub may refuse
 other comments until then.
 
-Agents can open pull requests, if you [let them push](#let-agents-push).
+Agents open pull requests at the end of their work, if you [let them push](#let-agents-push).
 
 ### Connect GitHub
 

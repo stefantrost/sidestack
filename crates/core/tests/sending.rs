@@ -277,6 +277,21 @@ impl World {
 }
 
 #[test]
+fn a_branch_in_a_folder_of_its_own_is_the_one_that_is_sent() {
+    let world = World::new();
+    // Somebody else works in the project's folder.
+    world.git(&["switch", "-qc", "theirs"]);
+    let made = world.sidestack.branch_at(&world.app(), "mine").unwrap();
+    fs::write(made.path.join("b.txt"), "mine").unwrap();
+    git(&made.path, &["add", "."]);
+    git(&made.path, &["commit", "-qm", "Mine"]);
+    let facts = world.sidestack.facts_at(&made.path).unwrap();
+    let sent = world.sidestack.send(&facts, NEW).unwrap();
+    assert_eq!((&*sent.branch, sent.commits, sent.is_new), ("mine", 1, true));
+    assert!(!world.on_github().0.contains("theirs"));
+}
+
+#[test]
 fn a_branch_becomes_a_pull_request_in_the_name_of_the_app() {
     let world = World::new();
     let main = world.git(&["rev-parse", "main"]);
