@@ -22,6 +22,21 @@ pub struct Config {
     pub known_holes: bool,
     /// Whether to read licenses in `~/.cargo` and `~/go`, where Cargo and Go keep the packages that they download.
     pub package_folders: bool,
+    /// In whose name agents may approve pull requests.
+    pub agent_approvals: Approvals,
+}
+
+/// Who approves a pull request when an agent is told to. See decision 83.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Approvals {
+    /// Nobody: only a click of the user does it.
+    #[default]
+    Never,
+    /// The user's app. An agent can't merge because of that.
+    App,
+    /// The user, with a note that it was an agent. An agent can merge it then.
+    User,
 }
 
 /// The weekly reminder of projects left hanging, in local time.

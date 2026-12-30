@@ -268,8 +268,8 @@ what was said already. Of pi and Hermes, Sidestack can't tell when they are done
 review first, the same click also approves it. It makes a merge commit, or what your repository allows instead.
 
 **Approve** only says that you have looked at it. After that, you can tell an agent to merge it, such as “merge #12 when the tests pass”.
-Agents can't approve with their command, and it merges only what you have approved: when other commits came since, you have to look
-again. The merge then comes from your app, not from you.
+Their command merges only what you have approved: when other commits came since, you have to look again. The merge then comes from your
+app, not from you. Agents can't approve anything themselves, unless you [let them](#let-agents-approve).
 
 - **What you saw is what gets merged.** If somebody pushes in between, GitHub refuses, and the page shows the new state.
 - **Merge… is gray** for a draft, and when there are conflicts. For those, ask an agent to merge the main branch into the other one.
@@ -278,6 +278,32 @@ again. The merge then comes from your app, not from you.
 - **Your project's folder stays as it is.** Run `git pull` there to get what was merged.
 
 Agents open pull requests at the end of their work, if you [let them push](#let-agents-push).
+
+### Let agents resolve threads
+
+Tell an agent to take care of the comments on a pull request. When it has dealt with one, it answers in the thread, such as with what it
+has fixed, and resolves it. Both come from your app. If you don't agree, open the thread and click **Open again**.
+
+- **The fix is there first**: an agent can't answer while its last commits are only on your computer.
+- **Threads by strangers** aren't shown to agents, so they can't resolve them either.
+- **It needs the right to push**, see [Let agents push](#let-agents-push). GitHub asks for that, though resolving changes no code.
+
+### Let agents approve
+
+In the settings (⌘,), under GitHub, **Agents approve pull requests** says whether they may do that when you tell them to:
+
+- **Never**, which it is at first. Only you approve, with a click.
+- **As your app**: GitHub shows the app as the reviewer. That works for pull requests by you and by others, but not for those that agents
+  have opened: they are by the app, too, and GitHub lets nobody approve their own. Agents still merge only what you have approved
+  yourself. If GitHub wants a review before a merge, that of the app may count.
+- **In your name**: works for those of your agents, too. GitHub shows you as the reviewer, and the text begins with “Approved by an
+  agent”. Your own pull requests are approved by the app. **Agents can merge what they have approved in your name**, and a ruleset that
+  wants one approval lets them. So one agent can write code, approve it and merge it without you looking at it, and something that it
+  reads could talk it into that. Choose this only where you could live with that, as it counts for all projects.
+
+An agent approves only the last commit, and only with that commit in its folder, and says what it has checked. It can't approve pull
+requests from forks, and not in your name when you have asked for changes. When you change the setting back, what agents have approved
+in your name no longer lets them merge.
 
 ### Connect GitHub
 
@@ -331,6 +357,8 @@ Then tell an agent to open a pull request. Those that Sidestack starts know how,
     sidestack pr push      # adds later commits to it
     sidestack pr merge 12  # once you have approved it
     sidestack pr show 12   # what it is for, and what was said about it
+    sidestack pr resolve 12 PRRT_abc "Fixed, it saves first now"
+    sidestack pr approve 12 "Read all changes and ran the tests"  # if you let agents
 
 The command keeps to limits that GitHub doesn't have. It only pushes the branch that is checked out, never the main branch or tags, and
 overwrites nothing. It merges only what you have [approved](#approve-and-merge), up to the last commit. It refuses to push
@@ -342,7 +370,8 @@ overwrites nothing. It merges only what you have [approved](#approve-and-merge),
 
 **These limits are not a wall.** An agent runs with your account on this computer. One that wants to could read the login, use it without
 the command, and change what the app may change. The rulesets still stop it when it acts as the app, but not when it uses your own
-login: with that, it could even approve in your name. To take the right back, set **Contents** to “Read-only” again. That counts at once.
+login: with that, it could even approve in your name. It could also change the settings of Sidestack, which are a file. To take the right
+back, set **Contents** to “Read-only” again. That counts at once.
 
 ### Disconnect, and when something is wrong
 
@@ -427,8 +456,11 @@ edit by hand; the app reads it when it starts. These are the defaults:
       },
       "reminder": { "enabled": true, "day": "friday", "time": "16:00" },
       "known_holes": false,
-      "package_folders": false
+      "package_folders": false,
+      "agent_approvals": "never"
     }
+
+`"agent_approvals"` can also be `"app"` or `"user"`, see [Let agents approve](#let-agents-approve).
 
 Agents, nvim and shells open in the project's Terminal tab. They run in [tmux](https://github.com/tmux/tmux),
 which you need to install, in a session named after the project. So they go on when you close Sidestack, and you can

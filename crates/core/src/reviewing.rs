@@ -122,7 +122,7 @@ pub(crate) fn write(github: &GitHub, facts: &Facts, number: u64, findings: &str)
     Ok(Written { url, findings, author: bot.name.clone(), is_outdated: head != pull.head })
 }
 
-fn repository(facts: &Facts) -> Result<Repository> {
+pub(crate) fn repository(facts: &Facts) -> Result<Repository> {
     Repository::of(facts).context("this project has no repository on GitHub")
 }
 

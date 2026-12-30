@@ -8,7 +8,8 @@ use rune_kit::{Button, ButtonVariant, Kit, Select, SelectAppearance, SelectOptio
 use rune_notify::Permission;
 use serde_json::{Value, json};
 use sidestack_core::Status;
-use sidestack_core::config::{Config, Day, Llm, Provider};
+use sidestack_core::config::{Approvals, Config, Day, Llm, Provider};
+use sidestack_core::describe::pulls as words;
 use sidestack_core::gate::MAX_LINES;
 
 use crate::state::App;
@@ -16,6 +17,7 @@ use crate::state::App;
 pub const DAY: &str = "reminder-day";
 pub const TIME: &str = "reminder-time";
 pub const WRITER: &str = "writer";
+pub const APPROVALS: &str = "agent-approvals";
 
 const CLAUDE: &str = "claude";
 const LOCAL: &str = "local";
@@ -41,7 +43,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             .child(general(s, &k))
             .children(s.checking.is_on().map(|on| commits(s, on, &k)))
             .child(security(config, &k))
-            .child(github(s, &k))
+            .child(github(s, config, &k, &mut layer))
             .child(readmes(s, config, &k, &mut layer))
             .child(folders(s, config, &k)),
         None => body.child(note("The settings can't be read.", &k)),
@@ -175,7 +177,7 @@ fn security(config: &Config, k: &Kit) -> El {
 }
 
 /// The connection, with the way to end it. It begins in the PRs tab.
-fn github(s: &App, k: &Kit) -> El {
+fn github(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
     let section = section("GitHub", k);
     let problem = s.github.problem.as_ref().map(|problem| note(problem, k).color(k.c.danger.fg));
     let Some(connection) = &s.github.connection else {
@@ -196,6 +198,26 @@ fn github(s: &App, k: &Kit) -> El {
         .child(note(&about, k))
         .children(problem)
         .child(row().child(open))
+        .children(approvals(s, config.agent_approvals, &connection.app, k, layer))
+}
+
+/// Whether agents may approve pull requests, and what that means.
+fn approvals(s: &App, chosen: Approvals, app: &str, k: &Kit, layer: &mut Vec<El>) -> [El; 2] {
+    let options = vec![
+        SelectOption::new("never", "Never"),
+        SelectOption::new("app", "As your app"),
+        SelectOption::new("user", "In your name"),
+    ];
+    let (current, color) = match chosen {
+        Approvals::Never => ("never", k.c.text_muted),
+        Approvals::App => ("app", k.c.text_muted),
+        Approvals::User => ("user", k.c.warning.fg),
+    };
+    let choice = select(s, APPROVALS, "Agents approve", options, current, 160.0, |s, id| {
+        s.change_settings(json!({"agent_approvals": id}));
+    });
+    let about = note(&words::approvals(chosen, app), k).color(color).key("about-approvals");
+    [line("Agents approve pull requests", choice.build(k, layer), k), about]
 }
 
 pub fn readmes(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {

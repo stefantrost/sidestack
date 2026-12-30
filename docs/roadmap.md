@@ -56,6 +56,9 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Since 2026-12-30, the user can approve and merge there, and agents merge what the user has approved, with `sidestack pr merge`
   (decision 79). The first real one was #2: its approval and merge are two seconds apart, so it was one click. So GitHub counts an
   approval that comes through the app, and `reviewDecision` knows about rulesets. No agent has merged anything yet.
+- Since 2026-12-30, agents can answer in a thread and resolve it with `sidestack pr resolve`, and approve with `sidestack pr approve`, in the
+  name that the user chooses in the settings (decision 83). That is off at first. Only tried with a stand-in: look at the first real ones
+  on GitHub, above all whether it lets the app resolve threads.
 - Since 2026-12-30, a button on a pull request has a fresh agent review it (decision 81). Two agents have tried the instructions with a
   stand-in for GitHub, on the code of #3 and on that of the button itself. Each needed three minutes and had five findings, all of them
   true. Those about the button are fixed, those about #3 are a ticket. Look at the first real one on GitHub.
@@ -653,7 +656,9 @@ After this, the user reviews pull requests in Sidestack, and agents work on what
 - [x] Comments, answers and resolved threads in the user's name
 - [x] The user approves and merges with a click, and agents merge what the user has approved: `sidestack pr merge`
 - [x] A fresh agent reviews a pull request after a click, and writes its findings at their lines: `sidestack pr show` and `review`
-- [ ] Agents answer the threads, in the name of the app. They can read them already
+- [x] Agents answer the threads that they have dealt with and resolve them, in the name of the app: `sidestack pr resolve`
+- [x] Agents approve, as the app or in the user's name, if the user has chosen that: `sidestack pr approve`
+- [ ] Agents answer without resolving, and a button starts one on a pull request
 
 Done when: an agent has fixed something that the user or a coworker asked for in a comment, and answered there.
 
@@ -666,7 +671,8 @@ the browser. Comments are sent by `crates/core/src/github/writing.rs`, kept unti
 `app/src/pulls/writing.rs`. Approving and merging has a `merging.rs` in the same three places: the one in the core also decides what an
 agent may merge, which `crates/core/tests/sending.rs` tests. `crates/core/src/reviewing.rs` prepares a review and checks what comes of it,
 with the instructions in `review-rules.md` beside it. `app/src/state/reviewing.rs` starts it and knows how far it is. The stand-in for
-GitHub with a real repository is `crates/core/tests/hub/mod.rs`, which the tests of the window use, too.
+GitHub with a real repository is `crates/core/tests/hub/mod.rs`, which the tests of the window use, too. Agents resolve and approve through
+`crates/core/src/settling.rs`, and `merging.rs` in the core decides in whose name.
 
 Found out (2026-12-29):
 
@@ -680,7 +686,9 @@ Found out (2026-12-29):
   the app. That is hard to find, so the right is a switch before the app is created. `sidestack pr push` on a branch
   without a pull request tries all of it, without writing anything.
 - GitHub's list of rights says what a comment needs, but not what `resolveReviewThread` needs, as that is GraphQL. The buttons go by
-  `viewerCanResolve` and `viewerCanUnresolve`. If GitHub refuses it all the same, the page shows why.
+  `viewerCanResolve` and `viewerCanUnresolve`. If GitHub refuses it all the same, the page shows why. Others found out that it wants
+  `contents: write` besides `pull_requests: write`, also of an app (https://github.com/orgs/community/discussions/204269). The stand-in in
+  `crates/core/tests/hub/mod.rs` refuses it without. Whether the user's own click needs it, too, isn't known.
 - Git's own server is a program that comes with git, `git http-backend`. So a test can push over HTTP without anything else.
 - Rune's diff view only draws the lines in sight when it scrolls itself, so the page of a pull request scrolls around it. What is below its
   title is as high as the window, and `scroll_pull` in `app/src/state/pulls.rs` has the wheel move the page first. Rune only brings

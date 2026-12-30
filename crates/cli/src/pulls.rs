@@ -17,6 +17,10 @@ pub enum Request<'a> {
     Merge(u64),
     Show(u64),
     Review(u64),
+    /// With what was checked.
+    Approve(u64, &'a str),
+    /// A thread by its id, with the answer.
+    Resolve(u64, &'a str, &'a str),
 }
 
 /// What is asked for, from the words behind `pr`. A description may begin with a dash, as a list does, so nothing in here
@@ -28,6 +32,10 @@ pub fn parse<'a>(words: &[&'a str]) -> Option<Request<'a>> {
         ["merge", number] => parse_number(number).map(Request::Merge),
         ["show", number] => parse_number(number).map(Request::Show),
         ["review", number] => parse_number(number).map(Request::Review),
+        ["approve", number, why] => parse_number(number).map(|number| Request::Approve(number, why)),
+        ["resolve", number, thread, answer] => {
+            parse_number(number).map(|number| Request::Resolve(number, thread, answer))
+        }
         _ => None,
     }
 }
@@ -47,7 +55,25 @@ pub fn run(sidestack: &Sidestack, here: &Path, request: Request) -> Result<Strin
             Ok(words::for_agent(&pull, Timestamp::now()))
         }
         Request::Review(number) => review(sidestack, here, number),
+        Request::Approve(number, why) => approve(sidestack, here, number, why),
+        Request::Resolve(number, thread, answer) => {
+            let done = sidestack.resolve_for_agent(&sidestack.facts_at(here)?, number, thread, answer)?;
+            let out = format!(
+                "Answered at {} on #{number} and resolved that thread as {}: {}\n",
+                done.place, done.by, done.url
+            );
+            Ok(text::clean(&out))
+        }
     }
+}
+
+fn approve(sidestack: &Sidestack, here: &Path, number: u64, why: &str) -> Result<String> {
+    let approved = sidestack.approve_for_agent(&sidestack.facts_at(here)?, number, why)?;
+    let then = match approved.counts {
+        true => format!("When the user wants it merged, `sidestack pr merge {number}` does that now."),
+        false => "To merge it, `sidestack pr merge` still wants the approval of the user.".into(),
+    };
+    Ok(text::clean(&format!("Approved #{number} as {}: {}\n{then}\n", approved.by, approved.url)))
 }
 
 /// Writes the findings that come in as JSON.
@@ -124,7 +150,12 @@ mod tests {
         }
         assert!(matches!(parse(&["show", "12"]), Some(Request::Show(12))));
         assert!(matches!(parse(&["review", "12"]), Some(Request::Review(12))));
-        let wrong: [&[&str]; 8] = [
+        assert!(matches!(parse(&["approve", "#12", "- Ran it"]), Some(Request::Approve(12, "- Ran it"))));
+        let resolve = parse(&["resolve", "12", "PRRT_a", "- Fixed"]);
+        assert!(matches!(resolve, Some(Request::Resolve(12, "PRRT_a", "- Fixed"))));
+        let wrong: [&[&str]; 10] = [
+            &["approve", "12"],
+            &["resolve", "12", "PRRT_a"],
             &["create"],
             &["create", "Add login"],
             &["push", "main"],

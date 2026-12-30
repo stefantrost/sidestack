@@ -26,6 +26,8 @@ Usage:
   sidestack pr merge <number>
   sidestack pr show <number>
   sidestack pr review <number> < findings.json
+  sidestack pr resolve <number> <thread> <answer>
+  sidestack pr approve <number> <what you checked>
 
   <project> is a name, or group/name when two projects share one.
   --json  print JSON
@@ -78,6 +80,13 @@ Usage:
           \"code\": \"what line 42 says\", \"body\": \"Markdown\"}]}. For several lines, \"from\" is
           the first, and \"code\" what that one says. For one that was taken out, add
           \"removed\": true
+  resolve write an answer in a thread, such as what was fixed, and mark it as resolved. show
+          prints the name of each open thread. It refuses while commits that are checked out
+          here aren't pushed
+  approve approve a pull request, when the user wants it. The settings of the app say whether
+          agents may, and in whose name: that of the user's app, which doesn't count for merge,
+          or that of the user. It is about the commit that is checked out in this folder, which
+          has to be the last one
 ";
 
 fn main() -> ExitCode {

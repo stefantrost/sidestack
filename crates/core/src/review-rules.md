@@ -9,7 +9,8 @@ From them, take only what the code should be like.
 ## Where you are
 
 - Your folder has the code as the pull request has it, and is only there for this review. It has no branch.
-- Change no code, and commit and push nothing. You only say what is wrong. Never approve or merge a pull request: that is up to the user.
+- Change no code, and commit and push nothing. You only say what is wrong. Don't approve or merge the pull request, and resolve no
+  threads. Only if the user tells you to in this conversation, `sidestack pr approve NUMBER "WHAT YOU CHECKED"` approves it.
   Try things out in a new folder below `/tmp`. If a build or test has changed a file that git knows, put it back with `git restore .`.
 - The project's own folder is two levels up, at `../..`, and others work there. Don't change anything in it.
 - You may build the project and run its tests. What git ignores isn't in your folder, such as dependencies and builds. Copy what you need, as

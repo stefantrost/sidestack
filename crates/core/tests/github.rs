@@ -491,6 +491,10 @@ fn the_user_approves_and_merges_the_commit_that_they_saw() {
     assert_eq!((new.way, new.obstacle, new.approval), (Way::Merge, None, Approval::Missing));
     assert_eq!(merging("author", Value::Null, &[approved("c0ffee")]).approval, Approval::Given);
     assert_eq!(merging("author", Value::Null, &[approved("older")]).approval, Approval::Outdated);
+    let mut by_agent = approved("c0ffee");
+    by_agent["body"] = json!("**Approved by an agent** in the name of zoe, up to c0ffee\n\nRan it");
+    let by_agent = merging("author", Value::Null, &[by_agent]).approval;
+    assert!(by_agent == Approval::ByAgent && by_agent.is_open(), "the user can still say so themselves");
     let own = merging("author", json!({"login": "zoe", "kind": "User"}), &[]);
     assert_eq!(own.approval, Approval::Own);
     let conflicts = merging("mergeable", json!("CONFLICTING"), &[]);
