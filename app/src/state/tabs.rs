@@ -2,7 +2,7 @@
 
 use sidestack_core::{Facts, Status};
 
-use super::App;
+use super::{App, has_pulls};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Tab {
@@ -11,6 +11,8 @@ pub enum Tab {
     Readme,
     History,
     Plan,
+    /// Pull requests on GitHub.
+    Pulls,
     /// What the code tells about where work is hard.
     Insights,
     /// Pictures of how the code is divided.
@@ -29,6 +31,7 @@ impl Tab {
             Tab::Readme => "README",
             Tab::History => "History",
             Tab::Plan => "Plan",
+            Tab::Pulls => "PRs",
             Tab::Insights => "Insights",
             Tab::Map => "Map",
             Tab::Security => "Security",
@@ -42,6 +45,7 @@ impl Tab {
             Tab::Readme => "readme",
             Tab::History => "history",
             Tab::Plan => "plan",
+            Tab::Pulls => "pulls",
             Tab::Insights => "insights",
             Tab::Map => "map",
             Tab::Security => "security",
@@ -60,6 +64,8 @@ impl App {
         tabs.extend((git || !facts.sessions.is_empty()).then_some(Tab::History));
         // Also without a plan: that is where the first ticket is added.
         tabs.extend((facts.status != Status::Gone).then_some(Tab::Plan));
+        // Also without any: only GitHub knows, once it is connected.
+        tabs.extend(has_pulls(facts).then_some(Tab::Pulls));
         // Whether there is code is only known once it was read.
         if !matches!(facts.status, Status::Gone | Status::Empty) {
             tabs.extend([Tab::Insights, Tab::Map, Tab::Security]);

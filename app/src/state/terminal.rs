@@ -307,6 +307,7 @@ impl App {
         menu || self.arranging.naming.is_some()
             || self.new_project.is_some()
             || self.planning.typing
+            || self.is_writing()
             || is_searching
     }
 

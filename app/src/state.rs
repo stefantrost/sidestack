@@ -7,12 +7,14 @@ mod menus;
 mod news;
 mod page;
 mod projects;
+mod pulls;
 mod reminders;
 mod river;
 mod security;
 mod tabs;
 mod terminal;
 mod tickets;
+mod writing;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
@@ -52,10 +54,12 @@ pub use menus::Offers;
 pub use news::News;
 pub use page::{Details, InsightsPage, can_follow};
 pub use projects::{Naming, NewProject};
+pub use pulls::{GitHub, OpenedPull, PullsPage, has_pulls, pull_key};
 pub use river::{RiverPage, Room, Zoom};
 pub use security::SecurityPage;
 pub use tabs::Tab;
 pub use tickets::Editing;
+pub use writing::{Draft, Drafts};
 
 #[derive(Default)]
 pub struct App {
@@ -93,6 +97,11 @@ pub struct App {
     pub insights: Option<InsightsPage>,
     /// What was found in the project, since the Security tab was first opened.
     pub security: Option<SecurityPage>,
+    pub github: GitHub,
+    /// The pull requests of the project, since the PRs tab was first opened.
+    pub pulls: Option<PullsPage>,
+    /// What the user writes on them.
+    drafts: Drafts,
     /// By the keys of projects, when it was last looked for something that can't wait, and what there is.
     alarms: HashMap<String, (Timestamp, Option<Sign>)>,
     /// Whether the lists of known holes are being downloaded.
@@ -101,8 +110,10 @@ pub struct App {
     requests: u32,
     /// The commit shown in place of the page.
     pub commit: Option<Opened>,
-    /// What it changed.
+    /// What it changed, or the pull request that is shown.
     pub diff: DiffState,
+    /// The file of these changes that the user chose last.
+    chosen_file: Option<usize>,
     /// Paths of that project's plans to show in full.
     pub whole_plans: HashSet<String>,
     /// Keys of projects whose README is being written.
@@ -184,6 +195,7 @@ impl App {
             now: Timestamp::now(),
             placement: data.and_then(placement::load),
             arrangement,
+            github: GitHub::load(sidestack.as_deref()),
             welcome: sidestack.as_ref().is_some_and(|s| s.config.has_no_places()),
             reminders,
             sidestack,
@@ -354,7 +366,7 @@ impl App {
     fn select_first(&mut self) {
         let first = self.projects.iter().flatten().next();
         self.selected = first.map(|f| f.project.key());
-        (self.insights, self.security) = (None, None);
+        (self.insights, self.security, self.pulls) = (None, None, None);
         self.open_tab(Tab::default());
         self.leave_terminal();
     }
@@ -379,7 +391,7 @@ impl App {
 
     fn leave_page(&mut self) {
         (self.selected, self.ideas_shown) = (None, false);
-        (self.insights, self.security) = (None, None);
+        (self.insights, self.security, self.pulls) = (None, None, None);
         self.open_tab(Tab::default());
         self.whole_plans.clear();
         self.planning = Planning::default();

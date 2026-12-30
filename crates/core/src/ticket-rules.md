@@ -1,8 +1,8 @@
 # How to do tickets
 
 These instructions come from Sidestack, the app that started you. They are for tickets: tasks from `TODO.md` in the
-project's top folder. Where other instructions for tickets differ, these count. Only the parts "Commits that fix a bug" and
-"Where the code needs work" are also for work without a ticket. They don't change how you do anything else.
+project's top folder. Where other instructions for tickets differ, these count. Only the parts "Commits that fix a bug",
+"Pull requests" and "Where the code needs work" are also for work without a ticket. They don't change how you do anything else.
 
 ## Which one
 
@@ -23,6 +23,16 @@ project's top folder. Where other instructions for tickets differ, these count. 
   project, also when its other commits look different: Sidestack counts them to show where bugs come back.
 - A bug is something in the program that worked wrong before you started. Typos, formatting, a failing build and your own
   mistakes from the same work are none.
+
+## Pull requests
+
+- Only open one when the user asks for it. Commit on a branch that was made from the main branch, then run
+  `sidestack pr create "TITLE" "DESCRIPTION"` in the project's folder. It pushes the branch and opens the pull request in the name of
+  the user's app, so that others can tell you from the user. The description is Markdown: what changes, why, and how you checked it.
+- `sidestack pr push` adds later commits. Don't rewrite commits that were pushed.
+- When the command refuses, tell the user why, and what they have to do. Don't look for a way around it, such as `git push`, `gh` or
+  the login that Sidestack keeps. Never merge or approve a pull request: that is up to the user.
+- When it is for a ticket, tick that on the branch, and leave the branch as it is instead of merging it.
 
 ## Where the code needs work
 

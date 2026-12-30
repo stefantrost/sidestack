@@ -1,4 +1,5 @@
 mod insights;
+mod pulls;
 mod render;
 mod security;
 
@@ -8,6 +9,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use serde_json::json;
+use sidestack_core::sending::Proposal;
 use sidestack_core::{Sidestack, project};
 
 const USAGE: &str = "\
@@ -19,6 +21,8 @@ Usage:
   sidestack insights [<list> | <path>]
   sidestack gate [--staged]
   sidestack security [packages | sbom | uses <package>]
+  sidestack pr create <title> <description>
+  sidestack pr push
 
   <project> is a name, or group/name when two projects share one.
   --json  print JSON
@@ -46,6 +50,14 @@ Usage:
   packages  list all packages that the project is built from, with what brings them
   sbom      print the same as an SBOM, in the format CycloneDX 1.6
   uses      list the projects that are built from a package, with each version of it
+
+  pr is for agents, to get their work to GitHub when the user wants a pull request. It pushes
+  the branch that is checked out in this folder, in the name of the app that the user has
+  created in the PRs tab. The main branch and tags stay as they are, and nothing is
+  overwritten. It refuses to publish commits of the main branch that the user hasn't pushed,
+  and keys or tokens.
+  create  open a pull request. The description is Markdown
+  push    add the new commits of the branch to its open pull request
 ";
 
 fn main() -> ExitCode {
@@ -81,6 +93,8 @@ enum Request<'a> {
         staged: bool,
     },
     Security(Security<'a>),
+    /// With what to say about a new one.
+    Pull(Option<Proposal<'a>>),
 }
 
 enum Security<'a> {
@@ -114,6 +128,18 @@ impl<'a> Security<'a> {
 
 /// `None` when it is how to use the command.
 fn parse(args: &[String]) -> Result<Option<Request<'_>>> {
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["pr", "-h" | "--help", ..] | ["pr", _, "-h" | "--help"] => Ok(None),
+        ["pr", ref words @ ..] => {
+            let pull = pulls::parse(words).with_context(|| format!("unknown command\n\n{USAGE}"))?;
+            Ok(Some(Request::Pull(pull)))
+        }
+        _ => parse_with_flags(args),
+    }
+}
+
+/// All but `pr`, whose words can begin with a dash.
+fn parse_with_flags(args: &[String]) -> Result<Option<Request<'_>>> {
     let (flags, words): (Vec<&str>, Vec<&str>) =
         args.iter().map(String::as_str).partition(|a| a.starts_with('-'));
     if flags.iter().any(|f| matches!(*f, "-h" | "--help")) {
@@ -152,6 +178,7 @@ fn run(args: &[String]) -> Result<String> {
         Request::Insights(what) => insights::run(&sidestack, what, &style),
         Request::Gate { .. } => insights::gate(&sidestack),
         Request::Security(what) => what.run(&sidestack, &style),
+        Request::Pull(proposal) => pulls::run(&sidestack, &insights::here()?, proposal),
         Request::List { json } => {
             let all = sidestack.scan()?;
             if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) }

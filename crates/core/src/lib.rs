@@ -1,7 +1,8 @@
 //! Reads side projects and the traces they leave behind: git, docs and coding-agent sessions.
 //! Everything Sidestack stores goes to its own data folder. In a project it only changes `TODO.md` and
 //! adds a missing README, when the user asks for that in the window, and it creates the folder of a new one.
-//! The user's git config gets a line when they want their commits to be checked.
+//! The user's git config gets a line when they want their commits to be checked. GitHub is only asked once they have
+//! connected it, and gets the branch of an agent that wants to open a pull request.
 
 pub mod agents;
 pub mod architecture;
@@ -15,6 +16,7 @@ pub mod docs;
 pub mod facts;
 pub mod gate;
 pub mod git;
+pub mod github;
 pub mod hook;
 pub mod insights;
 mod leads;
@@ -30,6 +32,7 @@ pub mod review;
 pub mod river;
 pub mod scope;
 pub mod security;
+pub mod sending;
 pub mod sessions;
 pub mod store;
 pub mod terminals;
@@ -54,6 +57,9 @@ pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
 use gate::Gate;
+use github::pulls::{Found, Pull};
+use github::writing::Place;
+use github::{Connection, GitHub, Repository, Site, Visit};
 use hook::{CommitCheck, Hook};
 use insights::{Insights, Single};
 use map::Map;
@@ -66,6 +72,7 @@ use security::rights::{self, Right};
 use security::secrets::{self, Secrets};
 use security::updates::{self, Updates};
 use security::{licenses, sbom};
+use sending::{Proposal, Sent};
 use sessions::Session;
 use todo::{Change, Ticket};
 use trend::Earlier;
@@ -75,6 +82,7 @@ pub struct Sidestack {
     pub config: Config,
     /// Where the lists of known holes come from.
     pub sources: Sources,
+    pub site: Site,
     config_file: PathBuf,
     home: PathBuf,
     data: PathBuf,
@@ -87,13 +95,15 @@ impl Sidestack {
         let config_file = config::config_file(&home);
         let config = Config::load(&config_file)?;
         let data = config::data_dir(&home);
-        Ok(Sidestack { config_file, ..Sidestack::new(config, home, data) })
+        let site = std::env::var("SIDESTACK_GITHUB").map_or_else(|_| Site::default(), |at| Site::at(&at));
+        Ok(Sidestack { config_file, site, ..Sidestack::new(config, home, data) })
     }
 
     pub fn new(config: Config, home: PathBuf, data: PathBuf) -> Sidestack {
         Sidestack {
             config,
             sources: Sources::default(),
+            site: Site::default(),
             config_file: config::default_file(&home),
             home,
             data,
@@ -332,6 +342,51 @@ impl Sidestack {
     /// What `agents` are doing by now; see [`agents::look`].
     pub fn look_at(&self, agents: Vec<Agent>) -> Vec<Agent> {
         agents::look(&self.home, agents)
+    }
+
+    fn github(&self) -> GitHub<'_> {
+        GitHub { site: &self.site, data: &self.data }
+    }
+
+    /// `None` until the user has connected GitHub.
+    pub fn connection(&self) -> Result<Option<Connection>> {
+        self.github().connection()
+    }
+
+    /// Connects GitHub, or signs in there again. Waits for the user, who has to do it in their browser.
+    pub fn connect(&self, visit: &Visit) -> Result<()> {
+        self.github().connect(visit)
+    }
+
+    /// Forgets the login. The user's app stays on GitHub until they delete it there.
+    pub fn disconnect(&self) -> Result<()> {
+        self.github().disconnect()
+    }
+
+    /// The open pull requests of a repository.
+    pub fn pulls(&self, at: &Repository) -> Result<Found> {
+        self.github().pulls(at)
+    }
+
+    /// One of them, with what it changes and what was said about it.
+    pub fn pull(&self, at: &Repository, number: u64) -> Result<Pull> {
+        self.github().pull(at, number)
+    }
+
+    /// Writes a comment on a pull request in the user's name. Others see it at once.
+    pub fn comment(&self, at: &Repository, number: u64, place: &Place, body: &str) -> Result<()> {
+        self.github().comment(at, number, place, body)
+    }
+
+    /// Marks a thread as resolved, by its id, or opens it again.
+    pub fn resolve(&self, thread: &str, is_resolved: bool) -> Result<()> {
+        self.github().resolve(thread, is_resolved)
+    }
+
+    /// Pushes the branch that is checked out in a project, in the name of the user's app, and opens a pull request with
+    /// the proposal unless there is one.
+    pub fn send(&self, facts: &Facts, proposal: Option<Proposal>) -> Result<Sent> {
+        sending::send(&self.github(), facts, proposal, &secrets::revoked(&self.data)?)
     }
 
     /// Has the LLM write a README for a project without one.

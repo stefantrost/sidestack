@@ -746,3 +746,84 @@ Decision 72 left them out, because they are outside of the folders that the user
 - Licenses that one can choose from are always in the same order, or `MIT OR Apache-2.0` and `Apache-2.0 OR MIT` would count as two.
 
 Not chosen: `cargo metadata` and `go list`, which can download things, and asking crates.io, which would tell it the packages.
+
+## 74. Pull requests, through a GitHub app of the user's own (user, details by agent, 2026-12-29)
+The user wants to see pull requests, comment on them for coworkers or agents, and have agents comment, too, all of it also on GitHub.
+Agents should have an identity of their own there. This is the first time that Sidestack talks to GitHub: decision 2 still holds for
+projects, which it doesn't fetch into, and the changes come from GitHub.
+
+- Each user creates an app on GitHub. In its own name, it can write for agents, as `NAME[bot]`, and in the user's name for them. There
+  can't be one for all, because its private key would have to be in Sidestack, where anybody could take it out.
+- The app is private. So it can't be installed by others, but only works in repositories of the user's own account. The user said that
+  this is enough. For organizations, it would have to be public, or belong to the organization.
+- It may read code and write on pull requests. Pushing and merging need the right to write code, which it doesn't have. GitHub has no
+  smaller right for comments, so it could also approve: Sidestack must never send that.
+- GitHub fills in the app's settings from a form and leads back to a page on this computer. A random word tells its answers from those
+  of others, and only requests to this very address are answered. The port stays the same, as the app on GitHub knows it.
+- The login is in a file that only the user can read, like the keys in `~/.ssh`. The keychain would ask again after each update of a
+  local build, once for the app and once for the command, as macOS doesn't know them again (decision 37 had that with Ghostty).
+- Being connected is the setting. There is no switch in the config file that could say something else.
+- GitHub is asked when the tab is opened, when the user comes back to the window and with ⌘R. When only something on this computer has
+  changed, not again within five minutes. Nothing is stored.
+- Threads are below their lines, by Rune's diff view. Those whose line is gone or not among the changes are in the conversation.
+
+Not chosen:
+
+- GitHub's `gh` command, which the agent had proposed first. It would keep the login and need no app, but agents would write in the
+  user's name, and each agent on the computer could do all that the user can.
+- A second account for agents. GitHub allows one, but it needs an e-mail address and an invitation to each repository.
+- Reading the changes with `git fetch`. It would write to the project, and GitHub's line numbers are those of its own changes. The price
+  is that only three lines around each change are there.
+
+## 75. Agents push their own branch, in the name of the app (user, details by agent, 2026-12-29)
+The user wants agents to open pull requests, and gave the app the right to write code for it. This changes decision 74, where the app
+couldn't push, and is an exception to decision 2: Sidestack pushes, but only what an agent has committed, and only when it is told to.
+
+GitHub has no right for pushing only. The one it takes also allows merging, tags and releases, and in this project a tag publishes a
+release. The user knows that. So the limits are in two places:
+
+- `sidestack pr` only pushes the branch that is checked out, never the main one or a tag, and never by force. Git's settings of the
+  user don't count for it, as they could send it there in the user's name.
+- Rulesets on GitHub keep the app from the main branch, whatever an agent does with its token. The user sets them up. They can't stop an
+  agent that takes the user's own login from the file, which the README says.
+
+Agent's choices:
+
+- New apps still begin without the right. Who only wants to look at pull requests shouldn't have to give it. The README has the steps,
+  and the command names what is missing, with the address.
+- It refuses when the branch has commits of the main branch that GitHub doesn't have. The first real case had 33 of those: they would
+  have become public with a pull request about one. There is no option for it, because an agent would use it.
+- It looks for keys and tokens in each commit, not only in the files, as what is pushed once is public for good.
+- A branch that is on GitHub without a pull request is left alone. It could be the pages of a website or somebody's work.
+- The token is for one repository and ends after an hour. Git gets it through its environment, not as an argument that every program can
+  read. It isn't stored.
+- Agents only open a pull request when the user asks for it. Tickets are still merged here (decision 35).
+- `aws-lc-rs` signs for the app. It was there already, for HTTPS.
+
+Not chosen:
+
+- The user's SSH key or login: the pull request would be the user's, who couldn't approve it then.
+- Asking the user in the app before each push. They have asked the agent for it, and can look at the pull request before they merge it.
+
+## 76. The right to push is chosen before the app is created (agent, 2026-12-29)
+Changes decision 75, where new apps began without the right and the user had to add it on GitHub. The user wanted it from the start, and
+it is hard to find there: GitHub has two pages for it that look alike, and only one of them can change it.
+
+- “Let agents push” is a switch above the button that connects GitHub. It is off at first and says what the right includes.
+- An app that is there already can't be changed from here, as GitHub has no way for that. Disconnecting and connecting again creates a
+  new one, or the user changes it on GitHub.
+- The command asks GitHub whether the app lacks the right or the user has yet to accept it, and only names the step that is missing.
+
+## 77. A comment is sent at once and by itself, and a draft stays in memory (agent, 2026-12-29)
+The user wants to comment on pull requests in Sidestack, in their own name.
+
+- Each comment goes to GitHub with a click on “Send”, not as part of a review that is finished later. Coworkers and agents see it right
+  away, and there is no second place with comments that others don't see. Several comments send several e-mails, which is the price.
+- A draft belongs to its pull request, not to the page. It survives a change of page or project, and new changes: when its lines are
+  gone, it moves to the conversation. It isn't stored on disk, so quitting loses it, and the README says so.
+- When GitHub refuses a comment, the text stays with the reason. Nothing is sent again by itself, as it could be there twice.
+- Whether the user can comment is asked with the app's key, before they type: their login can read all that is public, also where the app
+  isn't installed.
+
+Not chosen: approving, asking for changes and merging. The page on GitHub is one click away, and shows checks and conflicts that
+Sidestack doesn't know.

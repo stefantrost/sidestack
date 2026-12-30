@@ -13,6 +13,7 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [x] Open links in READMEs and summaries with a click
       Assumed: a link to a file of the project opens in nvim, or in its tab when it has one. To change that, see `follow` in
       `app/src/state/page.rs`.
+- [ ] Make Insights the first and default tab, then Plan, History, Map, Security, and Readme. throw agends.md as tab away
 
 ## New
 
@@ -160,6 +161,17 @@ Goal, current state and what was found out so far are in `docs/roadmap.md`.
 - [ ] Give the field in the Map tab its keys while the terminal is beside it
       `map-search` in `app/src/map/start.rs` isn't in `keys_are_taken` in `app/src/state/terminal.rs`, so the terminal should get what is typed
       there. Read in the code on 2026-12-28, not tried. The field in the Security tab has it.
+- [x] PRs: connect GitHub with an app of the user's own, and show the open pull requests with their changes and comments
+      A tab PRs. The app is private, so it works in the user's own repositories, not in those of organizations (decision 74).
+- [x] PRs: write comments, answer them and resolve threads in the user's name
+      A “+” beside each line, “Answer” and “Resolve” in the threads, and a field below the conversation (decision 77).
+- [ ] PRs: agents read the open threads and answer them, in the name of the app
+      More for the command `sidestack pr`, and a button that starts an agent on a pull request. `bot.rs` in `crates/core/src/github/` acts
+      in the name of the app. Only pass on comments of the owner, members and collaborators (`authorAssociation`), as anybody can write
+      in a public repository. An answer about a fix waits until its commit is pushed, with `sidestack pr push`. Each comment begins with
+      the name of the agent, and none approves.
+- [x] PRs: agents push their branch and open a pull request, in the name of the app
+      `sidestack pr create` and `sidestack pr push`, once the user has given the app the right to write code (decision 75).
 
 ## To try
 
@@ -171,6 +183,8 @@ Only the user can do these.
 - [ ] Flows and Trace in the Map tab, best in a project that you haven't touched for a while: do they tell you how it works? Do you use
       the drawing or the list?
 - [ ] The Security tab: does it tell you what to do, up to the click on Revoked? Is anything on it that isn't worth your time?
+- [ ] Connect GitHub in the PRs tab of a project, as `README.md` describes it, and open a pull request. So far, only a stand-in for
+      GitHub was tried: does each step work, and does the README say what you need to know?
 - [ ] The top bar: are the icons clear without pointing at them?
 - [ ] The Project menu in the menu bar and its keys: ⌘↩, ⌘E, ⌘T and ⇧⌘R. Also with the window closed, which should come back
 - [ ] The terminal with a real agent for a day, and through an update of Sidestack

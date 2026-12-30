@@ -4,7 +4,8 @@ Shows where your side projects stand, so you can pick one up again within a minu
 current state, what happened last and what's next, each with its sources.
 
 It uses git, READMEs and plans, and sessions from Claude Code, omp, pi, opencode and Hermes. It only reads them, except for
-`TODO.md`, where you can keep tickets, and a README that it writes when you ask for a missing one.
+`TODO.md`, where you can keep tickets, and a README that it writes when you ask for a missing one. Once you connect GitHub, it also
+shows [pull requests](#pull-requests).
 
 ## Install
 
@@ -61,6 +62,9 @@ committed, because its notes don't tell.
 A click on a commit shows what it changed. Unchanged lines are folded and open with a click. `]` and `[` go to the next and
 the previous file, `j` and `k` to the next and the previous change. While the terminal is next to it, that gets all keys.
 **Open in nvim** opens a file as it is now, not as it was in the commit.
+
+When a commit or pull request changes several files, they are listed beside the changes, and a click leads to one. The list goes away
+while the terminal is shown below or beside the page, and in a narrow window, as the code needs the room then.
 
 ## Insights
 
@@ -191,6 +195,104 @@ They are also told two things that don't need a ticket: to begin the subject of 
 ask `sidestack insights` when you want something cleaned up. "Past bug fixes" in the Insights tab counts those commits, besides
 words such as "fix" and "bug".
 
+## Pull requests
+
+The PRs tab (⇧⌘P) lists the open pull requests of a project whose repository is on GitHub: who made each one, how it was reviewed, and
+how many threads aren't resolved.
+
+A click on one shows what it changes, with the comments below the lines they are about. A resolved thread is one line that opens with a
+click. `]`, `[`, `j` and `k` work as for a commit. **Conversation** has all that was said elsewhere: the description, general comments
+and reviews, and threads about code that has changed since. ⌘R asks GitHub again, and so does coming back to the window.
+
+### Comment
+
+- **On a line**: point at it and click the **+** beside its number. For several lines, first drag over their numbers.
+- **In a thread**: click **Answer**. **Resolve** closes the thread, and **Open again** is there once you open a resolved one.
+- **On the pull request as a whole**: click **Write a comment** at the end of **Conversation**.
+
+**Send** puts the comment on GitHub at once, in your name. Until then, only you see it. It stays when you go to another page or project,
+and the list says which pull requests have one, but it is lost when you quit Sidestack.
+
+If there is no **+**, your app isn't in this repository: a note above the changes leads to the page where you add it. To approve a pull
+request, ask for changes or merge it, use **Open on GitHub**. If you have begun a review there, finish it first, as GitHub may refuse
+other comments until then.
+
+Agents can open pull requests, if you [let them push](#let-agents-push).
+
+### Connect GitHub
+
+Nothing is asked of GitHub until you connect it. For that, you create a
+[GitHub app](https://docs.github.com/en/apps/overview) that belongs to you. That takes a minute, and once is enough for all projects:
+
+1. Open the PRs tab of any project. If agents should open pull requests, turn on **Let agents push**, and read
+   [what that means](#let-agents-push). Then click **Connect GitHub…**. Your browser opens GitHub, with the settings of the app filled
+   in.
+2. Give the app a name and click **Create GitHub App**. Agents appear on GitHub under this name, with `[bot]` behind it, so that others
+   can tell them from you. No other app on GitHub may have the same.
+3. Allow the app to act for you.
+4. Choose the repositories it may use and click **Install**. Then go back to Sidestack.
+
+If the tab says that GitHub doesn't show a repository to your app, click **Choose repositories…** and add it.
+
+### What the app may do
+
+- **Read code and pull requests, and write on pull requests**, only in the repositories you chose. The app can't push or merge, unless
+  you [allow it](#let-agents-push). It also gets to see what is public on GitHub anyway.
+- **It is private**: nobody else can install it. So it works in the repositories of your own account, but not in those of an
+  organization, even if you own that. Pull requests by others in your repositories are shown.
+- **Sidestack talks to GitHub directly**, with no server in between. It sends nothing from your projects, except what an agent pushes.
+- **Your login and the app's private key** are in `github.json` in Sidestack's [data folder](#settings). Only your account on this
+  computer can read that file, but so can all programs that you run, agents too. Don't copy it anywhere.
+
+### Let agents push
+
+With one more right, agents can push their branch and open a pull request. It comes from your app and not from you, so you can review
+and approve it.
+
+1. **Give the app the right**: turn on **Let agents push** before you connect GitHub. If it is connected already, click **Disconnect** in
+   the settings (⌘,) and connect it again. That creates a new app, so delete the old one on GitHub or choose another name.
+2. **Choose only the repositories** that agents should work in when you install it. The right counts in all of those.
+3. **Protect your main branch**, because GitHub has no right for pushing only: this one also allows merging, changing any branch, and
+   making tags and releases. In the settings of each repository, under Rules, Rulesets, add a branch ruleset for the default branch
+   with **Restrict updates**, and yourself (“Repository admin”) on the bypass list. If a tag starts something, such as a release, add a
+   tag ruleset with **Restrict creations** as well. For private repositories, rulesets need a paid plan of GitHub.
+
+You can also keep the app and change it on GitHub. There are two pages for that, which look alike. **Open the app on GitHub** in the
+settings leads to the first: under **Permissions & events**, Repository permissions, set **Contents** to “Read and write”, and click
+**Save changes** at the bottom. The second is the app under [your installed apps](https://github.com/settings/installations), where you
+accept the change. It only counts then.
+
+Then tell an agent to open a pull request. Those that Sidestack starts know how, and others can read it in `sidestack --help`:
+
+    sidestack pr create "Add a login" "Keeps the session in a file, so that ..."
+    sidestack pr push      # adds later commits to it
+
+The command keeps to limits that GitHub doesn't have. It only pushes the branch that is checked out, never the main branch or tags, and
+overwrites nothing. It refuses
+
+- commits that are on your main branch here but not on GitHub, because the pull request would publish them, too: push them first
+- commits with a key or token, also when a later one takes it out
+- a branch that GitHub has already without a pull request, as it may be somebody else's
+- changes to workflows in `.github/workflows`: GitHub wants yet another right for those
+
+**These limits are not a wall.** An agent runs with your account on this computer. One that wants to could read the login, use it without
+the command, and change what the app may change. The rulesets still stop it when it acts as the app, but not when it uses your own
+login, if you are on the bypass list. To take the right back, set **Contents** to “Read-only” again. That counts at once.
+
+### Disconnect, and when something is wrong
+
+**Disconnect** in the settings (⌘,) deletes the login on this computer. The app stays on GitHub until you delete it there: **Open the app
+on GitHub** leads to it, and the button for deleting is under Advanced.
+
+- **GitHub wants you to sign in again**: click **Sign in**. This happens when you haven't looked at a pull request for six months, or
+  have revoked the app's access.
+- **GitHub shows “404” when you sign in**: the app was deleted. Disconnect, then connect again to create a new one.
+- **An agent may not push**: the command says whether the app lacks the right, or you have yet to accept it. See
+  [Let agents push](#let-agents-push).
+- **The port can't be opened**: GitHub leads your browser back to a port on this computer that the app remembers, and another program is
+  using it. Close that program, or disconnect and connect again.
+- **The changes are missing**: GitHub doesn't send very large ones. They are on its page.
+
 ## Security
 
 The Security tab (⇧⌘S) lists keys and tokens that are where they don't belong:
@@ -289,6 +391,7 @@ some.
 Sidestack keeps the title and folder of each session, and when it was worked in and may have made commits, in
 `~/Library/Application Support/sidestack` (`~/.local/share/sidestack` on Linux), because agents delete old sessions. It keeps
 nothing that was said in them: that is read from the agent's own files when you open a session, and is gone when they are.
+Your login for GitHub is in that folder, too, if you have [connected](#connect-github) it. Pull requests aren't stored.
 
 ## More
 

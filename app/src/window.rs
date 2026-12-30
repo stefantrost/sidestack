@@ -8,7 +8,7 @@ use sidestack_core::Facts;
 use crate::split::Side;
 use crate::state::{App, Tab};
 use crate::view::{WIDTH, page_key, paragraph, viewport};
-use crate::{commit, ideas, new_project, sidebar, tabs, terminal_view, top_bar, welcome};
+use crate::{commit, ideas, new_project, pulls, sidebar, tabs, terminal_view, top_bar, welcome};
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = Kit::neutral(cx.system_dark());
@@ -58,12 +58,14 @@ fn no_project(s: &App, k: &Kit) -> El {
     paragraph(note, k.c.text_muted, k).key("note")
 }
 
-/// The tab that is chosen for a project, or one of its commits. `top` is what stays above it.
+/// The tab that is chosen for a project, or one of its commits or pull requests. `top` is what stays above it.
 fn project_page(s: &App, facts: &Facts, top: El, k: &Kit) -> El {
     let tab = s.shown_tab(facts);
     if let Some(opened) = s.commit.as_ref().filter(|_| s.shows_commit()) {
-        let page = commit::page(s, top, opened, k);
-        return if s.split_is_open() { beside_terminal(s, page, k) } else { page };
+        return with_terminal(s, commit::page(s, top, opened, k), k);
+    }
+    if let Some(opened) = s.shown_pull() {
+        return with_terminal(s, pulls::page::view(s, top, opened, k), k);
     }
 
     // Only an error is above a tab.
@@ -75,7 +77,11 @@ fn project_page(s: &App, facts: &Facts, top: El, k: &Kit) -> El {
     let content = fitted(tabs::content(s, facts, &tab, k).w_full(), &tab).padding(24.0);
     let content = k.scroll_bar(viewport(page_key(s, facts, &tab)).child(content));
     let content = col().key("tab").w_full().grow(1.0).min_h(0.0).child(content);
-    let page = col().w_full().h_full().children(top).child(content);
+    with_terminal(s, col().w_full().h_full().children(top).child(content), k)
+}
+
+/// `page`, with the terminal beside it when that is open.
+fn with_terminal(s: &App, page: El, k: &Kit) -> El {
     if s.split_is_open() { beside_terminal(s, page, k) } else { page }
 }
 

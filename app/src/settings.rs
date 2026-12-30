@@ -41,6 +41,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             .child(general(s, &k))
             .children(s.checking.is_on().map(|on| commits(s, on, &k)))
             .child(security(config, &k))
+            .child(github(s, &k))
             .child(readmes(s, config, &k, &mut layer))
             .child(folders(s, config, &k)),
         None => body.child(note("The settings can't be read.", &k)),
@@ -171,6 +172,30 @@ fn security(config: &Config, k: &Kit) -> El {
             config.package_folders,
         ))
         .child(note(licenses, k))
+}
+
+/// The connection, with the way to end it. It begins in the PRs tab.
+fn github(s: &App, k: &Kit) -> El {
+    let section = section("GitHub", k);
+    let problem = s.github.problem.as_ref().map(|problem| note(problem, k).color(k.c.danger.fg));
+    let Some(connection) = &s.github.connection else {
+        let about = "Not connected. The PRs tab of a project on GitHub does that, to show its pull requests.";
+        return section.child(note(about, k)).children(problem);
+    };
+    let who = connection.user.as_ref().map_or("Signed out".into(), |user| format!("Connected as {user}"));
+    let settings = connection.settings.clone();
+    let open = Button::new("Open the app on GitHub").variant(ButtonVariant::Outline);
+    let open = open.on_press(move |s: &mut App| s.browse_to(settings.clone())).build(k).key("github-app");
+    let about = format!(
+        "Sidestack reads pull requests with your app {}. Disconnecting deletes your login on this computer. The app itself stays \
+         on GitHub until you delete it there, on its page under Advanced.",
+        connection.app
+    );
+    section
+        .child(line(&who, button("Disconnect", App::disconnect_github, k).key("disconnect-github"), k))
+        .child(note(&about, k))
+        .children(problem)
+        .child(row().child(open))
 }
 
 pub fn readmes(s: &App, config: &Config, k: &Kit, layer: &mut Vec<El>) -> El {
