@@ -5,8 +5,9 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::graphql::{self, Answer};
-use super::http::{self, Reply, agent, refusal};
+use super::bot::Need;
+use super::graphql::Answer;
+use super::http::{Reply, agent, refusal};
 use super::pulls::{Decision, State};
 use super::{GitHub, Repository, Site};
 
@@ -242,10 +243,9 @@ impl GitHub<'_> {
 
     /// Merges what the user has approved, in the name of the app.
     pub fn merge_approved(&self, at: &Repository, number: u64) -> Result<Merged> {
-        let bot = self.bot(at)?;
+        let bot = self.bot(at, Need::Push)?;
         let user = self.user()?;
-        let variables = variables(at, number, &user);
-        let answer = http::json(bot.ask(|token| graphql::send(self.site, token, QUERY, &variables))?)?;
+        let answer = bot.graphql(QUERY, &variables(at, number, &user))?;
         let rules = found(answer)?;
         may_be_merged(&rules.pull, number, &user)?;
         let page = page(self.site, at, number);

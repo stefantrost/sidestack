@@ -17,8 +17,7 @@ pub fn view(s: &App, k: &Kit) -> Option<El> {
 
 fn item(s: &App, tree: &Worktree, k: &Kit) -> El {
     let agent = s.agent_at(tree);
-    let title = tree.about.as_ref().or(tree.branch.as_ref()).unwrap_or(&tree.name);
-    let title = text(title.clone()).font(k.ty.body).color(k.c.text_base).wrap();
+    let title = text(describe::name_of_worktree(tree)).font(k.ty.body).color(k.c.text_base).wrap();
     let about = small(&describe::worktree(tree, agent, s.now), k);
     let words = col().grow(1.0).min_w(0.0).gap(2.0).child(title).child(about);
     let line = row().w_full().items_center().gap(10.0).px(6.0).py(4.0).key(format!("branch-{}", tree.name));
@@ -39,7 +38,10 @@ fn go_on(s: &App, tree: &Worktree, k: &Kit) -> El {
 
 fn remove(tree: &Worktree, k: &Kit) -> El {
     let name = tree.name.clone();
-    let help = "Delete the folder. Its branch stays, unless the main branch has all of it.";
+    let help = match tree.branch {
+        Some(_) => "Delete the folder. Its branch stays, unless the main branch has all of it.",
+        None => "Delete the folder.",
+    };
     icon_button(&BIN, help, move |s: &mut App| s.remove_worktree(&name), k)
         .key(format!("remove-{}", tree.name))
 }

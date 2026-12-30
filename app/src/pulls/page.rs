@@ -10,7 +10,7 @@ use sidestack_core::github::pulls::{Comment, Pull, Thread};
 use sidestack_core::github::writing::Place;
 use sidestack_core::text::opening;
 
-use super::{merging, writing};
+use super::{merging, reviewing, writing};
 use crate::changes;
 use crate::state::{App, Draft, OpenedPull, PULL_PAGE, pull_key};
 use crate::view::{WIDTH, document, paragraph, problem, reading, section, small, viewport};
@@ -45,7 +45,7 @@ fn about(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
     let standing = Some(words::standing(&opened.about)).filter(|words| !words.is_empty());
     let about = [Some(words::about(&opened.about, s.now)), standing].into_iter().flatten();
     let title = col().w_full().gap(4.0).child(title).children(about.map(|line| small(&line, k)));
-    let title = title.children(merging::notes(opened, k));
+    let title = title.children(reviewing::note(s, k)).children(merging::notes(opened, k));
     let body = pull.filter(|pull| !opened.shows_talk && !pull.body.is_empty());
     // All of it is with the comments.
     let body = body.map(|pull| document(opening(&pull.body), "", k).key("message"));
@@ -86,7 +86,8 @@ fn switch(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
     let page = opened.about.url.clone();
     let open = Button::new("Open on GitHub").variant(ButtonVariant::Outline).control_size(ControlSize::Small);
     let open = open.on_press(move |s: &mut App| s.browse_to(page.clone())).build(k).key("open-pull");
-    let buttons = row().items_center().gap(8.0).child(open).children(merging::buttons(opened, k));
+    let buttons = row().items_center().gap(8.0).child(open).children(reviewing::button(s, opened, k));
+    let buttons = buttons.children(merging::buttons(opened, k));
     row().w_full().flex_wrap().items_center().justify_between().gap(12.0).child(bar).child(buttons)
 }
 

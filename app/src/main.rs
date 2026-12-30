@@ -127,6 +127,10 @@ fn main() {
 }
 
 #[cfg(all(test, unix))]
+#[path = "../../crates/core/tests/hub/mod.rs"]
+mod hub;
+
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -2462,6 +2466,7 @@ mod tests {
             touch(window, 0.0, GesturePhase::Ended);
             window.settle();
         }
+        assert!(window.shows("1 open thread"), "the list says which file has it");
         let code = (800.0, 500.0);
         let (start, first) = (bar(&window), first_row(&window));
         assert!(
@@ -2745,6 +2750,101 @@ mod tests {
         window.click("merge-pull");
         window.wait("that it is merged", |w| w.shows("merged · approved"));
         assert!(window.rt.find("ask-to-merge").is_none() && window.rt.find("error").is_none());
+    }
+
+    #[test]
+    fn an_agent_reviews_a_pull_request_while_its_page_stays() {
+        let hub = crate::hub::World::new();
+        hub.sign_in();
+        hub.git(&["switch", "-qc", "work"]);
+        hub.commit("Work", "two");
+        hub.make_pull();
+        hub.git(&["switch", "-q", "main"]);
+        let mut pull = pull_with(&[]);
+        // For the question how it can be merged, too.
+        pull["mergeable"] = json!("MERGEABLE");
+        pull["status"] = json!("CLEAN");
+        let github = hub.github.clone();
+        let show = |pull: &Value| {
+            let page = json!({"merge": true, "squash": true, "pull": pull, "pulls": {"totalCount": 1, "nodes": [pull]}});
+            github.lock().unwrap().page = Some((page, PATCH.into()));
+        };
+        show(&pull);
+        // An agent is there while the data folder has a file `agent`, which says what it does and where.
+        let agents = |sidestack: &Sidestack| {
+            let Ok(note) = fs::read_to_string(sidestack.data().join("agent")) else { return Ok(Vec::new()) };
+            let (state, cwd) = note.split_once(' ').unwrap();
+            let state = if state == "works" { State::Working } else { State::Asked };
+            let (project, tty) = ("code/app".into(), "ttys007".into());
+            let since = Some(jiff::Timestamp::now());
+            Ok(vec![Agent { project, tool: Tool::Omp, state, since, cwd: cwd.into(), pid: 7, tty }])
+        };
+        let crate::hub::World { dir: home, sidestack, .. } = hub;
+        let env = Env { system_dark: true, scale: 2.0 };
+        let state = App::new(Ok(sidestack), Outside { agents, ..RECORD });
+        let mut window = Window { home, rt: app(state).headless_runtime((1040.0, 680.0), env) };
+        window.until("the first scan", |s| s.projects.is_some());
+        window.click("code/app");
+        window.pick("pulls");
+        window.wait("the list", |w| w.rt.find("pull-12").is_some());
+        window.click("pull-12");
+        window.wait("the button", |w| w.shows("Agent review"));
+
+        // It starts one, however often it is clicked.
+        window.click("agent-review");
+        window.click("agent-review");
+        assert!(window.shows("Starting…"));
+        window.wait("the agent", |w| !w.opened().is_empty());
+        window.until("the scan", |s| !s.worktrees().is_empty());
+        let opened = window.opened();
+        let (_, folder, command) = &opened[0];
+        assert_eq!((opened.len(), &**folder), (1, "code/app/.worktrees/review-12"));
+        let (command, rules) = (command.clone().unwrap(), window.home.path().canonicalize().unwrap());
+        let rules = rules.join("data/review-rules.md");
+        assert!(command.starts_with("omp 'Review pull request #12. "), "{command}");
+        assert!(command.ends_with(&format!("--append-system-prompt '{}'", rules.display())), "{command}");
+        assert!(fs::read_to_string(rules).unwrap().starts_with("# How to review a pull request"));
+        assert!(window.rt.state.tab == Tab::Pulls && window.shows("Starting…"), "the page stays");
+
+        let agent = window.home.path().join("data/agent");
+        let does = |window: &mut Window, what: &str| {
+            let folder = window.home.path().canonicalize().unwrap().join("code/app/.worktrees/review-12");
+            fs::write(&agent, format!("{what} {}", folder.display())).unwrap();
+            window.rt.state.scan();
+        };
+        does(&mut window, "works");
+        window.wait("the agent", |w| w.shows("Code review: omp is working."));
+        let went = window.click_and_open("agent-review");
+        assert_eq!(went, ("code/app/.worktrees/review-12".into(), Some("go to".into())));
+        window.click("tab-plan");
+        window.settle();
+        assert!(window.shows("Review of pull request #12"));
+        window.pick("pulls");
+        window.settle();
+        window.click("pull-12");
+        window.wait("the button", |w| w.shows("Go to omp"));
+        window.settle();
+
+        // Once it is done, what it has written is there.
+        pull["threads"] =
+            json!({"totalCount": 1, "nodes": [talk("one", 1, false, &["**Bug:** It is lost"])]});
+        show(&pull);
+        assert!(!window.shows("It is lost"));
+        does(&mut window, "asks");
+        window.wait("what it found", |w| w.shows("It is lost"));
+        assert!(window.shows("Code review: omp is waiting for you.") && window.shows("Agent review"));
+
+        // Another one can't look at what is closed, and none at a stranger's code.
+        github.lock().unwrap().known["state"] = json!("closed");
+        window.click("agent-review");
+        window.wait("the refusal", |w| w.shows("Can't start the review of #12: #12 isn't open anymore"));
+        assert!(window.shows("Agent review"));
+        pull["is_from_fork"] = json!(true);
+        show(&pull);
+        window.rt.state.refresh();
+        window.until("the fork", |s| s.shown_pull().is_some_and(|opened| opened.about.is_from_fork));
+        window.click("agent-review");
+        assert!(!window.shows("Starting…") && window.opened().len() == 2);
     }
 
     #[test]

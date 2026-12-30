@@ -15,7 +15,7 @@ use sidestack_core::todo::Ticket;
 use sidestack_core::{Agent, Facts, Sidestack, agents};
 
 use super::page::Answer;
-use super::{App, Tab};
+use super::{App, Review, Tab};
 use crate::outside::Outside;
 
 /// How often to look for agents that came or went while the window is shown. That lists every process
@@ -197,7 +197,12 @@ impl App {
             Ok(mut agents) => {
                 agents::settle(&mut agents, self.projects.as_deref().unwrap_or_default());
                 let changed = agents != self.agents;
+                let was_reviewed = self.review() != Review::None;
                 self.agents = agents;
+                if was_reviewed && self.review() == Review::None {
+                    // By now it has written what it found.
+                    self.read_pulls_again();
+                }
                 changed
             }
             Err(e) => {

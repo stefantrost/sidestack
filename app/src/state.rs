@@ -11,6 +11,7 @@ mod page;
 mod projects;
 mod pulls;
 mod reminders;
+mod reviewing;
 mod river;
 mod security;
 mod tabs;
@@ -59,6 +60,7 @@ pub use news::News;
 pub use page::{Details, InsightsPage, can_follow};
 pub use projects::{Naming, NewProject};
 pub use pulls::{GitHub, OpenedPull, PULL_PAGE, PullsPage, has_pulls, pull_key};
+pub use reviewing::Review;
 pub use river::{RiverPage, Room, Zoom};
 pub use security::SecurityPage;
 pub use tabs::Tab;
@@ -93,7 +95,7 @@ pub struct App {
     pub ideas_shown: bool,
     pub ideas: Vec<Ticket>,
     pub planning: Planning,
-    /// Tickets whose agents aren't seen yet.
+    /// Tickets and reviews whose agents aren't seen yet.
     starting: Starting,
     /// The tab chosen for that project; see [`App::shown_tab`].
     pub tab: Tab,

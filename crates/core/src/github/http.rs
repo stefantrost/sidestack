@@ -42,7 +42,7 @@ pub fn refusal(mut reply: Reply) -> Error {
         errors: Vec<Value>,
     }
     let why = reply.body_mut().read_json::<Said>().map(|said| {
-        let details = said.errors.iter().filter_map(|error| error["message"].as_str());
+        let details = said.errors.iter().filter_map(|error| error["message"].as_str().or(error.as_str()));
         let all: Vec<&str> = [&*said.message].into_iter().chain(details).collect();
         format!(": {}", text::clean(&all.join(", ")))
     });

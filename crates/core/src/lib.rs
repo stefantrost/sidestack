@@ -25,11 +25,13 @@ pub mod llm;
 pub mod map;
 mod markdown;
 mod parallel;
+mod patch;
 pub mod programs;
 pub mod project;
 mod readme;
 pub mod reminder;
 pub mod review;
+pub mod reviewing;
 pub mod river;
 pub mod scope;
 pub mod security;
@@ -68,6 +70,7 @@ use insights::{Insights, Single};
 use map::Map;
 pub use project::{Places, Project};
 use review::Review;
+use reviewing::{Ready, Written};
 use security::download::Sources;
 use security::packages::{self, Ecosystem, Packages, Use};
 use security::requests::{self, Requests};
@@ -188,9 +191,18 @@ impl Sidestack {
 
     /// The file with the instructions for agents that do tickets. It always holds those of this version.
     pub fn ticket_rules(&self) -> Result<PathBuf> {
-        let file = self.data.join("ticket-rules.md");
-        if fs::read(&file).ok().as_deref() != Some(todo::RULES.as_bytes()) {
-            store::replace(&file, todo::RULES)?;
+        self.rules("ticket-rules.md", todo::RULES)
+    }
+
+    /// The same for agents that review a pull request.
+    pub fn review_rules(&self) -> Result<PathBuf> {
+        self.rules("review-rules.md", reviewing::RULES)
+    }
+
+    fn rules(&self, name: &str, text: &str) -> Result<PathBuf> {
+        let file = self.data.join(name);
+        if fs::read(&file).ok().as_deref() != Some(text.as_bytes()) {
+            store::replace(&file, text)?;
         }
         Ok(file)
     }
@@ -439,6 +451,22 @@ impl Sidestack {
     /// the proposal unless there is one.
     pub fn send(&self, facts: &Facts, proposal: Option<Proposal>) -> Result<Sent> {
         sending::send(&self.github(), facts, proposal, &secrets::revoked(&self.data)?)
+    }
+
+    /// Gets the code of a pull request into a folder of its own, for an agent to review it.
+    pub fn prepare_review(&self, facts: &Facts, number: u64) -> Result<Ready> {
+        reviewing::prepare(&self.github(), facts, number)
+    }
+
+    /// A pull request as an agent may read it, without its changes.
+    pub fn pull_for_agent(&self, facts: &Facts, number: u64) -> Result<Pull> {
+        reviewing::read(&self.github(), facts, number)
+    }
+
+    /// Writes what an agent has found into a pull request, in the name of the user's app. `findings` is JSON, and `facts`
+    /// are about the folder with the code that the agent has looked at.
+    pub fn write_findings(&self, facts: &Facts, number: u64, findings: &str) -> Result<Written> {
+        reviewing::write(&self.github(), facts, number, findings)
     }
 
     /// Has the LLM write a README for a project without one.

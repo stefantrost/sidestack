@@ -1,8 +1,9 @@
 //! The changes of a commit or pull request. When there is room, a list of their files is beside them.
 
 use rune::{Cursor, El, GrowthSpec, KeyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
-use rune_kit::Kit;
 use rune_kit::diff::{DiffView, FileDiff, FileStatus};
+use rune_kit::{Badge, BadgeVariant, Kit};
+use sidestack_core::describe::count as counted;
 use sidestack_core::describe::insights::split;
 
 use crate::state::App;
@@ -53,7 +54,7 @@ fn list(s: &App, changes: String, k: &Kit) -> El {
         k.text_size(LINE),
         |_: &App, at| file_key(at).into(),
         move |s: &App, at| match s.diff.files().get(at) {
-            Some(file) => line(file, at, s.marked_file() == at, &changes, &kit),
+            Some(file) => line(s, file, at, &changes, &kit),
             None => row(),
         },
     );
@@ -67,7 +68,13 @@ fn list(s: &App, changes: String, k: &Kit) -> El {
 }
 
 /// `changes` is the key of what a click scrolls.
-fn line(file: &FileDiff, at: usize, is_marked: bool, changes: &str, k: &Kit) -> El {
+fn line(s: &App, file: &FileDiff, at: usize, changes: &str, k: &Kit) -> El {
+    let threads = s.open_threads_in(file.path());
+    let badge = (threads > 0).then(|| {
+        let label = counted(threads, "open thread");
+        let badge = Badge::new(threads.to_string()).variant(BadgeVariant::Accent).a11y_label(label);
+        badge.build(k).shrink_by(0.0)
+    });
     let (folder, name) = split(file.path());
     let name = text(name.to_owned()).font(k.ty.small).color(k.c.text_base).truncate();
     // The end of a path says more than its beginning.
@@ -80,6 +87,7 @@ fn line(file: &FileDiff, at: usize, is_marked: bool, changes: &str, k: &Kit) -> 
     };
     let changes = changes.to_owned();
     let line = row().w_full().h(k.text_size(LINE)).px(8.0).items_center().gap(6.0).radius(k.radius.sm);
+    let is_marked = s.marked_file() == at;
     let line = if is_marked { line.fill(k.c.pressed) } else { line.hover_fill(k.c.hover) };
     line.cursor(Cursor::Pointer)
         .role("link")
@@ -87,6 +95,7 @@ fn line(file: &FileDiff, at: usize, is_marked: bool, changes: &str, k: &Kit) -> 
         .help(about(file, added, removed))
         .on_press(move |s: &mut App, tx: &mut Tx| s.choose_file(at, &changes, tx))
         .child(words)
+        .children(badge)
         .children(count("+", added, k.c.success.fg))
         .children(count("−", removed, k.c.danger.fg))
 }

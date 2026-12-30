@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail, ensure};
 use crate::describe::{count, security as words};
 use crate::facts::Facts;
 use crate::git::{self, Outgoing};
-use crate::github::{Bot, GitHub, Opened, Repository};
+use crate::github::{Bot, GitHub, Need, Opened, Repository};
 use crate::security::secrets;
 
 /// Places of a secret that are named.
@@ -47,7 +47,7 @@ pub(crate) fn send(
     let at = Repository::of(facts).context("this project has no repository on GitHub")?;
     let branch = facts.git.as_ref().and_then(|git| git.branch.clone()).context("no branch is checked out")?;
     let dir = &facts.project.path;
-    let bot = github.bot(&at)?;
+    let bot = github.bot(&at, Need::Push)?;
     let main = bot.main_branch()?;
     ensure!(branch != main, "{main} is the user's to push. Put your commits on a branch of their own");
     let open = bot.pull_of(&branch)?;

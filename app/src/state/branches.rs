@@ -9,14 +9,19 @@ use sidestack_core::todo::{self, Ticket};
 use sidestack_core::tools::Tool;
 use sidestack_core::worktrees::Worktree;
 
+use super::reviewing::Asked;
 use super::{App, News};
 
 /// How long it can take until an agent that was started is seen.
 const SOON: Duration = Duration::from_secs(60);
 
-/// Tickets that an agent was just started for, by the project's key and their title.
+/// What an agent was just started for.
 #[derive(Default)]
-pub struct Starting(Vec<(String, String, Instant)>);
+pub struct Starting {
+    /// By the project's key and their title.
+    tickets: Vec<(String, String, Instant)>,
+    pub(super) reviews: Vec<Asked>,
+}
 
 impl App {
     /// Whether the project shown can have such folders: git makes them from a commit.
@@ -45,7 +50,7 @@ impl App {
 
     /// Whether an agent is at this ticket, in a folder of its own.
     pub fn is_under_way(&self, ticket: &Ticket) -> bool {
-        let is_starting = self.starting.0.iter().any(|(project, title, since)| {
+        let is_starting = self.starting.tickets.iter().any(|(project, title, since)| {
             Some(project) == self.selected.as_ref() && *title == ticket.title && since.elapsed() < SOON
         });
         is_starting || self.worktree_for(ticket).is_some_and(|tree| self.agent_at(tree).is_some())
@@ -54,7 +59,7 @@ impl App {
     /// Has an agent do a ticket on a branch of its own.
     pub(super) fn start_ticket_on_branch(&mut self, ticket: &Ticket, tool: Tool) {
         let Some(project) = self.selected.clone() else { return };
-        self.starting.0.push((project, ticket.title.clone(), Instant::now()));
+        self.starting.tickets.push((project, ticket.title.clone(), Instant::now()));
         let message = todo::message(ticket);
         let command = move |rules: &Path| tool.command_with(&message, rules);
         self.open_on_branch(Some(ticket.title.clone()), command);
@@ -82,7 +87,7 @@ impl App {
 
     /// Lets a ticket be started again whose agent didn't start.
     pub(super) fn forget_starting(&mut self) {
-        self.starting.0.clear();
+        self.starting.tickets.clear();
     }
 
     /// Goes on in such a folder: with the agent that is open there, its last session, or a shell.

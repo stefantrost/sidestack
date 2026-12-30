@@ -14,8 +14,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use ureq::RequestBuilder;
 
+use super::graphql::{self, Answer};
 use super::http::{self, Reply, agent, refusal};
 use super::login::App;
+use super::pulls::Side;
 use super::{GitHub, Repository, Site};
 
 const JSON: &str = "application/vnd.github+json";
@@ -23,7 +25,7 @@ const JSON: &str = "application/vnd.github+json";
 /// It at work in a repository. Can't be printed, because of its token.
 pub(crate) struct Bot<'a> {
     site: &'a Site,
-    at: &'a Repository,
+    pub(super) at: &'a Repository,
     token: String,
     /// How GitHub shows it.
     pub name: String,
@@ -35,6 +37,48 @@ pub(crate) struct Opened {
     pub number: u64,
     #[serde(rename = "html_url")]
     pub url: String,
+}
+
+/// What is known about a pull request without much asking.
+#[derive(Debug)]
+pub(crate) struct Known {
+    state: String,
+    /// Its last commit.
+    pub head: String,
+    /// The branch that it is for.
+    pub base: String,
+    is_from_fork: bool,
+}
+
+impl Known {
+    pub fn is_open(&self) -> bool {
+        self.state == "open"
+    }
+
+    /// Whether its code is by somebody who can't write in the repository.
+    pub fn is_from_fork(&self) -> bool {
+        self.is_from_fork
+    }
+}
+
+/// Something about lines of the changes.
+#[derive(Debug)]
+pub(crate) struct Remark<'a> {
+    pub path: &'a str,
+    pub side: Side,
+    /// The first line, when there are several.
+    pub from: Option<u32>,
+    pub line: u32,
+    pub body: &'a str,
+}
+
+/// What the app is to do somewhere. It gets no more rights than that takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Need {
+    /// Write on pull requests, and read code.
+    Comment,
+    /// Push, too, and open and merge pull requests.
+    Push,
 }
 
 /// What the user can do in a repository through the app.
@@ -67,8 +111,8 @@ impl Permissions {
 }
 
 impl GitHub<'_> {
-    /// The app in this repository, with the rights to push, and to open and merge pull requests.
-    pub fn bot<'a>(&'a self, at: &'a Repository) -> Result<Bot<'a>> {
+    /// The app in this repository, with the rights for what it is to do.
+    pub fn bot<'a>(&'a self, at: &'a Repository, need: Need) -> Result<Bot<'a>> {
         let login = self
             .login()?
             .context("GitHub isn't connected. The user can do that in the PRs tab of the app")?;
@@ -83,7 +127,7 @@ impl GitHub<'_> {
                 self.installation_page(&app)
             )
         })?;
-        if !place.permissions.can_push() {
+        if need == Need::Push && !place.permissions.can_push() {
             bail!(
                 "the app {} may not push to {}/{}. {}",
                 app.slug,
@@ -92,18 +136,19 @@ impl GitHub<'_> {
                 self.way(&app, &place, &pass)?
             );
         }
-        let token = self.bot_token(at, &place, &pass)?;
+        let token = self.bot_token(at, &place, &pass, need)?;
         Ok(Bot { site: self.site, at, token, name: format!("{}[bot]", app.slug) })
     }
 
     /// Works for an hour, in this repository only, and for no more than what is needed.
-    fn bot_token(&self, at: &Repository, place: &Installation, pass: &str) -> Result<String> {
+    fn bot_token(&self, at: &Repository, place: &Installation, pass: &str, need: Need) -> Result<String> {
         #[derive(Deserialize)]
         struct Answer {
             token: String,
         }
         let page = format!("{}/app/installations/{}/access_tokens", self.site.api, place.id);
-        let rights = json!({"contents": "write", "pull_requests": "write"});
+        let contents = if need == Need::Push { "write" } else { "read" };
+        let rights = json!({"contents": contents, "pull_requests": "write"});
         let request = agent().post(page).header("Accept", JSON).header("Authorization", bearer(pass));
         let reply = request.send_json(json!({"repositories": [at.name], "permissions": rights}))?;
         let Answer { token } = http::json(reply)?;
@@ -195,6 +240,10 @@ impl Bot<'_> {
         send(&self.token)
     }
 
+    pub fn graphql(&self, query: &str, variables: &Value) -> Result<Answer> {
+        http::json(self.ask(|token| graphql::send(self.site, token, query, variables))?)
+    }
+
     /// `None` when there is no such thing.
     fn get<T: DeserializeOwned>(&self, path: &str) -> Result<Option<T>> {
         let reply = self.signed(agent().get(self.page(path))).call()?;
@@ -231,6 +280,42 @@ impl Bot<'_> {
         http::json(reply)
     }
 
+    pub fn pull(&self, number: u64) -> Result<Known> {
+        let found: Option<Value> = self.get(&format!("/pulls/{number}"))?;
+        let found = found.with_context(|| format!("there is no pull request #{number}"))?;
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let (head, base) = (&found["head"], &found["base"]);
+        Ok(Known {
+            state: text(&found["state"]),
+            head: text(&head["sha"]),
+            base: text(&base["ref"]),
+            // There is none when the other one was deleted.
+            is_from_fork: head["repo"]["full_name"] != base["repo"]["full_name"],
+        })
+    }
+
+    /// The last commit that a branch and `commit` have in common. GitHub counts the changes of a pull request from there.
+    pub fn shared(&self, branch: &str, commit: &str) -> Result<String> {
+        // The first page has all files that differ.
+        let page = format!("/compare/{}...{commit}?per_page=1&page=2", encoded(branch));
+        let found: Option<Value> = self.get(&page)?;
+        let shared = found.as_ref().and_then(|found| found["merge_base_commit"]["sha"].as_str());
+        Ok(shared.with_context(|| format!("GitHub doesn't know the commit {commit}"))?.to_owned())
+    }
+
+    /// Writes remarks and a summary on a pull request, in one review that neither approves nor asks for changes. Returns its
+    /// address.
+    pub fn review(&self, number: u64, commit: &str, summary: &str, remarks: &[Remark]) -> Result<String> {
+        let review = json!({
+            "commit_id": commit, "event": "COMMENT", "body": summary,
+            "comments": remarks.iter().map(Remark::request).collect::<Vec<_>>(),
+        });
+        let reply =
+            self.signed(agent().post(self.page(&format!("/pulls/{number}/reviews")))).send_json(review)?;
+        let made: Value = http::json(reply)?;
+        Ok(made["html_url"].as_str().unwrap_or_default().to_owned())
+    }
+
     /// Where git finds the repository.
     pub fn address(&self) -> String {
         format!("{}/{}/{}.git", self.site.web, self.at.owner, self.at.name)
@@ -239,6 +324,19 @@ impl Bot<'_> {
     /// The header that lets git in there.
     pub fn login(&self) -> String {
         format!("Authorization: Basic {}", BASE64_STANDARD.encode(format!("x-access-token:{}", self.token)))
+    }
+}
+
+impl Remark<'_> {
+    fn request(&self) -> Value {
+        let mut request = json!({
+            "path": self.path, "side": self.side.name(), "line": self.line, "body": self.body,
+        });
+        // Refused for a single line.
+        if let Some(from) = self.from {
+            (request["start_side"], request["start_line"]) = (self.side.name().into(), from.into());
+        }
+        request
     }
 }
 

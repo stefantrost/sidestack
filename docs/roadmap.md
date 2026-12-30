@@ -56,6 +56,9 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Since 2026-12-30, the user can approve and merge there, and agents merge what the user has approved, with `sidestack pr merge`
   (decision 79). The first real one was #2: its approval and merge are two seconds apart, so it was one click. So GitHub counts an
   approval that comes through the app, and `reviewDecision` knows about rulesets. No agent has merged anything yet.
+- Since 2026-12-30, a button on a pull request has a fresh agent review it (decision 81). Two agents have tried the instructions with a
+  stand-in for GitHub, on the code of #3 and on that of the button itself. Each needed three minutes and had five findings, all of them
+  true. Those about the button are fixed, those about #3 are a ticket. Look at the first real one on GitHub.
 - Since 2026-12-29, agents can push their branch and open a pull request with `sidestack pr` (decision 75). The first
   one is #1 of this project, for the PRs tab itself.
 - Since 2026-12-29, several agents can work on a project at once, each in a worktree in `.worktrees`, and end with a pull request
@@ -649,7 +652,8 @@ After this, the user reviews pull requests in Sidestack, and agents work on what
 - [x] Agents push their branch and open a pull request, in the name of the app: `sidestack pr create` and `sidestack pr push`
 - [x] Comments, answers and resolved threads in the user's name
 - [x] The user approves and merges with a click, and agents merge what the user has approved: `sidestack pr merge`
-- [ ] Agents read the open threads and answer them, in the name of the app
+- [x] A fresh agent reviews a pull request after a click, and writes its findings at their lines: `sidestack pr show` and `review`
+- [ ] Agents answer the threads, in the name of the app. They can read them already
 
 Done when: an agent has fixed something that the user or a coworker asked for in a comment, and answered there.
 
@@ -660,7 +664,9 @@ and `app/src/pulls/page.rs` draw the tab and a pull request, `app/src/state/pull
 changes themselves and the list of their files, also for commits. `crates/core/tests/github.rs` has the stand-in for GitHub and for
 the browser. Comments are sent by `crates/core/src/github/writing.rs`, kept until then by `app/src/state/writing.rs`, and written in
 `app/src/pulls/writing.rs`. Approving and merging has a `merging.rs` in the same three places: the one in the core also decides what an
-agent may merge, which `crates/core/tests/sending.rs` tests.
+agent may merge, which `crates/core/tests/sending.rs` tests. `crates/core/src/reviewing.rs` prepares a review and checks what comes of it,
+with the instructions in `review-rules.md` beside it. `app/src/state/reviewing.rs` starts it and knows how far it is. The stand-in for
+GitHub with a real repository is `crates/core/tests/hub/mod.rs`, which the tests of the window use, too.
 
 Found out (2026-12-29):
 

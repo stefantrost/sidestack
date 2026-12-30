@@ -64,8 +64,9 @@ A click on a commit shows what it changed. Unchanged lines are folded and open w
 the previous file, `j` and `k` to the next and the previous change. While the terminal is next to it, that gets all keys.
 **Open in nvim** opens a file as it is now, not as it was in the commit.
 
-When a commit or pull request changes several files, they are listed beside the changes, and a click leads to one. The list goes away
-while the terminal is shown below or beside the page, and in a narrow window, as the code needs the room then.
+When a commit or pull request changes several files, they are listed beside the changes, and a click leads to one. In a pull request, a
+number in color says how many open threads a file has. The list goes away while the terminal is shown below or beside the page, and in a
+narrow window, as the code needs the room then.
 
 ## Insights
 
@@ -242,6 +243,25 @@ and the list says which pull requests have one, but it is lost when you quit Sid
 If there is no **+**, your app isn't in this repository: a note above the changes leads to the page where you add it. To ask for changes
 formally, use **Open on GitHub**. If you have begun a review there, finish it first, as GitHub may refuse other comments until then.
 
+### Have an agent review it
+
+**Agent review** starts a new agent that knows nothing about how the code came about, which is the point: it looks at it with fresh eyes.
+It reads the pull request and the code around it, and writes what it finds into the pull request, each finding at its line, with a
+summary in **Conversation**. All of that is on GitHub, too, and comes from your app.
+
+You can stay on the page: it says what the agent is doing, and shows the findings once it is done. **Go to …** leads to it, for example
+when it needs your permission for something. A click later starts another new one, which looks at what is there by then and leaves out
+what was said already. Of pi and Hermes, Sidestack can't tell when they are done: press ⌘R to see what they have written.
+
+- **It only says what is wrong.** It changes no code and approves nothing. To have something fixed, tell the agent that wrote it, such as
+  “look at the comments on #12”: `sidestack pr show 12` prints them.
+- **Findings land where they belong.** The agent has to say what its line says, and Sidestack compares that before anything is written.
+- **It is the agent you used last in the project**, and uses up your limit there like any other session.
+- **Its folder** is `.worktrees/review-12` in the project. Keep nothing in there: the next review puts all files back. The bin in the Plan
+  tab deletes it.
+- **Not for forks.** Code from another repository could tell an agent what to do, so the button is off for those. For the same reason,
+  `sidestack pr show` leaves out comments by people who can't write in your repository.
+
 ### Approve and merge
 
 **Merge…** says what it is about to do and asks once more. Then it merges the pull request on GitHub, in your name. Where GitHub wants a
@@ -310,6 +330,7 @@ Then tell an agent to open a pull request. Those that Sidestack starts know how,
     sidestack pr create "Add a login" "Keeps the session in a file, so that ..."
     sidestack pr push      # adds later commits to it
     sidestack pr merge 12  # once you have approved it
+    sidestack pr show 12   # what it is for, and what was said about it
 
 The command keeps to limits that GitHub doesn't have. It only pushes the branch that is checked out, never the main branch or tags, and
 overwrites nothing. It merges only what you have [approved](#approve-and-merge), up to the last commit. It refuses to push

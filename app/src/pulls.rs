@@ -2,6 +2,7 @@
 
 mod merging;
 pub mod page;
+mod reviewing;
 mod writing;
 
 use rune::{El, col, row};
