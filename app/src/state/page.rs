@@ -88,6 +88,17 @@ impl App {
         }
     }
 
+    /// Stays on the tab that takes the place of the terminal's, also when another one comes before it later.
+    pub(super) fn replace_terminal_tab(&mut self) {
+        let Some(tab) = self.project().map(|facts| self.shown_tab(facts)) else { return };
+        // Coming from the terminal is how `show_tab` knows that open changes are to be shown again.
+        if true {
+            self.tab = tab;
+        }
+        // What ran there may have changed the code.
+        self.read_code();
+    }
+
     /// Opens a tab as it is at first.
     pub(super) fn open_tab(&mut self, tab: Tab) {
         (self.tab, self.details) = (tab, None);

@@ -290,8 +290,7 @@ impl App {
             self.programs.retain(|(session, _)| Some(session) != ended.as_ref());
             self.session = None;
             if self.tab == Tab::Terminal {
-                // Another tab takes its place, and what ran here may have changed the code.
-                self.read_code();
+                self.replace_terminal_tab();
             }
             self.find_agents();
         }

@@ -872,6 +872,13 @@ mod tests {
         window.click("tab-history");
         window.settle();
         assert!(window.shows("3 files, +205 −0"), "back from nvim, the commit is still open");
+        window.pick_and_open("edit");
+        // The end of what `cat` reads, which ends it.
+        assert!(window.rt.state.terminal_text("\u{4}"));
+        window.until("the end of nvim", |s| s.session().is_none());
+        window.click("tab-history");
+        window.settle();
+        assert!(window.shows("3 files, +205 −0"), "also when nvim has ended");
         window.click("back-from-commit");
         window.settle();
         assert!(window.rt.find("tab-history").is_some() && window.shows("Add logout"));
@@ -1275,6 +1282,30 @@ mod tests {
         fs::write(&code, "fn a() {}\nfn b() {}\n").unwrap();
         window.click("split-below");
         window.wait("the code above the split", |w| w.shows("2 lines of code"));
+    }
+
+    #[test]
+    fn an_empty_project_stays_on_its_plan_after_its_terminal_has_ended() {
+        // Ends once it gets a line.
+        let attach = |_: &str| ["/bin/sh", "-c", "read line"].map(String::from).to_vec();
+        let mut window = Window::open(REPLY, Outside { attach, ..RECORD });
+        fs::create_dir(window.home.path().join("Projects/personal/new")).unwrap();
+        window.rt.state.scan();
+        window.wait("the empty project", |w| w.rt.find("personal/new").is_some());
+        window.click("personal/new");
+        window.pick_and_open("open-terminal");
+        assert!(window.rt.state.terminal_text("\r"));
+        window.wait("the plan after the end", |w| w.rt.find("new-ticket").is_some());
+
+        // The first ticket is also the first file.
+        window.click("new-ticket");
+        window.write("one");
+        window.press(Key::Enter);
+        window.write("two");
+        window.rt.state.scan();
+        window.wait("the insights", |w| w.rt.find("tab-insights").is_some());
+        assert!(window.rt.find("new-ticket").is_some(), "the page stays while the user types");
+        assert_eq!(window.rt.state.planning.ticket.text, "two");
     }
 
     #[test]
