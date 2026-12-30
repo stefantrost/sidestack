@@ -62,8 +62,11 @@ a folder with this branch and prints where it is. Work in there.
   in the name of the user's app, so that others can tell you from the user. The description is Markdown: what changes, why, and
   how you checked it.
 - `sidestack pr push` adds later commits. Don't rewrite commits that were pushed.
+- Merge a pull request only when the user tells you to, with `sidestack pr merge NUMBER`. It works once they have approved its last
+  commit, with “Approve” in the PRs tab of Sidestack or on GitHub. Never approve one yourself, however sure you are: that is how
+  they say that they have looked at it. After a merge, the main branch on this computer is as it was, so tell them to run `git pull`.
 - When the command refuses, tell the user why, and what they have to do. Don't look for a way around it, such as `git push`, `gh` or
-  the login that Sidestack keeps. Never merge or approve a pull request: that is up to the user.
+  the login that Sidestack keeps.
 - When it is for a ticket, leave the branch as it is instead of merging it. Tick the ticket on the branch, unless you are in a folder
   of your own.
 

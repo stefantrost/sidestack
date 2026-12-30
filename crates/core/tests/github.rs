@@ -13,7 +13,8 @@ use std::thread;
 use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 use sidestack_core::describe::pulls as words;
-use sidestack_core::github::pulls::{Found, Side, Verdict};
+use sidestack_core::github::merging::{Approval, Obstacle, Wanted, Way};
+use sidestack_core::github::pulls::{Decision, Found, Side, Verdict};
 use sidestack_core::github::writing::{Lines, Place};
 use sidestack_core::github::{Repository, Site, Visit};
 use sidestack_core::{Config, Sidestack};
@@ -35,6 +36,9 @@ struct Answers {
     rights: Option<Value>,
     /// What was written, and where.
     written: Vec<(String, Value)>,
+    /// What it tells about merging, and why it merges nothing.
+    standing: Value,
+    objection: Option<String>,
 }
 
 struct World {
@@ -87,13 +91,20 @@ impl Answers {
             let why = json!({"message": "Validation Failed", "errors": errors});
             return ("422 Unprocessable Entity", why.to_string());
         }
-        if path.contains("/comments") || body.contains("mutation") {
+        if let Some(why) = self.objection.as_ref().filter(|_| path.ends_with("/merge")) {
+            return ("409 Conflict", json!({"message": why}).to_string());
+        }
+        let writes = ["/comments", "/reviews", "/merge"].iter().any(|part| path.contains(part));
+        if writes || body.contains("mutation") {
             self.written.push((path.to_owned(), serde_json::from_str(body).unwrap()));
             return ("201 Created", json!({"id": 5, "data": {}}).to_string());
         }
         match path {
             "/api/user" => ("200 OK", json!({"login": "zoe"}).to_string()),
             "/api/user/installations" => ("200 OK", json!({"total_count": self.installations}).to_string()),
+            "/api/graphql" if body.contains("mergeCommitAllowed") => {
+                ("200 OK", json!({"data": {"repository": self.standing}}).to_string())
+            }
             "/api/graphql" if body.contains("$number") => ("200 OK", self.pull.to_string()),
             "/api/graphql" => ("200 OK", self.list.to_string()),
             "/api/repos/zoe/app/pulls/12" => match &self.patch {
@@ -152,6 +163,8 @@ impl World {
             asked: Vec::new(),
             rights: None,
             written: Vec::new(),
+            standing: Value::Null,
+            objection: None,
         }));
         let answers = github.clone();
         thread::spawn(move || {
@@ -460,7 +473,68 @@ fn a_comment_goes_to_its_lines_its_thread_or_the_whole_pull_request() {
 }
 
 #[test]
-fn a_public_repository_without_the_app_can_only_be_read() {
+fn the_user_approves_and_merges_the_commit_that_they_saw() {
+    let world = World::new();
+    world.sign_in(Timestamp::now() + SignedDuration::from_hours(8));
+    let merging = |field: &str, value: Value, reviews: &[Value]| {
+        let mut pull = json!({
+            "url": "", "state": "OPEN", "base": "main", "commit": "c0ffee", "is_draft": false,
+            "mergeable": "UNKNOWN", "status": "CLEAN", "author": {"login": "zoe-agents", "kind": "Bot"},
+            "reviews": {"nodes": reviews},
+        });
+        pull[field] = value;
+        world.github.lock().unwrap().standing = json!({"merge": true, "squash": true, "pull": pull});
+        world.sidestack.merging(&at(), 12).unwrap()
+    };
+    let approved = |commit: &str| json!({"state": "APPROVED", "commit": {"oid": commit}});
+    let new = merging("author", Value::Null, &[]);
+    assert_eq!((new.way, new.obstacle, new.approval), (Way::Merge, None, Approval::Missing));
+    assert_eq!(merging("author", Value::Null, &[approved("c0ffee")]).approval, Approval::Given);
+    assert_eq!(merging("author", Value::Null, &[approved("older")]).approval, Approval::Outdated);
+    let own = merging("author", json!({"login": "zoe", "kind": "User"}), &[]);
+    assert_eq!(own.approval, Approval::Own);
+    let conflicts = merging("mergeable", json!("CONFLICTING"), &[]);
+    assert_eq!(conflicts.obstacle, Some(Obstacle::Conflicts));
+    let unchecked = merging("status", json!("UNSTABLE"), &[]);
+
+    let required = Some(Decision::ReviewRequired);
+    assert_eq!([None, required].map(|decision| new.approves(decision)), [false, true]);
+    assert!(!own.approves(required), "GitHub wouldn't take it");
+    let mut list = summary(12, "Add login");
+    list["open_threads"] = json!({"nodes": []});
+    let pulls = nodes(2, &[summary(12, "Add login"), list]);
+    world.github.lock().unwrap().list = json!({"data": {"repository": {"pulls": pulls}}});
+    let Found::Open { pulls, .. } = world.sidestack.pulls(&at()).unwrap() else { panic!("it is hidden") };
+    assert_eq!(
+        words::merging(&pulls[0], &unchecked, false),
+        "This merges login into main on GitHub, in your name. Not all checks have passed. 1 thread is still open."
+    );
+    assert_eq!(
+        words::merging(&pulls[1], &new, true),
+        "This merges login into main on GitHub, in your name, and approves it."
+    );
+
+    let wanted = |approve, merge| Wanted { number: 12, commit: "c0ffee".into(), approve, merge };
+    let path = |what: &str| format!("/api/repos/zoe/app/pulls/12/{what}");
+    let approval = (path("reviews"), json!({"commit_id": "c0ffee", "event": "APPROVE"}));
+    let merge = (path("merge"), json!({"sha": "c0ffee", "merge_method": "merge"}));
+    world.sidestack.fulfil(&at(), &wanted(true, None)).unwrap();
+    world.sidestack.fulfil(&at(), &wanted(false, Some(Way::Merge))).unwrap();
+    world.sidestack.fulfil(&at(), &wanted(true, Some(Way::Merge))).unwrap();
+    let written = std::mem::take(&mut world.github.lock().unwrap().written);
+    assert_eq!(written, [approval.clone(), merge.clone(), approval.clone(), merge]);
+
+    world.github.lock().unwrap().objection = Some("Head branch was modified".into());
+    let why = world.sidestack.fulfil(&at(), &wanted(true, Some(Way::Merge))).unwrap_err();
+    assert_eq!(
+        format!("{why:#}"),
+        "it is approved now, but not merged: GitHub answered 409 Conflict: Head branch was modified"
+    );
+    assert_eq!(world.github.lock().unwrap().written, [approval]);
+}
+
+#[test]
+fn what_the_user_can_do_depends_on_the_rights_of_the_app() {
     let world = World::new();
     world.sign_in(Timestamp::now() + SignedDuration::from_hours(8));
     // Made up here, as a key that is written out would be found in this repository.
@@ -476,14 +550,25 @@ fn a_public_repository_without_the_app_can_only_be_read() {
     for part in ["comments", "reviews", "threads"] {
         pull[part] = nodes(0, &[]);
     }
-    world.github.lock().unwrap().pull = json!({"data": {"repository": {"pull": pull}}});
-    let can_comment = |rights: Option<Value>| {
+    let standing = json!({
+        "url": "", "state": "OPEN", "base": "main", "commit": "c0ffee", "is_draft": false, "mergeable": "MERGEABLE",
+        "status": "CLEAN", "author": null, "reviews": {"nodes": []},
+    });
+    {
+        let mut github = world.github.lock().unwrap();
+        github.pull = json!({"data": {"repository": {"pull": pull}}});
+        github.standing = json!({"merge": true, "squash": true, "pull": standing});
+    }
+    // Whether they can comment, and merge.
+    let can = |rights: Option<Value>| {
         world.github.lock().unwrap().rights = rights;
-        world.sidestack.pull(&at(), 12).unwrap().can_comment
+        let merging = world.sidestack.merging(&at(), 12).unwrap();
+        (world.sidestack.pull(&at(), 12).unwrap().can_comment, merging.obstacle != Some(Obstacle::NoRight))
     };
-    assert!(!can_comment(None));
-    assert!(!can_comment(Some(json!({"pull_requests": "read"}))));
-    assert!(can_comment(Some(json!({"pull_requests": "write"}))));
+    assert_eq!(can(None), (false, false), "a public repository can be read all the same");
+    assert_eq!(can(Some(json!({"pull_requests": "read"}))), (false, false));
+    assert_eq!(can(Some(json!({"pull_requests": "write", "contents": "read"}))), (true, false));
+    assert_eq!(can(Some(json!({"pull_requests": "write", "contents": "write"}))), (true, true));
 }
 
 #[test]

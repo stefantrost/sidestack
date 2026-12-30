@@ -59,6 +59,7 @@ pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
 use gate::Gate;
+use github::merging::{Merged, Merging, Wanted};
 use github::pulls::{Found, Pull};
 use github::writing::Place;
 use github::{Connection, GitHub, Repository, Site, Visit};
@@ -406,6 +407,22 @@ impl Sidestack {
     /// One of them, with what it changes and what was said about it.
     pub fn pull(&self, at: &Repository, number: u64) -> Result<Pull> {
         self.github().pull(at, number)
+    }
+
+    /// How the user can merge it.
+    pub fn merging(&self, at: &Repository, number: u64) -> Result<Merging> {
+        self.github().merging(at, number)
+    }
+
+    /// Approves a pull request in the user's name, merges it, or both.
+    pub fn fulfil(&self, at: &Repository, wanted: &Wanted) -> Result<()> {
+        self.github().fulfil(at, wanted)
+    }
+
+    /// Merges a pull request of a project in the name of the user's app, if the user has approved it as it is now.
+    pub fn merge_approved(&self, facts: &Facts, number: u64) -> Result<Merged> {
+        let at = Repository::of(facts).context("this project has no repository on GitHub")?;
+        self.github().merge_approved(&at, number)
     }
 
     /// Writes a comment on a pull request in the user's name. Others see it at once.

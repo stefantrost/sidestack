@@ -30,6 +30,11 @@ struct GitHub {
     /// What it asks for.
     asks_for: Value,
     pulls: Vec<Value>,
+    /// What it tells about merging.
+    standing: Value,
+    /// Why it merges nothing.
+    objection: Option<String>,
+    merges: Vec<Value>,
 }
 
 struct Request {
@@ -92,6 +97,14 @@ impl GitHub {
         if request.login != "Bearer bot-token" {
             return (401, json!({"message": "Bad credentials"}));
         }
+        if request.path == "/api/graphql" {
+            let asked: Value = serde_json::from_slice(&request.body).unwrap();
+            assert_eq!(
+                asked["variables"],
+                json!({"owner": "zoe", "name": "app", "number": 12, "user": "zoe"})
+            );
+            return (200, json!({"data": {"repository": self.standing}}));
+        }
         match (&*request.method, page) {
             ("GET", Some("")) => (200, json!({"default_branch": "main"})),
             ("GET", Some("/pulls")) => {
@@ -106,6 +119,13 @@ impl GitHub {
                 self.pulls.push(pull.clone());
                 (201, pull)
             }
+            ("PUT", Some("/pulls/12/merge")) => match &self.objection {
+                Some(why) => (405, json!({"message": why})),
+                None => {
+                    self.merges.push(serde_json::from_slice(&request.body).unwrap());
+                    (200, json!({"merged": true}))
+                }
+            },
             ("GET", Some(page)) if page.starts_with("/git/ref/heads/") => {
                 match self.head_of(&page["/git/ref/heads/".len()..]) {
                     Some(head) => (200, json!({"object": {"sha": head}})),
@@ -213,6 +233,9 @@ impl World {
             rights: Some(json!({"contents": "write", "pull_requests": "write", "metadata": "read"})),
             asks_for: json!({"contents": "read", "pull_requests": "write"}),
             pulls: Vec::new(),
+            standing: Value::Null,
+            objection: None,
+            merges: Vec::new(),
         }));
         let server = github.clone();
         thread::spawn(move || {
@@ -383,4 +406,84 @@ fn an_app_that_may_not_push_says_what_the_user_has_to_do() {
     assert!(world.refusal(NEW).contains("401"));
     world.sidestack.disconnect().unwrap();
     assert!(world.refusal(NEW).contains("GitHub isn't connected"));
+}
+
+/// How #12 stands, with the last verdict of the user and the commit that it is about.
+fn standing(review: Option<(&str, &str)>) -> Value {
+    let reviews: Vec<Value> = review
+        .map(|(state, commit)| json!({"state": state, "commit": {"oid": commit}}))
+        .into_iter()
+        .collect();
+    let pull = json!({
+        "url": "https://github.com/zoe/app/pull/12", "state": "OPEN", "base": "main", "commit": "head",
+        "is_draft": false, "mergeable": "MERGEABLE", "status": "CLEAN",
+        // An app can have the name of its owner.
+        "author": {"login": "zoe", "kind": "Bot"}, "reviews": {"nodes": reviews},
+    });
+    json!({"merge": true, "squash": true, "pull": pull})
+}
+
+#[test]
+fn an_agent_merges_only_what_the_user_has_approved_as_it_is_now() {
+    let world = World::new();
+    let facts = world.sidestack.facts_at(&world.app()).unwrap();
+    let merge = |standing: Value| {
+        world.github.lock().unwrap().standing = standing;
+        let merged = world.sidestack.merge_approved(&facts, 12).map_err(|e| format!("{e:#}"));
+        (merged, std::mem::take(&mut world.github.lock().unwrap().merges))
+    };
+    let refusal = |standing: Value| {
+        let (merged, merges) = merge(standing);
+        assert_eq!(merges, Vec::<Value>::new());
+        merged.unwrap_err()
+    };
+    let approved = || standing(Some(("APPROVED", "head")));
+    assert!(
+        refusal(approved()).contains("wants the user to sign in again"),
+        "nobody knows who has to approve"
+    );
+    // The stand-in answers no request with this token: an agent never acts as the user.
+    let file = world.dir.path().join("data/github.json");
+    let mut login: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    login["user"] =
+        json!({"name": "zoe", "tokens": {"access": "of-the-user", "refresh": null, "until": null}});
+    fs::write(&file, login.to_string()).unwrap();
+
+    for (review, why) in [
+        (None, "zoe hasn't approved it. Ask them"),
+        (Some(("DISMISSED", "head")), "zoe hasn't approved it"),
+        (Some(("APPROVED", "older")), "zoe approved it before its last commits came"),
+        (Some(("CHANGES_REQUESTED", "head")), "zoe wants something changed"),
+    ] {
+        let told = refusal(standing(review));
+        assert!(told.contains(why), "{told}");
+    }
+    for (field, value, why) in [
+        ("author", json!({"login": "zoe", "kind": "User"}), "#12 is zoe's own"),
+        ("mergeable", json!("CONFLICTING"), "#12 conflicts with main"),
+        ("is_draft", json!(true), "#12 is a draft"),
+        ("state", json!("MERGED"), "#12 isn't open anymore"),
+    ] {
+        let mut standing = approved();
+        standing["pull"][field] = value;
+        let told = refusal(standing);
+        assert!(told.contains(why), "{told}");
+    }
+    assert!(refusal(Value::Null).contains("doesn't show this pull request"));
+
+    let (merged, merges) = merge(approved());
+    let merged = merged.unwrap();
+    assert_eq!((&*merged.by, &*merged.base), ("zoe-agents[bot]", "main"));
+    assert_eq!(merges, [json!({"sha": "head", "merge_method": "merge"})]);
+    // As the repository allows it.
+    for (squash, way) in [(true, "squash"), (false, "rebase")] {
+        let mut standing = approved();
+        (standing["merge"], standing["squash"]) = (json!(false), json!(squash));
+        assert_eq!(merge(standing).1[0]["merge_method"], way);
+    }
+    // GitHub has the last word.
+    world.github.lock().unwrap().objection = Some("Required status check is expected".into());
+    assert!(refusal(approved()).contains("405 Method Not Allowed: Required status check is expected"));
+    world.github.lock().unwrap().rights = Some(json!({"contents": "read", "pull_requests": "write"}));
+    assert!(refusal(approved()).contains("may not push"));
 }

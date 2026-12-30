@@ -238,9 +238,23 @@ Scroll down, and the title and description move away, so that the code has the w
 **Send** puts the comment on GitHub at once, in your name. Until then, only you see it. It stays when you go to another page or project,
 and the list says which pull requests have one, but it is lost when you quit Sidestack.
 
-If there is no **+**, your app isn't in this repository: a note above the changes leads to the page where you add it. To approve a pull
-request, ask for changes or merge it, use **Open on GitHub**. If you have begun a review there, finish it first, as GitHub may refuse
-other comments until then.
+If there is no **+**, your app isn't in this repository: a note above the changes leads to the page where you add it. To ask for changes
+formally, use **Open on GitHub**. If you have begun a review there, finish it first, as GitHub may refuse other comments until then.
+
+### Approve and merge
+
+**Merge…** says what it is about to do and asks once more. Then it merges the pull request on GitHub, in your name. Where GitHub wants a
+review first, the same click also approves it. It makes a merge commit, or what your repository allows instead.
+
+**Approve** only says that you have looked at it. After that, you can tell an agent to merge it, such as “merge #12 when the tests pass”.
+Agents can't approve with their command, and it merges only what you have approved: when other commits came since, you have to look
+again. The merge then comes from your app, not from you.
+
+- **What you saw is what gets merged.** If somebody pushes in between, GitHub refuses, and the page shows the new state.
+- **Merge… is gray** for a draft, and when there are conflicts. For those, ask an agent to merge the main branch into the other one.
+- **Your own pull requests** can't be approved by you, so agents can't merge them either. **Merge…** works.
+- **Both need the right to push**, see [Let agents push](#let-agents-push). Without it, merge on GitHub.
+- **Your project's folder stays as it is.** Run `git pull` there to get what was merged.
 
 Agents open pull requests at the end of their work, if you [let them push](#let-agents-push).
 
@@ -261,8 +275,8 @@ If the tab says that GitHub doesn't show a repository to your app, click **Choos
 
 ### What the app may do
 
-- **Read code and pull requests, and write on pull requests**, only in the repositories you chose. The app can't push or merge, unless
-  you [allow it](#let-agents-push). It also gets to see what is public on GitHub anyway.
+- **Read code and pull requests, and write on pull requests**, only in the repositories you chose. The app can't push or merge, and
+  neither can you with it, unless you [allow it](#let-agents-push). It also gets to see what is public on GitHub anyway.
 - **It is private**: nobody else can install it. So it works in the repositories of your own account, but not in those of an
   organization, even if you own that. Pull requests by others in your repositories are shown.
 - **Sidestack talks to GitHub directly**, with no server in between. It sends nothing from your projects, except what an agent pushes.
@@ -272,15 +286,18 @@ If the tab says that GitHub doesn't show a repository to your app, click **Choos
 ### Let agents push
 
 With one more right, agents can push their branch and open a pull request. It comes from your app and not from you, so you can review
-and approve it.
+and approve it. The same right lets you [merge](#approve-and-merge) in Sidestack.
 
 1. **Give the app the right**: turn on **Let agents push** before you connect GitHub. If it is connected already, click **Disconnect** in
    the settings (⌘,) and connect it again. That creates a new app, so delete the old one on GitHub or choose another name.
 2. **Choose only the repositories** that agents should work in when you install it. The right counts in all of those.
 3. **Protect your main branch**, because GitHub has no right for pushing only: this one also allows merging, changing any branch, and
    making tags and releases. In the settings of each repository, under Rules, Rulesets, add a branch ruleset for the default branch
-   with **Restrict updates**, and yourself (“Repository admin”) on the bypass list. If a tag starts something, such as a release, add a
-   tag ruleset with **Restrict creations** as well. For private repositories, rulesets need a paid plan of GitHub.
+   with **Require a pull request before merging**. In there, set the required approvals to 1 and turn on **Dismiss stale pull request
+   approvals when new commits are pushed**. Put yourself (“Repository admin”) on the bypass list. Then nothing gets into that branch
+   from an agent that you haven't approved. If agents should never merge, also turn on **Restrict updates**. If a tag starts something,
+   such as a release, add a tag ruleset with **Restrict creations** as well. For private repositories, rulesets need a paid plan of
+   GitHub.
 
 You can also keep the app and change it on GitHub. There are two pages for that, which look alike. **Open the app on GitHub** in the
 settings leads to the first: under **Permissions & events**, Repository permissions, set **Contents** to “Read and write”, and click
@@ -291,9 +308,10 @@ Then tell an agent to open a pull request. Those that Sidestack starts know how,
 
     sidestack pr create "Add a login" "Keeps the session in a file, so that ..."
     sidestack pr push      # adds later commits to it
+    sidestack pr merge 12  # once you have approved it
 
 The command keeps to limits that GitHub doesn't have. It only pushes the branch that is checked out, never the main branch or tags, and
-overwrites nothing. It refuses
+overwrites nothing. It merges only what you have [approved](#approve-and-merge), up to the last commit. It refuses to push
 
 - commits that are on your main branch here but not on GitHub, because the pull request would publish them, too: push them first
 - commits with a key or token, also when a later one takes it out
@@ -302,7 +320,7 @@ overwrites nothing. It refuses
 
 **These limits are not a wall.** An agent runs with your account on this computer. One that wants to could read the login, use it without
 the command, and change what the app may change. The rulesets still stop it when it acts as the app, but not when it uses your own
-login, if you are on the bypass list. To take the right back, set **Contents** to “Read-only” again. That counts at once.
+login: with that, it could even approve in your name. To take the right back, set **Contents** to “Read-only” again. That counts at once.
 
 ### Disconnect, and when something is wrong
 
@@ -314,6 +332,8 @@ on GitHub** leads to it, and the button for deleting is under Advanced.
 - **GitHub shows “404” when you sign in**: the app was deleted. Disconnect, then connect again to create a new one.
 - **An agent may not push**: the command says whether the app lacks the right, or you have yet to accept it. See
   [Let agents push](#let-agents-push).
+- **It can't be merged**: the page shows the reason that GitHub gives, such as a check that has to pass first. A pull request that changes
+  something in `.github/workflows` has to be merged on GitHub, as the app has no right for those files.
 - **The port can't be opened**: GitHub leads your browser back to a port on this computer that the app remembers, and another program is
   using it. Close that program, or disconnect and connect again.
 - **The changes are missing**: GitHub doesn't send very large ones. They are on its page.

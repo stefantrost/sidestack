@@ -10,7 +10,7 @@ use sidestack_core::github::pulls::{Comment, Pull, Thread};
 use sidestack_core::github::writing::Place;
 use sidestack_core::text::opening;
 
-use super::writing;
+use super::{merging, writing};
 use crate::changes;
 use crate::state::{App, Draft, OpenedPull, PULL_PAGE, pull_key};
 use crate::view::{WIDTH, document, paragraph, problem, reading, section, small, viewport};
@@ -45,6 +45,7 @@ fn about(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
     let standing = Some(words::standing(&opened.about)).filter(|words| !words.is_empty());
     let about = [Some(words::about(&opened.about, s.now)), standing].into_iter().flatten();
     let title = col().w_full().gap(4.0).child(title).children(about.map(|line| small(&line, k)));
+    let title = title.children(merging::notes(opened, k));
     let body = pull.filter(|pull| !opened.shows_talk && !pull.body.is_empty());
     // All of it is with the comments.
     let body = body.map(|pull| document(opening(&pull.body), "", k).key("message"));
@@ -54,10 +55,10 @@ fn about(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
     about.child(row().w_full().child(back(opened, k))).child(title).children(body).children(why_not)
 }
 
-/// What stays at the top: the switch, and what went wrong, which must not be missed.
+/// What stays at the top: the switch, what went wrong, which must not be missed, and whether to merge.
 fn bar(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
     let bar = col().key("pull-bar").w_full().max_w(WIDTH).shrink_by(0.0).px(24.0).py(12.0).gap(12.0);
-    bar.children(problem(s, k)).child(switch(s, opened, pull, k))
+    bar.children(problem(s, k)).child(switch(s, opened, pull, k)).children(merging::question(opened, k))
 }
 
 /// Leads to the list of all.
@@ -74,7 +75,7 @@ fn back(opened: &OpenedPull, k: &Kit) -> El {
         .key("back-from-pull")
 }
 
-/// Between the changes and what was said, and the way to its page.
+/// Between the changes and what was said, the way to its page, and the buttons that decide on it.
 fn switch(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
     let said = pull.map_or(0, |pull| pull.comments.len() + loose(s, pull).count());
     let said = if said > 0 { format!("Conversation ({})", number(said)) } else { "Conversation".into() };
@@ -85,7 +86,8 @@ fn switch(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
     let page = opened.about.url.clone();
     let open = Button::new("Open on GitHub").variant(ButtonVariant::Outline).control_size(ControlSize::Small);
     let open = open.on_press(move |s: &mut App| s.browse_to(page.clone())).build(k).key("open-pull");
-    row().w_full().items_center().justify_between().gap(12.0).child(bar).child(open)
+    let buttons = row().items_center().gap(8.0).child(open).children(merging::buttons(opened, k));
+    row().w_full().flex_wrap().items_center().justify_between().gap(12.0).child(bar).child(buttons)
 }
 
 /// The files with their changes and the threads below their lines, or a note when there are none to show.

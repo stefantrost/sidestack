@@ -2664,6 +2664,90 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_request_is_merged_once_the_user_has_confirmed_it() {
+        /// The answer about merging, with the approval of the user or without.
+        fn standing(mergeable: &str, is_approved: bool) -> String {
+            let review = json!({"state": "APPROVED", "commit": {"oid": "c0ffee"}});
+            let reviews = if is_approved { vec![review] } else { Vec::new() };
+            let pull = json!({
+                "url": "", "state": "OPEN", "base": "main", "commit": "c0ffee", "is_draft": false,
+                "mergeable": mergeable, "status": "CLEAN", "author": null, "reviews": {"nodes": reviews},
+            });
+            json!({"data": {"repository": {"merge": true, "squash": true, "pull": pull}}}).to_string()
+        }
+        const MERGE: usize = 0;
+        const MERGING: usize = 2;
+        const PULL: usize = 4;
+        let mut pull = pull_with(&[]);
+        pull["decision"] = json!("REVIEW_REQUIRED");
+        let answers = Arc::new(Mutex::new(vec![
+            ("PUT /api/repos/zoe/alpha/pulls/12/merge ", r#"4{"message": "Try again"}"#.to_owned()),
+            ("POST /api/repos/zoe/alpha/pulls/12/reviews ", "{}".to_owned()),
+            ("mergeCommitAllowed", standing("CONFLICTING", false)),
+            ("GET /api/repos/zoe/alpha/pulls/12 ", PATCH.to_owned()),
+            ("/api/graphql", answer_with(&pull)),
+        ]));
+        let mut window = window_on_github(github(&answers), true);
+        let change = |i: usize, answer: String| answers.lock().unwrap()[i].1 = answer;
+        let asks = |w: &Window| w.rt.find("merge-question").is_some();
+        window.pick("pulls");
+        window.wait("the list", |w| w.rt.find("pull-12").is_some());
+        window.click("pull-12");
+        window.wait("the buttons", |w| w.rt.find("ask-to-merge").is_some());
+        assert!(window.shows("It conflicts with main, so it can't be merged."));
+        window.click("ask-to-merge");
+        window.settle();
+        assert!(!asks(&window));
+
+        // It is asked first, and not anymore once there are other commits.
+        change(MERGING, standing("MERGEABLE", false));
+        window.rt.state.refresh();
+        window.wait("that it can be merged", |w| !w.shows("It conflicts"));
+        window.click("ask-to-merge");
+        window.settle();
+        assert!(window.shows("This merges login into main on GitHub, in your name, and approves it."));
+        window.click("cancel-merge");
+        window.settle();
+        assert!(!asks(&window));
+        window.click("ask-to-merge");
+        window.settle();
+        pull["commit"] = json!("d00d");
+        change(PULL, answer_with(&pull));
+        window.rt.state.refresh();
+        window.wait("the other commit", |w| !asks(w));
+        pull["commit"] = json!("c0ffee");
+        change(PULL, answer_with(&pull));
+        window.rt.state.refresh();
+        let is_back = |w: &Window| {
+            let read = w.rt.state.shown_pull().and_then(|opened| opened.read.as_ref()?.as_ref().ok());
+            read.is_some_and(|pull| pull.commit == "c0ffee")
+        };
+        window.wait("the first commit", is_back);
+
+        // GitHub takes the approval, but doesn't merge.
+        window.click("ask-to-merge");
+        window.settle();
+        pull["decision"] = json!("APPROVED");
+        change(PULL, answer_with(&pull));
+        change(MERGING, standing("MERGEABLE", true));
+        window.click("merge-pull");
+        window.wait("the refusal", |w| w.rt.find("error").is_some());
+        assert!(window.shows("Can't merge #12: it is approved now, but not merged: GitHub answered 422"));
+        window.wait("the approval", |w| w.shows("You approved it, so an agent can merge it"));
+        assert!(window.rt.find("approve-pull").is_none() && !asks(&window));
+
+        window.click("ask-to-merge");
+        window.settle();
+        assert!(window.shows("in your name.") && !window.shows("and approves it"));
+        pull["state"] = json!("MERGED");
+        change(MERGE, "{}".into());
+        change(PULL, answer_with(&pull));
+        window.click("merge-pull");
+        window.wait("that it is merged", |w| w.shows("merged · approved"));
+        assert!(window.rt.find("ask-to-merge").is_none() && window.rt.find("error").is_none());
+    }
+
+    #[test]
     fn a_pull_request_shows_its_threads_below_their_lines() {
         let threads = [
             talk("one", 1, false, &["Why that?"]),

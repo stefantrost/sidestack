@@ -14,7 +14,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use ureq::RequestBuilder;
 
-use super::http::{self, agent, refusal};
+use super::http::{self, Reply, agent, refusal};
 use super::login::App;
 use super::{GitHub, Repository, Site};
 
@@ -37,6 +37,12 @@ pub(crate) struct Opened {
     pub url: String,
 }
 
+/// What the user can do in a repository through the app.
+pub(super) struct Rights {
+    pub can_comment: bool,
+    pub can_merge: bool,
+}
+
 /// Where the app is installed.
 #[derive(Deserialize)]
 struct Installation {
@@ -50,7 +56,7 @@ struct Installation {
 struct Permissions(HashMap<String, String>);
 
 impl Permissions {
-    /// Whether it may push and open pull requests.
+    /// Whether it may push, and open and merge pull requests.
     fn can_push(&self) -> bool {
         self.can_write("contents") && self.can_write("pull_requests")
     }
@@ -61,7 +67,7 @@ impl Permissions {
 }
 
 impl GitHub<'_> {
-    /// The app in this repository, with the rights to push and to open pull requests.
+    /// The app in this repository, with the rights to push, and to open and merge pull requests.
     pub fn bot<'a>(&'a self, at: &'a Repository) -> Result<Bot<'a>> {
         let login = self
             .login()?
@@ -134,12 +140,17 @@ impl GitHub<'_> {
         if reply.status() == 404 { Ok(None) } else { http::json(reply).map(Some) }
     }
 
-    /// Whether the user can comment in a repository: only where the app is installed. That their login can read it doesn't
-    /// tell, as it can read all that is public.
-    pub fn can_comment(&self, at: &Repository) -> Result<bool> {
+    /// What the user can do in a repository: something only where the app is installed. That their login can read it
+    /// doesn't tell, as it can read all that is public.
+    pub(super) fn rights(&self, at: &Repository) -> Result<Rights> {
         let app = self.login()?.context("GitHub isn't connected")?.app;
         let place = self.installation(at, &app.pass(Timestamp::now())?)?;
-        Ok(place.is_some_and(|place| place.permissions.can_write("pull_requests")))
+        let may =
+            |what: fn(&Permissions) -> bool| place.as_ref().is_some_and(|place| what(&place.permissions));
+        Ok(Rights {
+            can_comment: may(|all| all.can_write("pull_requests")),
+            can_merge: may(Permissions::can_push),
+        })
     }
 }
 
@@ -177,6 +188,11 @@ impl Bot<'_> {
 
     fn signed<T>(&self, request: RequestBuilder<T>) -> RequestBuilder<T> {
         request.header("Accept", JSON).header("Authorization", bearer(&self.token))
+    }
+
+    /// What GitHub answers to `send`, which gets the token of the app.
+    pub fn ask(&self, send: impl Fn(&str) -> Result<Reply>) -> Result<Reply> {
+        send(&self.token)
     }
 
     /// `None` when there is no such thing.

@@ -9,7 +9,6 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use jiff::Timestamp;
 use serde_json::json;
-use sidestack_core::sending::Proposal;
 use sidestack_core::{Sidestack, project};
 
 const USAGE: &str = "\
@@ -24,6 +23,7 @@ Usage:
   sidestack branch <name>
   sidestack pr create <title> <description>
   sidestack pr push
+  sidestack pr merge <number>
 
   <project> is a name, or group/name when two projects share one.
   --json  print JSON
@@ -65,6 +65,8 @@ Usage:
   and keys or tokens.
   create  open a pull request. The description is Markdown
   push    add the new commits of the branch to its open pull request
+  merge   merge a pull request, when the user wants it. It refuses unless the user has approved
+          the last commit, with Approve in the PRs tab or on GitHub
 ";
 
 fn main() -> ExitCode {
@@ -102,8 +104,7 @@ enum Request<'a> {
     Security(Security<'a>),
     /// By name.
     Branch(&'a str),
-    /// With what to say about a new one.
-    Pull(Option<Proposal<'a>>),
+    Pull(pulls::Request<'a>),
 }
 
 enum Security<'a> {
@@ -192,7 +193,7 @@ fn run(args: &[String]) -> Result<String> {
             let made = sidestack.branch_at(&insights::here()?, name)?;
             Ok(format!("{}\n", made.path.display()))
         }
-        Request::Pull(proposal) => pulls::run(&sidestack, &insights::here()?, proposal),
+        Request::Pull(pull) => pulls::run(&sidestack, &insights::here()?, pull),
         Request::List { json } => list(&sidestack, json, &style),
         Request::Show { name, json } => show(&sidestack, name, json, &style),
     }

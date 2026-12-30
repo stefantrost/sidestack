@@ -57,4 +57,4 @@ You run in the user's tmux. Never run `tmux kill-server`: it once ended all thei
 
 - "Write a README" in the app sends the user's data to Claude and uses up their limit. Test with a stand-in, as the tests do.
 - Changing login items, notifications, the user's git config, or anything on GitHub with their login. `SIDESTACK_GITHUB` is the address of a stand-in.
-- Pushing, also a tag, which publishes a release. Adding a remote, or updating Rune.
+- Pushing, also a tag, which publishes a release, and merging a pull request. Adding a remote, or updating Rune.
