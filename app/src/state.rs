@@ -366,6 +366,7 @@ impl App {
         self.leave_page();
         self.welcome = false;
         self.selected = Some(key);
+        self.open_first_tab();
         self.fill_split();
         self.look();
         self.look_for_harm();
@@ -375,8 +376,8 @@ impl App {
         let first = self.projects.iter().flatten().next();
         self.selected = first.map(|f| f.project.key());
         (self.insights, self.security, self.pulls) = (None, None, None);
-        self.open_tab(Tab::default());
         self.leave_terminal();
+        self.open_first_tab();
     }
 
     pub fn show_ideas(&mut self) {
