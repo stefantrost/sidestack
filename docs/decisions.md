@@ -877,3 +877,17 @@ Not chosen:
 - Merging by itself once it is approved, which GitHub offers. The user would have to turn it on for each repository, and couldn't say yes to
   the code without starting the merge.
 - Deleting the branch after the merge. GitHub has a setting for its own, and the one here goes with its folder in the Plan tab.
+
+## 80. The app is only installed from the main branch (user, details by agent, 2026-12-30)
+Agents installed the app after each change. Since several work at once (decision 78), the last one to finish would have replaced the app
+with one that lacks what the others had brought. The user wants it to come from the main branch only.
+
+- `scripts/bundle.sh --install` checks that, as a sentence in `AGENTS.md` alone would be overlooked sooner or later. It has no option to
+  skip it, because an agent would use that.
+- It compares the files with those of `main` on GitHub, not the name of the branch. So it also works in the folder of an agent whose
+  branch was merged, and the user's folder doesn't have to be on `main`. It stops before it builds anything.
+- It fetches over HTTPS from the address in `Cargo.toml`, which needs no login. Agents often can't use the user's SSH key.
+- `TODO.md` may differ, as the user and agents change it all the time without a commit.
+- Somebody who changes Sidestack for themselves can still build it, and copy the app from `target`.
+
+Not chosen: building it on GitHub after each merge. That takes a certificate of Apple's (decision 39), or macOS refuses the download.

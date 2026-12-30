@@ -54,8 +54,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   16). They can comment there, in their own name (decision 77). It was only tried with a stand-in, so nobody has sent one to GitHub yet.
   Agents that answer are a ticket under New.
 - Since 2026-12-30, the user can approve and merge there, and agents merge what the user has approved, with `sidestack pr merge`
-  (decision 79). Only tried with a stand-in, too. Look at the first real one: does GitHub count the approval that comes through the app,
-  and does `reviewDecision` know about rulesets? If not, “Merge” doesn't approve first, and GitHub says that a review is missing.
+  (decision 79). The first real one was #2: its approval and merge are two seconds apart, so it was one click. So GitHub counts an
+  approval that comes through the app, and `reviewDecision` knows about rulesets. No agent has merged anything yet.
 - Since 2026-12-29, agents can push their branch and open a pull request with `sidestack pr` (decision 75). The first
   one is #1 of this project, for the PRs tab itself.
 - Since 2026-12-29, several agents can work on a project at once, each in a worktree in `.worktrees`, and end with a pull request
@@ -67,7 +67,7 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   So the gate fails for nearly every new loop. All rules held, also by a script that only looks at the text.
 - `row` in `app/src/terminal/draw.rs` runs for each row that changes: time it before and after, a slower lookup shows at once.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
-  `scripts/bundle.sh --install` updates and reopens it.
+  `scripts/bundle.sh --install` updates and reopens it, since 2026-12-30 only with what `main` has on GitHub (decision 80).
 - The user tried the menus, the top bar icon, the settings and clicking a notification in the installed app:
   all work. A weekly reminder came by itself on 2026-12-22 at 17:00, the time the user had set.
 - To see what macOS did with a notification: `/usr/bin/log show --last 15m --predicate 'process ==

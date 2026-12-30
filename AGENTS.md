@@ -15,7 +15,7 @@ This file is loaded into every session. Keep it under 60 lines and put detail in
 5. Tick the ticket if you saw it working, and put new ones under New: in the same commit, or in `../../TODO.md` when you work below
    `.worktrees`. In `docs/roadmap.md`, update "Where it stands" and note what the next session would have to find out again.
 6. Record a decision in `docs/decisions.md` when you choose between real alternatives.
-7. After a change to the app, run `scripts/bundle.sh --install`, without being asked. It updates and reopens the app.
+7. Don't install the app from a branch. After a merge on GitHub, run `scripts/bundle.sh --install`, without being asked: it only takes `main`.
 
 ## Checks
 

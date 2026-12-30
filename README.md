@@ -23,7 +23,8 @@ At the first start, Sidestack asks which folders your projects are in and who sh
 [nvim](https://neovim.io), if you have it.
 
 To build it yourself, you need Xcode and Rust. `scripts/bundle.sh --install` builds the app, copies it to Applications and
-opens it. It also links the command into Homebrew's folder. The first time, it downloads Zig into `.zig`, to build the terminal.
+opens it. It also links the command into Homebrew's folder. The first time, it downloads Zig into `.zig`, to build the terminal. It only
+installs what the main branch has on GitHub. If you have changed something, run it without `--install`: the app is in `target` then.
 
 ## Use
 
