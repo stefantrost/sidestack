@@ -84,6 +84,11 @@ fn an_answer_waits_until_others_can_see_what_it_is_about() {
     }
     resolve(&from_fork).unwrap();
 
+    // A build or formatter may write a file again as it was.
+    let file = std::fs::File::options().write(true).open(world.app().join("a.txt")).unwrap();
+    file.set_modified(std::time::UNIX_EPOCH).unwrap();
+    assert!(resolve(&as_it_is).unwrap_err().contains("sidestack pr push"), "nothing has changed in it");
+
     // The tickets change all the time, and a new file may be anything.
     world.git(&["update-ref", "refs/remotes/origin/work", "work"]);
     std::fs::write(world.app().join("notes.txt"), "mine").unwrap();
