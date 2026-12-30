@@ -92,7 +92,7 @@ impl App {
     pub(super) fn replace_terminal_tab(&mut self) {
         let Some(tab) = self.project().map(|facts| self.shown_tab(facts)) else { return };
         // Coming from the terminal is how `show_tab` knows that open changes are to be shown again.
-        if true {
+        if ![Tab::History, Tab::Pulls].iter().any(|tab| self.changes_on(tab).is_some()) {
             self.tab = tab;
         }
         // What ran there may have changed the code.
