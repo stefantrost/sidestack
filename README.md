@@ -204,6 +204,9 @@ A click on one shows what it changes, with the comments below the lines they are
 click. `]`, `[`, `j` and `k` work as for a commit. **Conversation** has all that was said elsewhere: the description, general comments
 and reviews, and threads about code that has changed since. ⌘R asks GitHub again, and so does coming back to the window.
 
+Scroll down, and the title and description move away, so that the code has the whole page. The switch between **Changes** and
+**Conversation** stays at the top. To get back to the list from there, click **PRs** in the bar of the window.
+
 ### Comment
 
 - **On a line**: point at it and click the **+** beside its number. For several lines, first drag over their numbers.

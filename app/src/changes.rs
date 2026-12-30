@@ -1,14 +1,18 @@
 //! The changes of a commit or pull request. When there is room, a list of their files is beside them.
 
-use rune::{Cursor, El, GrowthSpec, ScrollSpec, Tx, col, el, row, text};
+use rune::{Cursor, El, GrowthSpec, KeyEvent, ScrollSpec, Tx, WheelEvent, col, el, row, text};
 use rune_kit::Kit;
 use rune_kit::diff::{DiffView, FileDiff, FileStatus};
 use sidestack_core::describe::insights::split;
 
 use crate::state::App;
 
+/// Key of all their lines, as Rune names it.
+pub const ROWS: &str = "rows";
 /// Key of what tells how much room there is.
 const ROOM: &str = "changes-room";
+/// Key of the list of files.
+const FILES: &str = "files";
 /// How wide the list is.
 const LIST: f32 = 250.0;
 /// Below that, the changes need all of the room.
@@ -24,6 +28,10 @@ pub fn view(s: &App, key: String, adjust: impl FnOnce(DiffView<App>) -> DiffView
     let list = has_list(s).then(|| list(s, key, k));
     let line = list.is_some().then(|| el().w(1.0).h_full().fill(k.c.border_muted));
     let diff = col().grow(1.0).min_w(0.0).h_full().child(diff);
+    let diff = diff.on_key_preview(|s: &mut App, key: &KeyEvent, tx: &mut Tx| {
+        s.make_room(key, tx);
+        false
+    });
     row().key(ROOM).w_full().h_full().children(list).children(line).child(diff)
 }
 
@@ -49,8 +57,12 @@ fn list(s: &App, changes: String, k: &Kit) -> El {
             None => row(),
         },
     );
-    let list = col().key("files").w_full().h_full().px(8.0).pb(8.0);
+    let list = col().key(FILES).w_full().h_full().px(8.0).pb(8.0);
     let list = list.scroll(ScrollSpec { stick_bottom: false }).child(rows);
+    let list = list.on_wheel(|s: &mut App, wheel: WheelEvent, tx: &mut Tx| {
+        s.scroll_pull(wheel, FILES, tx);
+        false
+    });
     col().w(LIST).shrink_by(0.0).h_full().child(k.scroll_bar(list))
 }
 

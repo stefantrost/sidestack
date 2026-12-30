@@ -54,7 +54,7 @@ pub use menus::Offers;
 pub use news::News;
 pub use page::{Details, InsightsPage, can_follow};
 pub use projects::{Naming, NewProject};
-pub use pulls::{GitHub, OpenedPull, PullsPage, has_pulls, pull_key};
+pub use pulls::{GitHub, OpenedPull, PULL_PAGE, PullsPage, has_pulls, pull_key};
 pub use river::{RiverPage, Room, Zoom};
 pub use security::SecurityPage;
 pub use tabs::Tab;

@@ -1,7 +1,7 @@
 //! A pull request: what it changes, with the threads below their lines, and all else that was said about it. It takes the
 //! place of the whole page, as a commit does.
 
-use rune::{El, ScrollSpec, Tx, col, row, text};
+use rune::{El, ScrollSpec, Tx, WheelEvent, col, row, text};
 use rune_kit::diff::{Annotation, LineRange};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Link, LinkVariant, SegmentedControl, glyphs};
 use sidestack_core::describe::pulls as words;
@@ -12,36 +12,52 @@ use sidestack_core::text::opening;
 
 use super::writing;
 use crate::changes;
-use crate::state::{App, Draft, OpenedPull, pull_key};
-use crate::view::{WIDTH, document, paragraph, reading, section, small, viewport};
+use crate::state::{App, Draft, OpenedPull, PULL_PAGE, pull_key};
+use crate::view::{WIDTH, document, paragraph, problem, reading, section, small, viewport};
 
-/// Height that the changes keep in a small window. What is above them scrolls then.
-const LEAST: f32 = 160.0;
-
-/// `top` stays in place while the rest is scrolled.
-pub fn view(s: &App, top: El, opened: &OpenedPull, k: &Kit) -> El {
-    let title = text(opened.about.title.clone()).font(k.ty.body_medium).color(k.c.text_base);
-    let title = title.wrap().selectable(true).role("heading");
-    let standing = Some(words::standing(&opened.about)).filter(|words| !words.is_empty());
-    let about = [Some(words::about(&opened.about, s.now)), standing].into_iter().flatten();
-    let title = col().w_full().gap(4.0).child(title).children(about.map(|line| small(&line, k)));
+/// What the pull request is about is scrolled out of sight before the rest moves. The bar with the switch stays.
+pub fn view(s: &App, opened: &OpenedPull, k: &Kit) -> El {
     let pull = opened.read.as_ref().and_then(|read| read.as_ref().ok());
-    let body = pull.filter(|pull| !opened.shows_talk && !pull.body.is_empty());
-    // All of it is with the comments.
-    let body = body.map(|pull| document(opening(&pull.body), "", k).key("message"));
-    let top = top.child(row().w_full().child(back(opened, k))).child(title).children(body);
-    let why_not = pull.filter(|pull| !pull.can_comment).and_then(|_| writing::why_not(s, k));
-    let top = top.child(switch(s, opened, pull, k)).children(why_not).pb(16.0);
-    let about =
-        col().key("about-pull").w_full().shrink().scroll(ScrollSpec { stick_bottom: false }).child(top);
     let content = reading(&opened.read, "the pull request", k, |pull| match opened.shows_talk {
         true => talk(s, opened, pull, k),
         false => code(s, opened, pull, k),
     });
     // Notes keep away from the edge, like the text above them.
     let content = if pull.is_some() { content.h_full() } else { content.px(24.0) };
-    let content = col().key("pull").w_full().grow(1.0).min_h(LEAST).child(content);
-    col().key("pull-page").w_full().h_full().child(about).child(content)
+    let content = col().key("pull").w_full().grow(1.0).min_h(0.0).child(content);
+    // As high as the window, so that the page ends when the bar is at its top.
+    let below = col().w_full().h_full().shrink_by(0.0).child(bar(s, opened, pull, k)).child(content);
+    let inside = if opened.shows_talk { talk_key(opened) } else { changes::ROWS.into() };
+    let below = below.on_wheel(move |s: &mut App, wheel: WheelEvent, tx: &mut Tx| {
+        s.scroll_pull(wheel, &inside, tx);
+        false
+    });
+    let left = opened.left.clone();
+    let page = col().key(PULL_PAGE).w_full().h_full().scroll(ScrollSpec { stick_bottom: false });
+    let page = page.on_scroll_offset(move |at| left.set(at.max[1] - at.offset[1]));
+    page.child(about(s, opened, pull, k)).child(below)
+}
+
+/// Its title, how it stands, and what the author wrote.
+fn about(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
+    let title = text(opened.about.title.clone()).font(k.ty.body_medium).color(k.c.text_base);
+    let title = title.wrap().selectable(true).role("heading");
+    let standing = Some(words::standing(&opened.about)).filter(|words| !words.is_empty());
+    let about = [Some(words::about(&opened.about, s.now)), standing].into_iter().flatten();
+    let title = col().w_full().gap(4.0).child(title).children(about.map(|line| small(&line, k)));
+    let body = pull.filter(|pull| !opened.shows_talk && !pull.body.is_empty());
+    // All of it is with the comments.
+    let body = body.map(|pull| document(opening(&pull.body), "", k).key("message"));
+    let why_not = pull.filter(|pull| !pull.can_comment).and_then(|_| writing::why_not(s, k));
+    let about =
+        col().key("about-pull").w_full().max_w(WIDTH).shrink_by(0.0).px(24.0).pt(24.0).pb(6.0).gap(18.0);
+    about.child(row().w_full().child(back(opened, k))).child(title).children(body).children(why_not)
+}
+
+/// What stays at the top: the switch, and what went wrong, which must not be missed.
+fn bar(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
+    let bar = col().key("pull-bar").w_full().max_w(WIDTH).shrink_by(0.0).px(24.0).py(12.0).gap(12.0);
+    bar.children(problem(s, k)).child(switch(s, opened, pull, k))
 }
 
 /// Leads to the list of all.
@@ -65,7 +81,7 @@ fn switch(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
     let bar = SegmentedControl::new(&["Changes", &said], Some(usize::from(opened.shows_talk)));
     let bar = bar.label("Pull request").key("pull-parts").width(Some(280.0));
     let bar = bar.segment_key(0, "show-changes").segment_key(1, "show-talk");
-    let bar = bar.on_pick(|s: &mut App, i, _: &mut Tx| s.show_talk(i == 1)).build(k);
+    let bar = bar.on_pick(|s: &mut App, i, tx: &mut Tx| s.show_talk(i == 1, tx)).build(k);
     let page = opened.about.url.clone();
     let open = Button::new("Open on GitHub").variant(ButtonVariant::Outline).control_size(ControlSize::Small);
     let open = open.on_press(move |s: &mut App| s.browse_to(page.clone())).build(k).key("open-pull");
@@ -80,7 +96,7 @@ fn code(s: &App, opened: &OpenedPull, pull: &Pull, k: &Kit) -> El {
         Some(_) => {
             let (key, kit) = (pull_key(opened.about.number), k.clone());
             let thread = move |s: &App, at: &Annotation| below_line(s, &at.id, &kit);
-            let write = |s: &mut App, lines: LineRange, _: &mut Tx| s.write_on_lines(lines);
+            let write = |s: &mut App, lines: LineRange, tx: &mut Tx| s.write_on_lines(lines, tx);
             let can_comment = pull.can_comment;
             return changes::view(
                 s,
@@ -168,5 +184,10 @@ fn talk(s: &App, opened: &OpenedPull, pull: &Pull, k: &Kit) -> El {
     let content = col().w_full().max_w(WIDTH).px(24.0).pb(24.0).gap(18.0).children(body).children(comments);
     let content = content.children(threads).children(nothing).children(more);
     let content = content.children(writing::whole(s, pull.can_comment, k));
-    k.scroll_bar(viewport(format!("talk-{}", opened.about.number)).child(content))
+    k.scroll_bar(viewport(talk_key(opened)).child(content))
+}
+
+/// Key of what scrolls in the conversation.
+fn talk_key(opened: &OpenedPull) -> String {
+    format!("talk-{}", opened.about.number)
 }

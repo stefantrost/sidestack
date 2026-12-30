@@ -7,7 +7,7 @@ use sidestack_core::Facts;
 
 use crate::split::Side;
 use crate::state::{App, Tab};
-use crate::view::{WIDTH, page_key, paragraph, viewport};
+use crate::view::{WIDTH, page_key, paragraph, problem, viewport};
 use crate::{commit, ideas, new_project, pulls, sidebar, tabs, terminal_view, top_bar, welcome};
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
@@ -31,10 +31,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
 
 fn page(s: &App, k: &Kit, layer: &mut Vec<El>) -> El {
     // Stays in place while a tab is scrolled.
-    let mut top = col().w_full().max_w(WIDTH).px(24.0).pt(24.0).gap(18.0);
-    if let Some(error) = &s.error {
-        top = top.child(paragraph(error, k.c.danger.fg, k).key("error"));
-    }
+    let top = col().w_full().max_w(WIDTH).px(24.0).pt(24.0).gap(18.0).children(problem(s, k));
     if s.ideas_shown {
         return ideas::page(s, top, k);
     }
@@ -65,7 +62,7 @@ fn project_page(s: &App, facts: &Facts, top: El, k: &Kit) -> El {
         return with_terminal(s, commit::page(s, top, opened, k), k);
     }
     if let Some(opened) = s.shown_pull() {
-        return with_terminal(s, pulls::page::view(s, top, opened, k), k);
+        return with_terminal(s, pulls::page::view(s, opened, k), k);
     }
 
     // Only an error is above a tab.

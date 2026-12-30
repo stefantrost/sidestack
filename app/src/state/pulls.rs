@@ -1,11 +1,14 @@
 //! The PRs tab: the connection to GitHub, the open pull requests, and the one that is shown.
 
+use std::cell::Cell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::Result;
 use jiff::{SignedDuration, Timestamp};
+use rune::{Key, KeyEvent, Tx, WheelEvent, WheelForward};
 use rune_kit::diff::{DiffMode, PreparedDiff, parse};
 use sidestack_core::github::pulls::{Found, Pull, Summary};
 use sidestack_core::github::{Connection, Repository, Visit};
@@ -75,6 +78,8 @@ pub struct OpenedPull {
     pub whole: HashSet<String>,
     /// Threads that are being resolved or opened again.
     pub resolving: HashSet<String>,
+    /// How far the page can be scrolled until the bar with the switch is at its top, as of the last frame.
+    pub left: Rc<Cell<f32>>,
 }
 
 /// Something about GitHub that was asked in the background.
@@ -90,6 +95,9 @@ pub enum Pulled {
     /// The user has signed in.
     Connected(Result<()>),
 }
+
+/// Key of what scrolls the page of a pull request.
+pub const PULL_PAGE: &str = "pull-page";
 
 /// Key of the pull request shown. Another one for each, so that its changes start at the top.
 pub fn pull_key(number: u64) -> String {
@@ -187,8 +195,9 @@ impl App {
     pub fn show_pull(&mut self, about: Summary, from: String) {
         self.close_commit();
         let Some(page) = &mut self.pulls else { return };
-        let (whole, resolving) = Default::default();
-        let opened = OpenedPull { request: 0, about, from, read: None, shows_talk: false, whole, resolving };
+        let (whole, resolving, left) = Default::default();
+        let opened =
+            OpenedPull { request: 0, about, from, read: None, shows_talk: false, whole, resolving, left };
         page.opened = Some(opened);
         self.error = None;
         self.read_pull();
@@ -271,8 +280,36 @@ impl App {
         self.drop_sent();
     }
 
+    /// Has the wheel scroll the page of a pull request until its bar is at the top, and then what is `inside`, by its key.
+    /// On the way back, that comes first, which is how Rune does it.
+    pub fn scroll_pull(&self, wheel: WheelEvent, inside: &str, tx: &mut Tx) {
+        // Such as long lines of code in a comment.
+        if wheel.dx.abs() > wheel.dy.abs() {
+            return;
+        }
+        let left = self.shown_pull().map_or(0.0, |opened| opened.left.get());
+        let key = if wheel.dy <= 0.0 && left > 0.5 { PULL_PAGE } else { inside };
+        // It may be the other one's turn before the fingers are lifted.
+        tx.forward_wheel_with(key, WheelForward::new().keep_handler(true));
+    }
+
+    /// Gives the changes the whole page when a key moves through them.
+    pub fn make_room(&self, event: &KeyEvent, tx: &mut Tx) {
+        let moves = match &event.key {
+            Key::Text(text) => ["j", "k", "[", "]"].contains(&&**text),
+            key => matches!(key, Key::Down | Key::PageDown | Key::End),
+        };
+        if moves && !self.is_writing() {
+            tx.scroll_to_bottom(PULL_PAGE);
+        }
+    }
+
     /// Goes from the changes to all that was said, or back.
-    pub fn show_talk(&mut self, shows_talk: bool) {
+    pub fn show_talk(&mut self, shows_talk: bool, tx: &mut Tx) {
+        if self.shown_pull().is_some_and(|opened| opened.left.get() <= 0.5) {
+            // What is above the bar has another height then.
+            tx.scroll_to_bottom_instant(PULL_PAGE);
+        }
         if let Some(opened) = self.pulls.as_mut().and_then(|page| page.opened.as_mut()) {
             opened.shows_talk = shows_talk;
         }

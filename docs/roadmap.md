@@ -666,6 +666,10 @@ Found out (2026-12-29):
 - GitHub's list of rights says what a comment needs, but not what `resolveReviewThread` needs, as that is GraphQL. The buttons go by
   `viewerCanResolve` and `viewerCanUnresolve`. If GitHub refuses it all the same, the page shows why.
 - Git's own server is a program that comes with git, `git http-backend`. So a test can push over HTTP without anything else.
+- Rune's diff view only draws the lines in sight when it scrolls itself, so the page of a pull request scrolls around it. What is below its
+  title is as high as the window, and `scroll_pull` in `app/src/state/pulls.rs` has the wheel move the page first. Rune only brings
+  things into view in the innermost of two such areas: what opens something further down also calls `scroll_to_bottom(PULL_PAGE)`.
+- To swipe in a test, use `wheel_event` with its phases, as `wheel` doesn't belong to a swipe that `wheel_began` has begun.
 - GitHub answers a request for a repository that the app doesn't have with `NOT_FOUND`, also when it exists. Public ones can always be
   read.
 

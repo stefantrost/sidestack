@@ -29,7 +29,8 @@ fn text(draft: &Draft, k: &Kit) -> El {
         .label("Comment")
         .placeholder("Write a comment. Markdown works.")
         .width(None)
-        .auto_grow(3, 14)
+        // It never scrolls itself, as the wheel moves the page.
+        .auto_grow(3, 1000)
         .return_inserts_newline(true)
         .on_edit_opt(move |s: &mut App| s.draft(id).map(|draft| &mut draft.text))
         .on_focus_change(move |s: &mut App, focused: bool, _: &mut Tx| {
@@ -68,7 +69,7 @@ pub fn below_thread(s: &App, opened: &OpenedPull, thread: &Thread, k: &Kit) -> O
     let answer = first.map(|first| {
         let place = Place::Thread { id: thread.id.clone(), first };
         let answer = button("Answer", ButtonVariant::Outline);
-        let answer = answer.on_press(move |s: &mut App| s.write(place.clone())).build(k);
+        let answer = answer.on_press(move |s: &mut App, tx: &mut Tx| s.write(place.clone(), tx)).build(k);
         answer.key(format!("answer-{}", thread.id))
     });
     let resolve = can_comment.then(|| resolve(opened, thread, k)).flatten();
@@ -94,7 +95,8 @@ pub fn whole(s: &App, can_comment: bool, k: &Kit) -> Option<El> {
         return Some(field(draft, k));
     }
     let begin = button("Write a comment", ButtonVariant::Outline);
-    let begin = begin.on_press(|s: &mut App| s.write(Place::Whole)).build(k).key("comment-whole");
+    let begin =
+        begin.on_press(|s: &mut App, tx: &mut Tx| s.write(Place::Whole, tx)).build(k).key("comment-whole");
     can_comment.then(|| row().child(begin))
 }
 
