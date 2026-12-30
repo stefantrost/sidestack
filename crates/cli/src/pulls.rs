@@ -7,18 +7,46 @@ use sidestack_core::describe::count;
 use sidestack_core::sending::Proposal;
 use sidestack_core::{Sidestack, text};
 
+#[derive(Debug, Clone, Copy)]
+pub enum Request<'a> {
+    Create(Proposal<'a>),
+    Push,
+    /// By number.
+    Merge(u64),
+}
+
 /// What is asked for, from the words behind `pr`. A description may begin with a dash, as a list does, so nothing in here
 /// is an option.
-pub fn parse<'a>(words: &[&'a str]) -> Option<Option<Proposal<'a>>> {
+pub fn parse<'a>(words: &[&'a str]) -> Option<Request<'a>> {
     match *words {
-        ["create", title, body] => Some(Some(Proposal { title, body })),
-        ["push"] => Some(None),
+        ["create", title, body] => Some(Request::Create(Proposal { title, body })),
+        ["push"] => Some(Request::Push),
+        ["merge", number] => number.trim_start_matches('#').parse().ok().map(Request::Merge),
         _ => None,
     }
 }
 
-/// Pushes the branch that is checked out in the project of the folder `here`.
-pub fn run(sidestack: &Sidestack, here: &Path, proposal: Option<Proposal>) -> Result<String> {
+/// Does it in the project of the folder `here`.
+pub fn run(sidestack: &Sidestack, here: &Path, request: Request) -> Result<String> {
+    match request {
+        Request::Create(proposal) => send(sidestack, here, Some(proposal)),
+        Request::Push => send(sidestack, here, None),
+        Request::Merge(number) => merge(sidestack, here, number),
+    }
+}
+
+fn merge(sidestack: &Sidestack, here: &Path, number: u64) -> Result<String> {
+    let merged = sidestack.merge_approved(&sidestack.facts_at(here)?, number)?;
+    let base = &merged.base;
+    let out = format!(
+        "Merged #{number} into {base} on GitHub as {}: {}\nHere, {base} is as it was. The user gets it with `git pull`.\n",
+        merged.by, merged.url
+    );
+    Ok(text::clean(&out))
+}
+
+/// Pushes the branch that is checked out.
+fn send(sidestack: &Sidestack, here: &Path, proposal: Option<Proposal>) -> Result<String> {
     if let Some(Proposal { title, body }) = proposal {
         ensure!(
             !title.trim().is_empty() && !body.trim().is_empty(),
@@ -47,15 +75,28 @@ pub fn run(sidestack: &Sidestack, here: &Path, proposal: Option<Proposal>) -> Re
 
 #[cfg(test)]
 mod tests {
-    use super::parse;
+    use super::{Request, parse};
 
     #[test]
     fn a_description_can_begin_with_a_dash() {
-        let new = parse(&["create", "Add login", "- Keeps the session\n- --json works"]).unwrap().unwrap();
+        let new = parse(&["create", "Add login", "- Keeps the session\n- --json works"]);
+        let Some(Request::Create(new)) = new else { panic!("{new:?}") };
         assert_eq!((new.title, new.body), ("Add login", "- Keeps the session\n- --json works"));
-        assert!(parse(&["push"]).unwrap().is_none());
-        for wrong in [&["create"][..], &["create", "Add login"], &["push", "main"], &["push", "--force"], &[]]
-        {
+        assert!(matches!(parse(&["push"]), Some(Request::Push)));
+        for number in ["12", "#12"] {
+            assert!(matches!(parse(&["merge", number]), Some(Request::Merge(12))));
+        }
+        let wrong: [&[&str]; 8] = [
+            &["create"],
+            &["create", "Add login"],
+            &["push", "main"],
+            &["push", "--force"],
+            &["merge"],
+            &["merge", "login"],
+            &["merge", "12", "--admin"],
+            &[],
+        ];
+        for wrong in wrong {
             assert!(parse(wrong).is_none(), "{wrong:?}");
         }
     }

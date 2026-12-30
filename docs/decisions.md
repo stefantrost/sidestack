@@ -853,3 +853,41 @@ Not chosen:
   it would show up as projects.
 - One tmux session for each agent. The user finds all of a project in one, as before, now with names on the tabs.
 - Copying dependencies and builds. What a project needs differs, and agents can tell. They are told how to do it without using space.
+
+## 79. The user merges with a click, and agents merge what the user has approved (user, details by agent, 2026-12-30)
+The user wants both: a button that merges in the PRs tab, and agents that can merge. This changes decision 77, which left approving and
+merging to GitHub, and decision 74, by which Sidestack never sends an approval. Now it does, but only for a click of the user.
+
+- An agent merges only when the user has approved the last commit. That approval is on GitHub, where others see it, and says more than an
+  agent's word that it was told to. Without one, the command says that it is missing, and never gives it.
+- The command checks that itself, also where GitHub demands no approval. GitHub's rule alone takes anybody's who can write there, and
+  keeps an old one after new commits, unless “Dismiss stale pull request approvals” is on.
+- Whose approval it has to be is the user who is signed in. An agent acts as the app and never as the user, whose token is only used to
+  know their name.
+- GitHub gets the commit that the user saw, for the approval and for the merge. If there is another one by then, it refuses.
+- “Merge…” asks once more, as nobody can take it back. “Approve” doesn't. The question says whether it also approves, how many threads
+  are open, and whether checks have failed. Those don't stop it: GitHub does where the rules say so.
+- It makes a merge commit if the repository allows that, and otherwise what it allows. One commit out of many would lose those that begin
+  with `fix:`, which Insights counts.
+- Nothing changes on this computer. Sidestack doesn't fetch (decision 2), and says that `git pull` gets it.
+
+Not chosen:
+
+- An agent that merges as soon as the user says so in the chat. GitHub can't check that, and text from elsewhere could tell it the same.
+- Merging by itself once it is approved, which GitHub offers. The user would have to turn it on for each repository, and couldn't say yes to
+  the code without starting the merge.
+- Deleting the branch after the merge. GitHub has a setting for its own, and the one here goes with its folder in the Plan tab.
+
+## 80. The app is only installed from the main branch (user, details by agent, 2026-12-30)
+Agents installed the app after each change. Since several work at once (decision 78), the last one to finish would have replaced the app
+with one that lacks what the others had brought. The user wants it to come from the main branch only.
+
+- `scripts/bundle.sh --install` checks that, as a sentence in `AGENTS.md` alone would be overlooked sooner or later. It has no option to
+  skip it, because an agent would use that.
+- It compares the files with those of `main` on GitHub, not the name of the branch. So it also works in the folder of an agent whose
+  branch was merged, and the user's folder doesn't have to be on `main`. It stops before it builds anything.
+- It fetches over HTTPS from the address in `Cargo.toml`, which needs no login. Agents often can't use the user's SSH key.
+- `TODO.md` may differ, as the user and agents change it all the time without a commit.
+- Somebody who changes Sidestack for themselves can still build it, and copy the app from `target`.
+
+Not chosen: building it on GitHub after each merge. That takes a certificate of Apple's (decision 39), or macOS refuses the download.

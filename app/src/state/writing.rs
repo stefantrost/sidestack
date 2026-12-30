@@ -4,13 +4,13 @@
 use std::collections::HashMap;
 
 use anyhow::Result;
-use rune::TextEdit;
+use rune::{TextEdit, Tx};
 use rune_kit::diff::{Annotation, FileDiff, LineRange, LineRef, Side};
 use sidestack_core::github::pulls::{Pull, Side as Part};
 use sidestack_core::github::writing::{Lines, Place};
 
 use super::page::Answer;
-use super::pulls::Pulled;
+use super::pulls::{PULL_PAGE, Pulled};
 use super::{App, News};
 
 /// A pull request, by the key of its project and its number.
@@ -96,7 +96,7 @@ impl App {
     }
 
     /// Begins a comment on lines of the changes.
-    pub fn write_on_lines(&mut self, lines: LineRange) {
+    pub fn write_on_lines(&mut self, lines: LineRange, tx: &mut Tx) {
         let (Some(file), Some(pull)) = (self.diff.files().get(lines.file), self.read_of_opened()) else {
             return;
         };
@@ -106,11 +106,13 @@ impl App {
         });
         let lines = Lines { commit: pull.commit.clone(), path: file.path().to_owned(), from, to };
         self.diff.set_selection(None);
-        self.write(Place::Lines(lines));
+        self.write(Place::Lines(lines), tx);
     }
 
     /// Begins a comment, or goes on with the one at that place.
-    pub fn write(&mut self, place: Place) {
+    pub fn write(&mut self, place: Place, tx: &mut Tx) {
+        // Otherwise its field could be below the edge of a small window.
+        tx.scroll_to_bottom(PULL_PAGE);
         let Some(whose) = self.opened_pull() else { return };
         let drafts = self.drafts.by_pull.entry(whose).or_default();
         if let Some(draft) = drafts.iter_mut().find(|draft| draft.place == place) {

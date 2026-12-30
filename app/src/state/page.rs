@@ -18,7 +18,7 @@ use sidestack_core::{Facts, docs};
 use super::commit::{self, Opened, diff_key};
 use super::pulls::Pulled;
 use super::security::Finding;
-use super::{App, MapPage, News, Tab, pull_key};
+use super::{App, MapPage, News, PULL_PAGE, Tab, pull_key};
 use crate::terminal;
 
 /// A session shown in detail.
@@ -225,6 +225,8 @@ impl App {
         self.chosen_file = Some(file);
         self.diff.set_collapsed(file, false);
         self.diff.scroll_to_file(file, tx);
+        // Does nothing for a commit.
+        tx.scroll_to_bottom(PULL_PAGE);
         // They have keys of their own.
         tx.focus(changes, false);
     }

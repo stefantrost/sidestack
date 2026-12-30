@@ -1,12 +1,11 @@
 //! Open pull requests, and what one of them changes and what was said about it.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use jiff::Timestamp;
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
-use serde_json::{Value, json};
+use serde_json::json;
 
-use super::http::{self, agent, refusal};
+use super::http::{agent, refusal};
 use super::{GitHub, Repository};
 use crate::text;
 
@@ -225,22 +224,6 @@ fn pull_query() -> String {
     )
 }
 
-/// What comes of a query.
-#[derive(Deserialize)]
-pub(super) struct Answer {
-    #[serde(default)]
-    data: Value,
-    #[serde(default)]
-    pub errors: Vec<Problem>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct Problem {
-    #[serde(rename = "type", default)]
-    kind: String,
-    pub message: String,
-}
-
 impl GitHub<'_> {
     pub fn pulls(&self, at: &Repository) -> Result<Found> {
         #[derive(Deserialize)]
@@ -248,7 +231,7 @@ impl GitHub<'_> {
             pulls: Nodes<Summary>,
         }
         let variables = json!({"owner": at.owner, "name": at.name});
-        let found: Option<Repository> = self.query(&list_query(), variables)?;
+        let found: Option<Repository> = self.graphql(&list_query(), &variables)?.repository()?;
         Ok(found.map_or(Found::Hidden, |Repository { pulls }| Found::Open {
             count: pulls.total_count,
             pulls: pulls.nodes,
@@ -272,7 +255,7 @@ impl GitHub<'_> {
             threads: Nodes<Thread>,
         }
         let variables = json!({"owner": at.owner, "name": at.name, "number": number});
-        let found: Option<Repository> = self.query(&pull_query(), variables)?;
+        let found: Option<Repository> = self.graphql(&pull_query(), &variables)?.repository()?;
         let Said { about, body, commit, comments, reviews, threads } =
             found.context("GitHub doesn't show it anymore")?.pull;
         let in_threads: usize = threads.nodes.iter().map(|thread| thread.comments.left_out()).sum();
@@ -283,7 +266,7 @@ impl GitHub<'_> {
         comments.sort_by_key(|comment| comment.time);
         let patch = self.patch(at, number)?;
         // When that can't be known, trying tells.
-        let can_comment = self.can_comment(at).unwrap_or(true);
+        let can_comment = self.rights(at).map_or(true, |rights| rights.can_comment);
         Ok(Pull { about, body, comments, threads: threads.nodes, left_out, patch, commit, can_comment })
     }
 
@@ -301,27 +284,5 @@ impl GitHub<'_> {
             406 => Ok(None),
             _ => Err(refusal(reply)),
         }
-    }
-
-    /// The `repository` that a query asks for. `None` when GitHub doesn't show it.
-    fn query<T: DeserializeOwned>(&self, query: &str, variables: Value) -> Result<Option<T>> {
-        let mut answer = self.graphql(query, variables)?;
-        match answer.errors.first() {
-            Some(problem) if matches!(&*problem.kind, "NOT_FOUND" | "FORBIDDEN") => Ok(None),
-            Some(problem) => bail!("GitHub answered: {}", text::clean(&problem.message)),
-            None => {
-                let found = answer.data.get_mut("repository").map(Value::take).unwrap_or_default();
-                serde_json::from_value(found).context("GitHub's answer has another form than expected")
-            }
-        }
-    }
-
-    pub(super) fn graphql(&self, query: &str, variables: Value) -> Result<Answer> {
-        let request = json!({"query": query, "variables": variables});
-        let reply = self.ask(|token| {
-            let post = agent().post(format!("{}/graphql", self.site.api));
-            Ok(post.header("Authorization", format!("Bearer {token}")).send_json(&request)?)
-        })?;
-        http::json(reply)
     }
 }

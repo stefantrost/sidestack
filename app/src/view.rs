@@ -84,6 +84,11 @@ pub fn paragraph(line: &str, color: Color, k: &Kit) -> El {
     text(line.to_owned()).font(k.ty.body).color(color).wrap().selectable(true)
 }
 
+/// What went wrong last, if anything did.
+pub fn problem(s: &App, k: &Kit) -> Option<El> {
+    s.error.as_ref().map(|error| paragraph(error, k.c.danger.fg, k).key("error"))
+}
+
 pub fn small(line: &str, k: &Kit) -> El {
     text(line.to_owned()).font(k.ty.small).color(k.c.text_faint).wrap()
 }

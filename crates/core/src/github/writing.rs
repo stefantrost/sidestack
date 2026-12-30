@@ -1,13 +1,12 @@
 //! What the user writes on a pull request. Each comment is sent at once, in their name.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use serde::de::IgnoredAny;
 use serde_json::{Value, json};
 
 use super::http::{self, agent};
 use super::pulls::Side;
 use super::{GitHub, Repository};
-use crate::text;
 
 /// What a comment is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,11 +74,7 @@ impl GitHub<'_> {
 
     /// Marks a thread as resolved, or opens it again. Only GraphQL can.
     pub fn resolve(&self, thread: &str, is_resolved: bool) -> Result<()> {
-        let answer = self.graphql(resolving(is_resolved), json!({"thread": thread}))?;
-        if let Some(problem) = answer.errors.first() {
-            bail!("GitHub answered: {}", text::clean(&problem.message));
-        }
-        Ok(())
+        self.graphql(resolving(is_resolved), &json!({"thread": thread}))?.done()
     }
 }
 

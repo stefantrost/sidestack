@@ -140,7 +140,7 @@ mod tests {
     use std::{fs, thread};
 
     use anyhow::Result;
-    use rune::{Env, Key, MenuItem, Mods, Runtime, TrayItem};
+    use rune::{Env, GesturePhase, Key, MenuItem, Mods, Runtime, TrayItem, WheelEvent};
     use serde_json::{Value, json};
     use sidestack_core::config::{Day, Provider};
     use sidestack_core::git::Commit;
@@ -2425,6 +2425,107 @@ mod tests {
     }
 
     #[test]
+    fn a_pull_request_gives_its_changes_the_whole_page_and_keeps_the_switch() {
+        let file = |name: &str| {
+            let lines: String = (0..80).map(|i| format!("+{name} {i}\n")).collect();
+            format!(
+                "diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n+++ b/{name}\n@@ -0,0 +1,80 @@\n{lines}"
+            )
+        };
+        let mut pull = pull_with(&[talk("one", 5, false, &["Why that?"])]);
+        pull["body"] = "One line.\n\nAnother line.\n\nThe last line.".into();
+        pull["comments"]["nodes"] = (0..30).map(|i| said(&format!("Comment {i}"))).collect();
+        let answers = Arc::new(Mutex::new(vec![
+            ("mutation", r#"{"errors": [{"message": "Not allowed"}]}"#.to_owned()),
+            ("GET /api/repos/zoe/alpha/pulls/12 ", ["a.txt", "b.txt", "c.txt"].map(file).concat()),
+            ("/api/graphql", answer_with(&pull)),
+        ]));
+        let mut window = window_on_github(github(&answers), true);
+        window.pick("pulls");
+        window.wait("the list", |w| w.rt.find("pull-12").is_some());
+        window.click("pull-12");
+        window.wait("the thread", |w| w.rt.find("resolve-one").is_some());
+        window.settle();
+
+        let bar = |w: &Window| w.rt.find("show-changes").unwrap().1;
+        let first_row = |w: &Window| w.rt.state.diff.visible_rows().start;
+        /// Moves two fingers by each of these in turn, without lifting them.
+        fn swipe(window: &mut Window, (x, y): (f32, f32), moves: &[f32]) {
+            let touch = |window: &mut Window, dy: f32, phase| {
+                window.rt.wheel_event(WheelEvent::new(0.0, dy).at(x, y).precise(true).phase(phase));
+                window.rt.frame(1.0 / 60.0);
+            };
+            touch(window, 0.0, GesturePhase::Began);
+            for way in moves {
+                (0..10).for_each(|_| touch(window, way / 10.0, GesturePhase::Moved));
+            }
+            touch(window, 0.0, GesturePhase::Ended);
+            window.settle();
+        }
+        let code = (800.0, 500.0);
+        let (start, first) = (bar(&window), first_row(&window));
+        assert!(
+            start > 200.0 && window.shows("The last line."),
+            "it is below what the author wrote: {start}"
+        );
+        swipe(&mut window, code, &[-60.0]);
+        assert!((bar(&window) - (start - 60.0)).abs() < 2.0 && first_row(&window) == first, "the page moved");
+
+        // One swipe goes on from the page to the code, and the other way round.
+        swipe(&mut window, code, &[-800.0]);
+        let top = bar(&window);
+        assert!(top < 110.0 && first_row(&window) > 5, "{top}, {}", first_row(&window));
+        swipe(&mut window, code, &[2000.0]);
+        assert_eq!((bar(&window), first_row(&window)), (start, first));
+        swipe(&mut window, code, &[-800.0, 2000.0, -60.0]);
+        assert!((bar(&window) - (start - 60.0)).abs() < 2.0 && first_row(&window) == first);
+        // So it does from the list of files, and from the bar.
+        let list = window.rt.find("file-0").unwrap();
+        swipe(&mut window, list, &[-2000.0]);
+        assert_eq!((bar(&window), first_row(&window)), (top, first));
+        swipe(&mut window, (code.0, top), &[-300.0]);
+        assert!(bar(&window) == top && first_row(&window) > 5);
+
+        // The keys and the list lead to a file, which has the whole page, too.
+        for way in ["]", "file-1"] {
+            swipe(&mut window, code, &[9000.0]);
+            assert_eq!(bar(&window), start);
+            if way == "]" {
+                window.write(way)
+            } else {
+                window.click(way)
+            }
+            window.settle();
+            assert_eq!((bar(&window), window.rt.state.diff.visible_file()), (top, 1), "{way}");
+        }
+
+        // Both parts have the whole page then, and what went wrong is seen.
+        window.click("show-talk");
+        window.settle();
+        assert_eq!(bar(&window), top);
+        swipe(&mut window, code, &[-400.0]);
+        assert_eq!(bar(&window), top);
+        window.click("show-changes");
+        window.settle();
+        assert_eq!(bar(&window), top);
+        window.rt.update(|s, tx| s.choose_file(0, "", tx));
+        window.settle();
+        window.click("resolve-one");
+        window.wait("the refusal", |w| w.rt.find("error").is_some());
+        window.settle();
+        let (_, y) = window.rt.find("error").unwrap();
+        assert!(y > 50.0 && y < bar(&window), "{y}");
+
+        // The tab leads back from anywhere on the page.
+        window.click("tab-pulls");
+        window.settle();
+        window.click("pull-12");
+        window.wait("the thread", |w| w.rt.find("resolve-one").is_some());
+        window.settle();
+        assert_eq!(bar(&window), start);
+    }
+
+    #[test]
     fn a_comment_stays_until_github_has_it() {
         const COMMENT: &str = "POST /api/repos/zoe/alpha/pulls/12/comments ";
         const REFUSED: &str = r#"4{"message": "Validation Failed"}"#;
@@ -2450,8 +2551,7 @@ mod tests {
         assert!(window.shows("It wasn't sent: GitHub answered 422 Unprocessable Entity: Validation Failed"));
 
         // It outlives the page, and the code that it is about.
-        window.click("back-from-pull");
-        window.settle();
+        window.scroll_and_click("back-from-pull");
         assert!(window.shows("1 comment not sent yet"));
         answers.lock().unwrap()[1].1 = PATCH.replace("a.txt", "b.txt");
         window.rt.state.refresh();
@@ -2500,6 +2600,8 @@ mod tests {
         window.write("Why?");
         assert_eq!(window.rt.state.drafts()[0].text.text, "Why?");
         let id = window.rt.state.drafts()[0].id;
+        let (_, send) = window.rt.find(&format!("send-{id}")).unwrap();
+        assert!(send < window.rt.find("terminal-below").unwrap().1, "it is seen in the small page");
         // Without the field, the keys are the terminal's again.
         window.scroll_and_click(&format!("discard-{id}"));
         window.write("ls");
@@ -2559,6 +2661,90 @@ mod tests {
         let id = window.rt.state.drafts()[0].id;
         window.scroll_and_click(&format!("discard-{id}"));
         assert!(window.rt.state.drafts().is_empty());
+    }
+
+    #[test]
+    fn a_pull_request_is_merged_once_the_user_has_confirmed_it() {
+        /// The answer about merging, with the approval of the user or without.
+        fn standing(mergeable: &str, is_approved: bool) -> String {
+            let review = json!({"state": "APPROVED", "commit": {"oid": "c0ffee"}});
+            let reviews = if is_approved { vec![review] } else { Vec::new() };
+            let pull = json!({
+                "url": "", "state": "OPEN", "base": "main", "commit": "c0ffee", "is_draft": false,
+                "mergeable": mergeable, "status": "CLEAN", "author": null, "reviews": {"nodes": reviews},
+            });
+            json!({"data": {"repository": {"merge": true, "squash": true, "pull": pull}}}).to_string()
+        }
+        const MERGE: usize = 0;
+        const MERGING: usize = 2;
+        const PULL: usize = 4;
+        let mut pull = pull_with(&[]);
+        pull["decision"] = json!("REVIEW_REQUIRED");
+        let answers = Arc::new(Mutex::new(vec![
+            ("PUT /api/repos/zoe/alpha/pulls/12/merge ", r#"4{"message": "Try again"}"#.to_owned()),
+            ("POST /api/repos/zoe/alpha/pulls/12/reviews ", "{}".to_owned()),
+            ("mergeCommitAllowed", standing("CONFLICTING", false)),
+            ("GET /api/repos/zoe/alpha/pulls/12 ", PATCH.to_owned()),
+            ("/api/graphql", answer_with(&pull)),
+        ]));
+        let mut window = window_on_github(github(&answers), true);
+        let change = |i: usize, answer: String| answers.lock().unwrap()[i].1 = answer;
+        let asks = |w: &Window| w.rt.find("merge-question").is_some();
+        window.pick("pulls");
+        window.wait("the list", |w| w.rt.find("pull-12").is_some());
+        window.click("pull-12");
+        window.wait("the buttons", |w| w.rt.find("ask-to-merge").is_some());
+        assert!(window.shows("It conflicts with main, so it can't be merged."));
+        window.click("ask-to-merge");
+        window.settle();
+        assert!(!asks(&window));
+
+        // It is asked first, and not anymore once there are other commits.
+        change(MERGING, standing("MERGEABLE", false));
+        window.rt.state.refresh();
+        window.wait("that it can be merged", |w| !w.shows("It conflicts"));
+        window.click("ask-to-merge");
+        window.settle();
+        assert!(window.shows("This merges login into main on GitHub, in your name, and approves it."));
+        window.click("cancel-merge");
+        window.settle();
+        assert!(!asks(&window));
+        window.click("ask-to-merge");
+        window.settle();
+        pull["commit"] = json!("d00d");
+        change(PULL, answer_with(&pull));
+        window.rt.state.refresh();
+        window.wait("the other commit", |w| !asks(w));
+        pull["commit"] = json!("c0ffee");
+        change(PULL, answer_with(&pull));
+        window.rt.state.refresh();
+        let is_back = |w: &Window| {
+            let read = w.rt.state.shown_pull().and_then(|opened| opened.read.as_ref()?.as_ref().ok());
+            read.is_some_and(|pull| pull.commit == "c0ffee")
+        };
+        window.wait("the first commit", is_back);
+
+        // GitHub takes the approval, but doesn't merge.
+        window.click("ask-to-merge");
+        window.settle();
+        pull["decision"] = json!("APPROVED");
+        change(PULL, answer_with(&pull));
+        change(MERGING, standing("MERGEABLE", true));
+        window.click("merge-pull");
+        window.wait("the refusal", |w| w.rt.find("error").is_some());
+        assert!(window.shows("Can't merge #12: it is approved now, but not merged: GitHub answered 422"));
+        window.wait("the approval", |w| w.shows("You approved it, so an agent can merge it"));
+        assert!(window.rt.find("approve-pull").is_none() && !asks(&window));
+
+        window.click("ask-to-merge");
+        window.settle();
+        assert!(window.shows("in your name.") && !window.shows("and approves it"));
+        pull["state"] = json!("MERGED");
+        change(MERGE, "{}".into());
+        change(PULL, answer_with(&pull));
+        window.click("merge-pull");
+        window.wait("that it is merged", |w| w.shows("merged · approved"));
+        assert!(window.rt.find("ask-to-merge").is_none() && window.rt.find("error").is_none());
     }
 
     #[test]

@@ -2,7 +2,8 @@
 # Builds target/Sidestack.app, with the window and the `sidestack` command. Needs Xcode for the icon.
 # It is signed for this Mac only, unless SIGN_IDENTITY names a certificate.
 # With --install, also copies it to /Applications, closing the running copy before and opening it after, and links
-# the command where Homebrew would.
+# the command where Homebrew would. That only takes what the main branch has on GitHub: an app from another branch would
+# lack what the others have brought.
 set -eu
 cd "$(dirname "$0")/.."
 # Whatever is set outside: what is packed below has to be what was just built.
@@ -10,6 +11,17 @@ export CARGO_TARGET_DIR="$PWD/target"
 
 installed=/Applications/Sidestack.app
 running() { pgrep -qf "^$installed/Contents/MacOS/sidestack-app"; }
+
+# Over HTTPS, which needs no login. TODO.md is the user's to change at any time, and isn't in the app.
+check_main() {
+    git fetch -q "$(sed -n 's/^repository = "\(.*\)"/\1/p' Cargo.toml)" main
+    git diff --quiet FETCH_HEAD -- . ':!TODO.md' || {
+        echo "Not installed: this folder isn't what main has on GitHub. To try a branch, use scripts/try.sh." >&2
+        echo "Is the branch merged by now? Then run 'git merge FETCH_HEAD' and this again." >&2
+        exit 1
+    }
+}
+[ "${1:-}" != --install ] || check_main
 
 scripts/zig.sh
 cargo build --release --locked -p sidestack-app -p sidestack
