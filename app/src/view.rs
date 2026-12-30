@@ -1,6 +1,6 @@
 //! What the pages are made of. The window that they are in is in [`crate::window`].
 
-use rune::{Color, El, ScrollSpec, col, row, text};
+use rune::{Color, El, Icon, ScrollSpec, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Kit, Markdown, MissingImage, Spinner, watch_scroll_viewport,
 };
@@ -12,6 +12,12 @@ use crate::state::{App, Tab, can_follow};
 pub const WIDTH: f32 = 760.0;
 /// Key of the lists of tickets or ideas. The page they scroll with has to know it.
 pub const LISTS: &str = "tickets";
+
+pub static BIN: Icon = Icon {
+    name: "bin",
+    view: 16.0,
+    body: r#"<path d="M3 4.5H13M6.25 4.5V3H9.75V4.5M4.25 4.5L4.75 13H11.25L11.75 4.5M6.75 7V10.5M9.25 7V10.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" fill="none"/>"#,
+};
 
 pub fn button(label: &str, variant: ButtonVariant, press: fn(&mut App), k: &Kit) -> El {
     Button::new(label).variant(variant).control_size(ControlSize::Regular).on_press(press).build(k)
@@ -76,6 +82,11 @@ fn markdown(text: &str, doc: &str) -> Markdown {
 
 pub fn paragraph(line: &str, color: Color, k: &Kit) -> El {
     text(line.to_owned()).font(k.ty.body).color(color).wrap().selectable(true)
+}
+
+/// What went wrong last, if anything did.
+pub fn problem(s: &App, k: &Kit) -> Option<El> {
+    s.error.as_ref().map(|error| paragraph(error, k.c.danger.fg, k).key("error"))
 }
 
 pub fn small(line: &str, k: &Kit) -> El {

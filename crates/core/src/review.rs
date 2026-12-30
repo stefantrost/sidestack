@@ -16,6 +16,7 @@ use crate::text::last_question;
 use crate::todo::{self, Ticket};
 use crate::tools::Tool;
 use crate::turns::State;
+use crate::worktrees;
 
 pub struct Review {
     /// How the last turn went, as far as that is known. `Working` when it isn't over, though the agent
@@ -54,7 +55,7 @@ pub fn read(home: &Path, facts: &Facts, session: &Session) -> Result<Review> {
     let recalled = sessions::recall(home, session)?;
     let dir = &facts.project.path;
     let (commits, files) = match &facts.git {
-        Some(git) => (commits(dir, git, facts, session)?, uncommitted(dir, git, &recalled.edits)?),
+        Some(git) => (commits(dir, git, facts, session)?, left_open(dir, git, session, &recalled.edits)?),
         None => (Vec::new(), Vec::new()),
     };
 
@@ -158,6 +159,16 @@ fn unmerged(commits: &[Commit]) -> Vec<Left> {
     }
     let left = |(branch, commits): (&str, usize)| Left::Unmerged { branch: branch.into(), commits };
     branches.into_iter().map(left).collect()
+}
+
+/// [`uncommitted`] in the folder that the session ran in: a worktree has files of its own.
+fn left_open(dir: &Path, git: &Git, session: &Session, edits: &[Edit]) -> Result<Vec<PathBuf>> {
+    let place = worktrees::around(dir, &session.cwd);
+    if place == dir {
+        return uncommitted(dir, git, edits);
+    }
+    let Some(look) = git::look(&place)? else { return Ok(Vec::new()) };
+    uncommitted(&place, &git::read(&place, &look)?, edits)
 }
 
 /// Files that were changed in the session and not committed since.

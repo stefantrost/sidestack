@@ -180,20 +180,27 @@ impl App {
         }
     }
 
-    /// The ticket to do next, which is the first that doesn't wait for the user, and the agent for it:
-    /// the one used last in the project, if it is still installed.
+    /// The ticket to do next, which is the first that neither waits for the user nor is under way, and the agent for it.
     pub fn next_ticket(&self) -> Option<(&Ticket, Tool)> {
         let mut next = self.tickets().filter(|t| t.section == todo::Section::Next && !t.done);
-        let ticket = next.find(|t| !t.is_waiting())?;
+        let ticket = next.find(|t| !t.is_waiting() && !self.is_under_way(t))?;
+        Some((ticket, self.usual_tool()?))
+    }
+
+    /// The agent used last in the project, if it is still installed, or else the first that is.
+    pub fn usual_tool(&self) -> Option<Tool> {
         let last = self.project()?.sessions.first().map(|session| session.tool);
-        let last = last.filter(|tool| self.tools.contains(tool));
-        Some((ticket, last.or(self.tools.first().copied())?))
+        last.filter(|tool| self.tools.contains(tool)).or(self.tools.first().copied())
     }
 
     pub fn start_ticket(&mut self) {
         // The agent may have been faster than the last look.
         self.read_plans();
         let (Some((ticket, tool)), Some(facts)) = (self.next_ticket(), self.project()) else { return };
+        if self.can_branch() {
+            let ticket = ticket.clone();
+            return self.start_ticket_on_branch(&ticket, tool);
+        }
         let (message, dir) = (todo::message(ticket), facts.project.path.clone());
         self.open_agent("Can't start the agent", dir, move |rules| tool.command_with(&message, rules));
     }

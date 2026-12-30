@@ -5,7 +5,7 @@ use rune::{MenuItem, Tray, TrayItem};
 use sidestack_core::Status;
 use sidestack_core::tools::Tool;
 
-use super::App;
+use super::{App, has_pulls};
 
 /// What the items in the menu bar depend on.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -14,11 +14,15 @@ pub struct Offers {
     pub opens: bool,
     /// Whether that may have code.
     pub has_code: bool,
+    /// See [`App::can_branch`].
+    pub can_branch: bool,
     /// See [`App::way_back`].
     pub way_back: Option<String>,
     pub tools: Vec<Tool>,
     /// Whether its repository has a page.
     pub has_page: bool,
+    /// Whether it can have pull requests.
+    pub has_pulls: bool,
 }
 
 impl App {
@@ -29,9 +33,11 @@ impl App {
         Offers {
             opens: true,
             has_code: facts.status != Status::Empty,
+            can_branch: self.can_branch(),
             way_back: self.way_back(),
             tools: self.tools.clone(),
             has_page: facts.git.as_ref().is_some_and(|git| git.page.is_some()),
+            has_pulls: has_pulls(facts),
         }
     }
 

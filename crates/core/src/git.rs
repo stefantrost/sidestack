@@ -83,8 +83,8 @@ pub fn look(dir: &Path) -> Result<Option<Look>> {
 pub fn read(dir: &Path, look: &Look) -> Result<Git> {
     let mut git = Git::default();
     let unborn = parse_status(&look.status, &mut git);
-    let remotes = run(dir, &["remote"])?;
-    let remote = remotes.lines().find(|r| *r == "origin").or(remotes.lines().next());
+    let remote = remote(dir)?;
+    let remote = remote.as_deref();
     if let Some(remote) = remote {
         git.has_remote = true;
         // A remote may have no address.
@@ -103,6 +103,12 @@ pub fn read(dir: &Path, look: &Look) -> Result<Git> {
     git.unpushed = unpushed.trim().parse().context("unexpected `git rev-list` output")?;
     git.read_commits(dir)?;
     Ok(git)
+}
+
+/// The remote that counts when there are several.
+fn remote(dir: &Path) -> Result<Option<String>> {
+    let remotes = run(dir, &["remote"])?;
+    Ok(remotes.lines().find(|r| *r == "origin").or(remotes.lines().next()).map(str::to_owned))
 }
 
 impl Git {
@@ -427,12 +433,17 @@ impl Diff {
     }
 }
 
-/// Calls `take` with each commit on any branch, the newest first, and what it added: its message with an empty path,
+/// Calls `take` with each commit of these revisions, the newest first, and what it added: its message with an empty path,
 /// then the new lines of each file, which can come in several pieces. Returns how many commits there are.
-pub fn each_addition(dir: &Path, mut take: impl FnMut(&Commit, &str, &str)) -> Result<usize> {
-    let what = ["log", "--all", "--patch", "--unified=0", "--no-renames", "--no-diff-merges", "--no-color"];
+pub fn each_addition(
+    dir: &Path,
+    revisions: &[&str],
+    mut take: impl FnMut(&Commit, &str, &str),
+) -> Result<usize> {
+    let what = ["log", "--patch", "--unified=0", "--no-renames", "--no-diff-merges", "--no-color"];
     let how = ["--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
-    let log = run(dir, &[&what[..], &how, &["--format=%x1e%h%x1f%ct%x1f%at%x1f%s%x00%b%x00"]].concat())?;
+    let form = ["--format=%x1e%h%x1f%ct%x1f%at%x1f%s%x00%b%x00"];
+    let log = run(dir, &[&what[..], &how, &form, revisions].concat())?;
     let mut count = 0;
     for part in log.trim_start_matches('\u{1e}').split("\n\u{1e}").filter(|part| !part.is_empty()) {
         let mut parts = part.splitn(3, '\0');
@@ -466,6 +477,88 @@ fn additions(patch: &str) -> Vec<(&str, String)> {
         }
     }
     all
+}
+
+/// What a branch has that the remote doesn't, as of the last fetch.
+#[derive(Debug)]
+pub struct Outgoing {
+    pub hash: String,
+    pub commits: usize,
+    /// How many of them are on the main branch here, too.
+    pub of_main: usize,
+    remote: String,
+    /// All that the remote has.
+    known: String,
+}
+
+impl Outgoing {
+    /// Those commits, for git.
+    pub fn range(&self) -> [&str; 3] {
+        [&self.hash, "--not", &self.known]
+    }
+}
+
+pub fn outgoing(dir: &Path, branch: &str, main: &str) -> Result<Outgoing> {
+    let remote = remote(dir)?.context("there is no remote")?;
+    let known = format!("--remotes={remote}");
+    let hash = run(dir, &["rev-parse", "--verify", &format!("{HEADS}{branch}")])?.trim().to_owned();
+    let count = |from: &str| -> Result<usize> {
+        let count = run(dir, &["rev-list", "--count", from, "--not", &known])?;
+        count.trim().parse().context("unexpected `git rev-list` output")
+    };
+    let commits = count(&hash)?;
+    // Fails when there is no main branch here, or it shares nothing with this one.
+    let shared = run(dir, &["merge-base", &hash, &format!("{HEADS}{main}")]).ok();
+    let of_main = shared.map_or(Ok(0), |shared| count(shared.trim()))?;
+    Ok(Outgoing { hash, commits, of_main, remote, known })
+}
+
+/// Pushes what is new on a branch to the repository at `address`, where the header `login` lets it in. The branch only
+/// moves forward there, and no tags go along. What the user has set for git doesn't count, or it could go there in their
+/// name.
+pub fn push(dir: &Path, address: &str, login: &str, branch: &str, new: &Outgoing) -> Result<()> {
+    let to = format!("{}:{HEADS}{branch}", new.hash);
+    let mut git =
+        command(dir, &["push", "--quiet", "--no-follow-tags", "--recurse-submodules=no", address, &to]);
+    let_in(&mut git, address, login);
+    output(git, "push")?;
+    // As git itself notes it for a remote with a name.
+    run(dir, &["update-ref", &format!("refs/remotes/{}/{branch}", new.remote), &new.hash])?;
+    Ok(())
+}
+
+/// Gets something from the repository at `address`, where the header `login` lets git in. `what` says where it goes here.
+pub fn fetch(dir: &Path, address: &str, login: &str, what: &str) -> Result<()> {
+    let mut git = command(
+        dir,
+        &["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", address, what],
+    );
+    let_in(&mut git, address, login);
+    output(git, "fetch").map(drop)
+}
+
+/// Has git use only this header to get in at `address`, and nothing that the user has set.
+fn let_in(git: &mut Command, address: &str, login: &str) {
+    git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TERMINAL_PROMPT", "0");
+    // Not as an argument, which every program on the computer can read.
+    let header = format!("http.{address}.extraHeader");
+    git.env("GIT_CONFIG_COUNT", "2")
+        .env("GIT_CONFIG_KEY_0", "credential.helper")
+        .env("GIT_CONFIG_VALUE_0", "")
+        .env("GIT_CONFIG_KEY_1", header)
+        .env("GIT_CONFIG_VALUE_1", login);
+}
+
+/// The hash of the commit that `name` stands for.
+pub fn hash_of(dir: &Path, name: &str) -> Result<String> {
+    Ok(run(dir, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")])?.trim().to_owned())
+}
+
+/// What changed from one commit to the other, as GitHub shows it.
+pub fn changes_between(dir: &Path, from: &str, to: &str) -> Result<String> {
+    let form = ["diff", "--unified=3", "--inter-hunk-context=0", "--find-renames", "--submodule=short"];
+    let how = ["--diff-algorithm=default", "--indent-heuristic"];
+    run(dir, &[&form[..], &how, &PLAIN, &[from, to]].concat())
 }
 
 /// Whether a remote has a commit, as of the last fetch.
@@ -641,9 +734,7 @@ fn show_within(dir: &Path, hash: &str, whole: usize, most: usize) -> Result<Show
     let (author, message) = about.split_once('\u{1f}').context("unexpected `git show` output")?;
     let patch = |context: &str, most: usize| {
         let form = ["show", "--format=", "--patch", "--find-renames", "--submodule=short", context];
-        // Whatever the user has set for their own eyes.
-        let plain = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
-        run_up_to(dir, &[&form[..], &plain, &[hash]].concat(), most)
+        run_up_to(dir, &[&form[..], &PLAIN, &[hash]].concat(), most)
     };
     let patch = match patch("--unified=1000000", whole)? {
         Some(patch) => patch,
@@ -651,6 +742,10 @@ fn show_within(dir: &Path, hash: &str, whole: usize, most: usize) -> Result<Show
     };
     Ok(Shown { author: text::clean(author), message: text::clean(message).trim().to_owned(), patch })
 }
+
+/// For a patch, whatever the user has set for their own eyes.
+const PLAIN: [&str; 5] =
+    ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
 
 /// Like [`run`], or `None` when git prints more than `most` bytes.
 fn run_up_to(dir: &Path, args: &[&str], most: usize) -> Result<Option<String>> {
@@ -677,6 +772,7 @@ fn command(dir: &Path, args: &[&str]) -> Command {
         .args(["-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"])
         // What the user may have set for their own eyes.
         .args(["-c", "core.quotepath=false", "-c", "log.showSignature=false", "-c", "log.showRoot=true"])
+        .args(["-c", "diff.suppressBlankEmpty=false"])
         .args(args)
         .current_dir(dir)
         .env_remove("GIT_DIR")
@@ -685,7 +781,7 @@ fn command(dir: &Path, args: &[&str]) -> Command {
     git
 }
 
-fn run(dir: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn run(dir: &Path, args: &[&str]) -> Result<String> {
     output(command(dir, args), args[0])
 }
 

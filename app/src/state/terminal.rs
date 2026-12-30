@@ -148,7 +148,7 @@ impl App {
     }
 
     /// Runs `work` with the key of what is shown, and shows the tmux session it returns.
-    fn show_in_terminal(
+    pub(super) fn show_in_terminal(
         &mut self,
         failure: &'static str,
         work: impl FnOnce(&str) -> Result<String> + Send + 'static,
@@ -311,6 +311,7 @@ impl App {
         menu || self.arranging.naming.is_some()
             || self.new_project.is_some()
             || self.planning.typing
+            || self.is_writing()
             || is_searching
     }
 

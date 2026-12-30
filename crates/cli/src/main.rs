@@ -1,4 +1,5 @@
 mod insights;
+mod pulls;
 mod render;
 mod security;
 
@@ -19,6 +20,12 @@ Usage:
   sidestack insights [<list> | <path>]
   sidestack gate [--staged]
   sidestack security [packages | sbom | uses <package>]
+  sidestack branch <name>
+  sidestack pr create <title> <description>
+  sidestack pr push
+  sidestack pr merge <number>
+  sidestack pr show <number>
+  sidestack pr review <number> < findings.json
 
   <project> is a name, or group/name when two projects share one.
   --json  print JSON
@@ -46,6 +53,31 @@ Usage:
   packages  list all packages that the project is built from, with what brings them
   sbom      print the same as an SBOM, in the format CycloneDX 1.6
   uses      list the projects that are built from a package, with each version of it
+
+  branch makes a folder for a branch of the project in this folder, and prints where it is. So
+  several agents can work on a project at once, each on a branch of its own. The branch is
+  made from the main one, unless it is there already. The folder is a worktree of git, below
+  .worktrees in the project, which git ignores. Files that git ignores aren't in it, such as
+  dependencies and builds. `git worktree remove` deletes it.
+
+  pr is for agents, to get their work to GitHub when the user wants a pull request. It pushes
+  the branch that is checked out in this folder, in the name of the app that the user has
+  created in the PRs tab. The main branch and tags stay as they are, and nothing is
+  overwritten. It refuses to publish commits of the main branch that the user hasn't pushed,
+  and keys or tokens.
+  create  open a pull request. The description is Markdown
+  push    add the new commits of the branch to its open pull request
+  merge   merge a pull request, when the user wants it. It refuses unless the user has approved
+          the last commit, with Approve in the PRs tab or on GitHub
+  show    print what a pull request is for and what was said about it. Comments by people who
+          can't write in the repository are left out, as they could tell an agent what to do
+  review  write a review, each finding at its line. It is about the commit that is checked out
+          in this folder, and refuses all of it when a line isn't among the changes or says
+          something else. The input is JSON:
+          {\"summary\": \"...\", \"findings\": [{\"path\": \"src/a.rs\", \"line\": 42,
+          \"code\": \"what line 42 says\", \"body\": \"Markdown\"}]}. For several lines, \"from\" is
+          the first, and \"code\" what that one says. For one that was taken out, add
+          \"removed\": true
 ";
 
 fn main() -> ExitCode {
@@ -81,6 +113,9 @@ enum Request<'a> {
         staged: bool,
     },
     Security(Security<'a>),
+    /// By name.
+    Branch(&'a str),
+    Pull(pulls::Request<'a>),
 }
 
 enum Security<'a> {
@@ -114,6 +149,18 @@ impl<'a> Security<'a> {
 
 /// `None` when it is how to use the command.
 fn parse(args: &[String]) -> Result<Option<Request<'_>>> {
+    match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["pr", "-h" | "--help", ..] | ["pr", _, "-h" | "--help"] => Ok(None),
+        ["pr", ref words @ ..] => {
+            let pull = pulls::parse(words).with_context(|| format!("unknown command\n\n{USAGE}"))?;
+            Ok(Some(Request::Pull(pull)))
+        }
+        _ => parse_with_flags(args),
+    }
+}
+
+/// All but `pr`, whose words can begin with a dash.
+fn parse_with_flags(args: &[String]) -> Result<Option<Request<'_>>> {
     let (flags, words): (Vec<&str>, Vec<&str>) =
         args.iter().map(String::as_str).partition(|a| a.starts_with('-'));
     if flags.iter().any(|f| matches!(*f, "-h" | "--help")) {
@@ -129,6 +176,7 @@ fn parse(args: &[String]) -> Result<Option<Request<'_>>> {
             let what = Security::parse(what).with_context(|| format!("unknown command\n\n{USAGE}"))?;
             (Request::Security(what), &[])
         }
+        ["branch", name] => (Request::Branch(name), &[]),
         [] => return Ok(None),
         _ => bail!("unknown command\n\n{USAGE}"),
     };
@@ -152,16 +200,25 @@ fn run(args: &[String]) -> Result<String> {
         Request::Insights(what) => insights::run(&sidestack, what, &style),
         Request::Gate { .. } => insights::gate(&sidestack),
         Request::Security(what) => what.run(&sidestack, &style),
-        Request::List { json } => {
-            let all = sidestack.scan()?;
-            if json { pretty(&json!(all)) } else { Ok(render::list(&all, &style)) }
+        Request::Branch(name) => {
+            let made = sidestack.branch_at(&insights::here()?, name)?;
+            Ok(format!("{}\n", made.path.display()))
         }
-        Request::Show { name, json } => {
-            let all = sidestack.scan()?;
-            let facts = project::find(&all, name, |f| &f.project)?;
-            if json { pretty(&json!(facts)) } else { Ok(render::show(facts, &style)) }
-        }
+        Request::Pull(pull) => pulls::run(&sidestack, &insights::here()?, pull),
+        Request::List { json } => list(&sidestack, json, &style),
+        Request::Show { name, json } => show(&sidestack, name, json, &style),
     }
+}
+
+fn list(sidestack: &Sidestack, json: bool, style: &render::Style) -> Result<String> {
+    let all = sidestack.scan()?;
+    if json { pretty(&json!(all)) } else { Ok(render::list(&all, style)) }
+}
+
+fn show(sidestack: &Sidestack, name: &str, json: bool, style: &render::Style) -> Result<String> {
+    let all = sidestack.scan()?;
+    let facts = project::find(&all, name, |f| &f.project)?;
+    if json { pretty(&json!(facts)) } else { Ok(render::show(facts, style)) }
 }
 
 /// Fails as long as nobody has said where the projects are.

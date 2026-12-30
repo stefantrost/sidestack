@@ -1,6 +1,7 @@
 //! The app's own items in the menu bar.
 
 use rune::{MenuItem, Shortcut, Tx};
+use sidestack_core::tools::Tool;
 
 use crate::settings;
 use crate::state::{App, Offers, Tab};
@@ -21,8 +22,8 @@ pub fn items(offers: &Offers) -> Vec<MenuItem<App>> {
     [settings].into_iter().chain(view_items(offers)).chain(project_items(offers)).collect()
 }
 
-fn view_items(offers: &Offers) -> [MenuItem<App>; 5] {
-    let refresh = with_key(MenuItem::new("Refresh", |s: &mut App, _| s.scan()).menu(VIEW), "mod+r");
+fn view_items(offers: &Offers) -> [MenuItem<App>; 6] {
+    let refresh = with_key(MenuItem::new("Refresh", |s: &mut App, _| s.refresh()).menu(VIEW), "mod+r");
     let split = MenuItem::new("Show or Hide Terminal", |s: &mut App, _| s.toggle_split(s.split.side));
     let split = with_key(split.menu(VIEW), "mod+j");
     let insights = opening("insights", "Code Insights", "mod+i", |s| s.show_tab(Tab::Insights));
@@ -31,31 +32,34 @@ fn view_items(offers: &Offers) -> [MenuItem<App>; 5] {
     let map = map.menu(VIEW).enabled(offers.has_code);
     let security = opening("security", "Security", "mod+shift+s", |s| s.show_tab(Tab::Security));
     let security = security.menu(VIEW).enabled(offers.has_code);
-    [refresh, split, insights, map, security]
+    let pulls = opening("pulls", "Pull Requests", "mod+shift+p", |s| s.show_tab(Tab::Pulls));
+    let pulls = pulls.menu(VIEW).enabled(offers.has_pulls);
+    [refresh, split, insights, map, security, pulls]
 }
 
-fn project_items(offers: &Offers) -> [MenuItem<App>; 6] {
+fn project_items(offers: &Offers) -> [MenuItem<App>; 7] {
     let way_back = offers.way_back.as_deref().unwrap_or("Continue");
     let resume = opening("resume", way_back, "mod+enter", App::resume).enabled(offers.way_back.is_some());
-    let new = new_session(offers);
+    let new = sessions(offers, "new", "New Session", App::start_agent).enabled(offers.opens);
+    let branch = sessions(offers, "branch", "New Session on a Branch", App::start_on_branch);
+    let branch = branch.enabled(offers.can_branch);
     let nvim = opening("edit", "Open in nvim", "mod+e", App::edit).enabled(offers.opens);
     let shell = opening("open-terminal", "Open Terminal", "mod+t", App::open_terminal).enabled(offers.opens);
     let page = MenuItem::new("Open Repository Page", |s: &mut App, _| s.browse()).id("browse");
     let page = with_key(page.menu(PROJECT), "mod+shift+r").enabled(offers.has_page);
-    [resume, new, MenuItem::separator().menu(PROJECT), nvim, shell, page]
+    [resume, new, branch, MenuItem::separator().menu(PROJECT), nvim, shell, page]
 }
 
-/// Offers each agent that is installed.
-fn new_session(offers: &Offers) -> MenuItem<App> {
+/// Offers each agent that is installed. `id` begins those of the items.
+fn sessions(offers: &Offers, id: &str, title: &str, start: fn(&mut App, Tool)) -> MenuItem<App> {
     let agents = offers.tools.iter().map(|&tool| {
         let start = move |s: &mut App, _: &mut Tx| {
             s.show_window();
-            s.start_agent(tool);
+            start(s, tool);
         };
-        MenuItem::with_action(tool.label(), start).id(format!("new-{}", tool.command()))
+        MenuItem::with_action(tool.label(), start).id(format!("{id}-{}", tool.command()))
     });
-    let new = MenuItem::submenu("New Session", agents).id("new-session").menu(PROJECT);
-    new.enabled(offers.opens && !offers.tools.is_empty())
+    MenuItem::submenu(title, agents).id(format!("{id}-session")).menu(PROJECT)
 }
 
 /// An item that opens something in the window, which has to be there.

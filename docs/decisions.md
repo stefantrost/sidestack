@@ -747,12 +747,182 @@ Decision 72 left them out, because they are outside of the folders that the user
 
 Not chosen: `cargo metadata` and `go list`, which can download things, and asking crates.io, which would tell it the packages.
 
+## 74. Pull requests, through a GitHub app of the user's own (user, details by agent, 2026-12-29)
+The user wants to see pull requests, comment on them for coworkers or agents, and have agents comment, too, all of it also on GitHub.
+Agents should have an identity of their own there. This is the first time that Sidestack talks to GitHub: decision 2 still holds for
+projects, which it doesn't fetch into, and the changes come from GitHub.
+
+- Each user creates an app on GitHub. In its own name, it can write for agents, as `NAME[bot]`, and in the user's name for them. There
+  can't be one for all, because its private key would have to be in Sidestack, where anybody could take it out.
+- The app is private. So it can't be installed by others, but only works in repositories of the user's own account. The user said that
+  this is enough. For organizations, it would have to be public, or belong to the organization.
+- It may read code and write on pull requests. Pushing and merging need the right to write code, which it doesn't have. GitHub has no
+  smaller right for comments, so it could also approve: Sidestack must never send that.
+- GitHub fills in the app's settings from a form and leads back to a page on this computer. A random word tells its answers from those
+  of others, and only requests to this very address are answered. The port stays the same, as the app on GitHub knows it.
+- The login is in a file that only the user can read, like the keys in `~/.ssh`. The keychain would ask again after each update of a
+  local build, once for the app and once for the command, as macOS doesn't know them again (decision 37 had that with Ghostty).
+- Being connected is the setting. There is no switch in the config file that could say something else.
+- GitHub is asked when the tab is opened, when the user comes back to the window and with ⌘R. When only something on this computer has
+  changed, not again within five minutes. Nothing is stored.
+- Threads are below their lines, by Rune's diff view. Those whose line is gone or not among the changes are in the conversation.
+
+Not chosen:
+
+- GitHub's `gh` command, which the agent had proposed first. It would keep the login and need no app, but agents would write in the
+  user's name, and each agent on the computer could do all that the user can.
+- A second account for agents. GitHub allows one, but it needs an e-mail address and an invitation to each repository.
+- Reading the changes with `git fetch`. It would write to the project, and GitHub's line numbers are those of its own changes. The price
+  is that only three lines around each change are there.
+
+## 75. Agents push their own branch, in the name of the app (user, details by agent, 2026-12-29)
+The user wants agents to open pull requests, and gave the app the right to write code for it. This changes decision 74, where the app
+couldn't push, and is an exception to decision 2: Sidestack pushes, but only what an agent has committed, and only when it is told to.
+
+GitHub has no right for pushing only. The one it takes also allows merging, tags and releases, and in this project a tag publishes a
+release. The user knows that. So the limits are in two places:
+
+- `sidestack pr` only pushes the branch that is checked out, never the main one or a tag, and never by force. Git's settings of the
+  user don't count for it, as they could send it there in the user's name.
+- Rulesets on GitHub keep the app from the main branch, whatever an agent does with its token. The user sets them up. They can't stop an
+  agent that takes the user's own login from the file, which the README says.
+
+Agent's choices:
+
+- New apps still begin without the right. Who only wants to look at pull requests shouldn't have to give it. The README has the steps,
+  and the command names what is missing, with the address.
+- It refuses when the branch has commits of the main branch that GitHub doesn't have. The first real case had 33 of those: they would
+  have become public with a pull request about one. There is no option for it, because an agent would use it.
+- It looks for keys and tokens in each commit, not only in the files, as what is pushed once is public for good.
+- A branch that is on GitHub without a pull request is left alone. It could be the pages of a website or somebody's work.
+- The token is for one repository and ends after an hour. Git gets it through its environment, not as an argument that every program can
+  read. It isn't stored.
+- Agents only open a pull request when the user asks for it. Tickets are still merged here (decision 35).
+- `aws-lc-rs` signs for the app. It was there already, for HTTPS.
+
+Not chosen:
+
+- The user's SSH key or login: the pull request would be the user's, who couldn't approve it then.
+- Asking the user in the app before each push. They have asked the agent for it, and can look at the pull request before they merge it.
+
+## 76. The right to push is chosen before the app is created (agent, 2026-12-29)
+Changes decision 75, where new apps began without the right and the user had to add it on GitHub. The user wanted it from the start, and
+it is hard to find there: GitHub has two pages for it that look alike, and only one of them can change it.
+
+- “Let agents push” is a switch above the button that connects GitHub. It is off at first and says what the right includes.
+- An app that is there already can't be changed from here, as GitHub has no way for that. Disconnecting and connecting again creates a
+  new one, or the user changes it on GitHub.
+- The command asks GitHub whether the app lacks the right or the user has yet to accept it, and only names the step that is missing.
+
+## 77. A comment is sent at once and by itself, and a draft stays in memory (agent, 2026-12-29)
+The user wants to comment on pull requests in Sidestack, in their own name.
+
+- Each comment goes to GitHub with a click on “Send”, not as part of a review that is finished later. Coworkers and agents see it right
+  away, and there is no second place with comments that others don't see. Several comments send several e-mails, which is the price.
+- A draft belongs to its pull request, not to the page. It survives a change of page or project, and new changes: when its lines are
+  gone, it moves to the conversation. It isn't stored on disk, so quitting loses it, and the README says so.
+- When GitHub refuses a comment, the text stays with the reason. Nothing is sent again by itself, as it could be there twice.
+- Whether the user can comment is asked with the app's key, before they type: their login can read all that is public, also where the app
+  isn't installed.
+
+Not chosen: approving, asking for changes and merging. The page on GitHub is one click away, and shows checks and conflicts that
+Sidestack doesn't know.
+
+## 78. Agents work at once, each in a worktree in the project, and end with a pull request (user, details by agent, 2026-12-29)
+The user wants agents to work on different branches at the same time, and to open pull requests at the end. This changes decision 35:
+no worktrees, one ticket at a time, and a merge at the end.
+
+- The worktrees are in `.worktrees` in the project's folder. There, sessions, running agents and the check before commits count as the
+  project's without more code, and nothing outside of the configured folders is touched. A `.gitignore` in there with `*` hides them from
+  git, without a change to the project's own files.
+- Each ticket that is started gets one, not only the second at a time. So there is one way that work goes, and the project's folder stays
+  the user's.
+- Which ticket a worktree is for is kept in git's description of its branch. That is a field of git's own, survives renaming, and needs
+  no notes of ours. A ticket whose agent was stopped goes on in the same one.
+- Agents read and change `TODO.md` only in the project's folder, and don't commit it. On branches, ticks of neighboring tickets would be
+  conflicts, a question would only be seen after a merge, and tickets that the user has just added wouldn't be there.
+- Whether it ends with a pull request is what the user has allowed on GitHub: the app may push to this repository, or not. There is
+  no second switch. Without that, the agent merges on this computer as before.
+- Sidestack doesn't fetch. The agent does, with the user's login for git, and merges the main branch before it begins and before it ends.
+- A worktree is deleted by the user, not by the agent: they may want changes after looking at the pull request. It is refused while
+  something isn't committed, and the branch only goes when the main one has all of it.
+
+Not chosen:
+
+- Worktrees in Sidestack's data folder or beside the project. They would need code for sessions, agents and the check, and the ones beside
+  it would show up as projects.
+- One tmux session for each agent. The user finds all of a project in one, as before, now with names on the tabs.
+- Copying dependencies and builds. What a project needs differs, and agents can tell. They are told how to do it without using space.
+
+## 79. The user merges with a click, and agents merge what the user has approved (user, details by agent, 2026-12-30)
+The user wants both: a button that merges in the PRs tab, and agents that can merge. This changes decision 77, which left approving and
+merging to GitHub, and decision 74, by which Sidestack never sends an approval. Now it does, but only for a click of the user.
+
+- An agent merges only when the user has approved the last commit. That approval is on GitHub, where others see it, and says more than an
+  agent's word that it was told to. Without one, the command says that it is missing, and never gives it.
+- The command checks that itself, also where GitHub demands no approval. GitHub's rule alone takes anybody's who can write there, and
+  keeps an old one after new commits, unless “Dismiss stale pull request approvals” is on.
+- Whose approval it has to be is the user who is signed in. An agent acts as the app and never as the user, whose token is only used to
+  know their name.
+- GitHub gets the commit that the user saw, for the approval and for the merge. If there is another one by then, it refuses.
+- “Merge…” asks once more, as nobody can take it back. “Approve” doesn't. The question says whether it also approves, how many threads
+  are open, and whether checks have failed. Those don't stop it: GitHub does where the rules say so.
+- It makes a merge commit if the repository allows that, and otherwise what it allows. One commit out of many would lose those that begin
+  with `fix:`, which Insights counts.
+- Nothing changes on this computer. Sidestack doesn't fetch (decision 2), and says that `git pull` gets it.
+
+Not chosen:
+
+- An agent that merges as soon as the user says so in the chat. GitHub can't check that, and text from elsewhere could tell it the same.
+- Merging by itself once it is approved, which GitHub offers. The user would have to turn it on for each repository, and couldn't say yes to
+  the code without starting the merge.
+- Deleting the branch after the merge. GitHub has a setting for its own, and the one here goes with its folder in the Plan tab.
+
+## 80. The app is only installed from the main branch (user, details by agent, 2026-12-30)
+Agents installed the app after each change. Since several work at once (decision 78), the last one to finish would have replaced the app
+with one that lacks what the others had brought. The user wants it to come from the main branch only.
+
+- `scripts/bundle.sh --install` checks that, as a sentence in `AGENTS.md` alone would be overlooked sooner or later. It has no option to
+  skip it, because an agent would use that.
+- It compares the files with those of `main` on GitHub, not the name of the branch. So it also works in the folder of an agent whose
+  branch was merged, and the user's folder doesn't have to be on `main`. It stops before it builds anything.
+- It fetches over HTTPS from the address in `Cargo.toml`, which needs no login. Agents often can't use the user's SSH key.
+- `TODO.md` may differ, as the user and agents change it all the time without a commit.
+- Somebody who changes Sidestack for themselves can still build it, and copy the app from `target`.
+
+Not chosen: building it on GitHub after each merge. That takes a certificate of Apple's (decision 39), or macOS refuses the download.
+
+## 81. A fresh agent reviews a pull request, and says what each line says (user, details by agent, 2026-12-30)
+The user wants a button that has a new agent review a pull request, and its findings in there at the right place.
+
+- The agent writes JSON, and `sidestack pr review` sends it as one review in the name of the app. Line by line, others would get an e-mail
+  for each finding, and one that GitHub refuses would leave half a review.
+- For each finding, it gives the numbers of the lines and what the first one says. The command compares both with the changes, and names
+  all that is wrong at once. Agents miscount, and a finding at the wrong place is worse than none. When one is wrong, nothing is sent.
+- It works in a worktree without a branch, at the last commit of the pull request. So it can read around the changes and run the tests,
+  while others work on the branch. The commit is kept under `refs/sidestack`, where nothing takes it for work of the user.
+- That folder is nobody's place to work. The next review puts back what a build or test has changed in it, and deleting it asks for nothing
+  to be committed, unlike with the folders of branches.
+- Sidestack fetches that commit, as an exception to decisions 2 and 78, with a click of the user and the app's token. Agents often can't
+  use the user's SSH key, and the pull request may be on no branch here.
+- The page stays, unlike when a ticket is started. The findings come to where the user is, and the page says when the agent needs them.
+- The token for it can't push. The review neither approves nor asks for changes, as only the user decides that.
+- Not for pull requests from forks. The agent would work among files by strangers, some of which agents take for instructions, such as
+  `AGENTS.md`. `sidestack pr show` leaves out what strangers have written, for the same reason.
+- The instructions ask for few findings that were checked, as a list of maybes costs the user more time than it saves.
+
+Not chosen:
+
+- Reviewing each pull request by itself. It uses up the user's limit, and they may not want it for a small one.
+- Only telling agents that the lines must be right. A check can't be overlooked.
+- Findings elsewhere than among the changes, which GitHub doesn't take at a line. They go to the changed line that they come from.
+
 ## 82. A project opens on its insights, and AGENTS.md has no tab (user, 2026-12-29)
 Changes decisions 36 and 41. The user chose the order: Insights, Plan, History, Map, Security, README.
 
 Agent's choices:
 
-- Tabs that the user didn't name come after these, and Terminal is the last. It comes and goes, and there it moves no other.
+- PRs, which the user didn't name, comes after these, and Terminal is the last. It comes and goes, and there it moves no other.
 - CLAUDE.md has no tab either, as it is the same kind of file. Links to both open in nvim, like those to other files. Both are still
   read for rules about modules.
 - An empty project has no insights, so it opens on its plan, where its first ticket is added. It stays there when it gets its first code:

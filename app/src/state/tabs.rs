@@ -2,7 +2,7 @@
 
 use sidestack_core::{Facts, Status};
 
-use super::App;
+use super::{App, has_pulls};
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Tab {
@@ -17,6 +17,8 @@ pub enum Tab {
     Security,
     /// The project's README, or the way to get one.
     Readme,
+    /// Pull requests on GitHub.
+    Pulls,
     /// Programs running in tmux.
     Terminal,
 }
@@ -30,6 +32,7 @@ impl Tab {
             Tab::Map => "Map",
             Tab::Security => "Security",
             Tab::Readme => "README",
+            Tab::Pulls => "PRs",
             Tab::Terminal => "Terminal",
         }
     }
@@ -42,6 +45,7 @@ impl Tab {
             Tab::Map => "map",
             Tab::Security => "security",
             Tab::Readme => "readme",
+            Tab::Pulls => "pulls",
             Tab::Terminal => "terminal",
         }
     }
@@ -62,6 +66,8 @@ impl App {
             (Tab::Map, has_files),
             (Tab::Security, has_files),
             (Tab::Readme, is_there),
+            // Also without any: only GitHub knows, once it is connected.
+            (Tab::Pulls, has_pulls(facts)),
             // Last, as it comes and goes: the others stay where they are.
             (Tab::Terminal, self.session().is_some() && !self.split_is_open()),
         ];

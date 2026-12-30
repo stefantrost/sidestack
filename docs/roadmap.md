@@ -13,7 +13,7 @@ start, without ever having written a note for it, and when it reminds them of pr
 
 Not a goal: managing tasks, changing projects, or tracking employer projects.
 
-## Where it stands (2026-12-28)
+## Where it stands (2026-12-29)
 
 - Works: finding projects, git facts, plans, sessions, the `sidestack` command, and a window with the project list and a
   page for each project.
@@ -52,13 +52,27 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   sign in the window's top bar tells what can't wait, and the gate refuses new keys (decision 68). The user agreed to all of it, but
   hasn't seen it yet, nor clicked "Download the lists". Without that click, the sign only knows about secrets. Since 2026-12-29, the tab
   also asks to read licenses in `~/.cargo` and `~/go` (decision 73).
+- Since 2026-12-29, a tab PRs shows the open pull requests of projects on GitHub, once the user has connected it (decision 74, milestone
+  16). They can comment there, in their own name (decision 77). It was only tried with a stand-in, so nobody has sent one to GitHub yet.
+  Agents that answer are a ticket under New.
+- Since 2026-12-30, the user can approve and merge there, and agents merge what the user has approved, with `sidestack pr merge`
+  (decision 79). The first real one was #2: its approval and merge are two seconds apart, so it was one click. So GitHub counts an
+  approval that comes through the app, and `reviewDecision` knows about rulesets. No agent has merged anything yet.
+- Since 2026-12-30, a button on a pull request has a fresh agent review it (decision 81). Two agents have tried the instructions with a
+  stand-in for GitHub, on the code of #3 and on that of the button itself. Each needed three minutes and had five findings, all of them
+  true. Those about the button are fixed, those about #3 are a ticket. Look at the first real one on GitHub.
+- Since 2026-12-29, agents can push their branch and open a pull request with `sidestack pr` (decision 75). The first
+  one is #1 of this project, for the PRs tab itself.
+- Since 2026-12-29, several agents can work on a project at once, each in a worktree in `.worktrees`, and end with a pull request
+  (decision 78, milestone 17). Tried end to end with stand-ins for agents. No real agent has followed the new rules yet: look whether
+  it stays in its folder, ticks the ticket in the right `TODO.md`, and opens the pull request.
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
   user asked for the map first.
 - Since 2026-12-26, no modules in `app` or `crates/core` need each other anymore (decision 57). Only two in `crates/metrics` do.
   So the gate fails for nearly every new loop. All rules held, also by a script that only looks at the text.
 - `row` in `app/src/terminal/draw.rs` runs for each row that changes: time it before and after, a slower lookup shows at once.
 - Installed in Applications, with an icon in the top bar that stays when the window is closed.
-  `scripts/bundle.sh --install` updates and reopens it.
+  `scripts/bundle.sh --install` updates and reopens it, since 2026-12-30 only with what `main` has on GitHub (decision 80).
 - The user tried the menus, the top bar icon, the settings and clicking a notification in the installed app:
   all work. A weekly reminder came by itself on 2026-12-22 at 17:00, the time the user had set.
 - To see what macOS did with a notification: `/usr/bin/log show --last 15m --predicate 'process ==
@@ -273,6 +287,9 @@ Found out:
 - To see it without tmux, run the app with `sandbox-exec` and a profile that denies reading tmux.
 - In scripts for the window, `{"hold": "cmd"}` holds ⌘ for clicks.
 - Tests must give tmux their own `HOME` too, not only `TMUX_TMPDIR`: its programs get the server's environment.
+- Inside of tmux, the variable `TMUX` counts more than `TMUX_TMPDIR`. On 2026-12-29, an agent that had tried the app cleaned up with
+  `env TMUX_TMPDIR=… tmux kill-server`, and ended the user's own tmux with five agents in it. So trials go through
+  `scripts/try.sh`, which names its tmux by the socket, and the rules for agents forbid that command in all projects.
 - While an agent worked in the terminal, the app took 13 to 20 % of a core (2026-12-23), nearly all of it for drawing.
   omp prints 20 times a second to animate its status line, and each time the whole window was built and drawn again, at
   about 6 ms of CPU time. 40 % of that was building and laying out the list, the page and the terminal, 6 % reading what
@@ -285,8 +302,7 @@ Found out:
   without drawing the window, unless something covers the mark. The 4 % measured before didn't come back.
 - To measure this, build with `CARGO_PROFILE_RELEASE_STRIP=none`, `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` and
   `LIBGHOSTTY_VT_SYS_OPTIMIZE=ReleaseFast` into another target folder, then use `sample`. Without the last one, the engine
-  becomes a debug build, which is much slower. Start it with its own `SIDESTACK_DATA` and `TMUX_TMPDIR`, without `TMUX`, and
-  let a script in its tmux print like an agent.
+  becomes a debug build, which is much slower. Start it as `scripts/try.sh` does, and let a script in its tmux print like an agent.
 
 Done when: the user continues a project's last conversation and works in it without leaving Sidestack, and it
 survives an update of Sidestack.
@@ -626,6 +642,77 @@ Found out (2026-12-28):
 - To see the tab with real lists without the network or the user's settings, give the app its own `HOME` and `SIDESTACK_DATA`, set
   `known_holes`, and copy `known-holes.db` there.
 - Tests make up their tokens when they run. One that is written out would be on the list, and GitHub refuses to take it.
+
+## Milestone 16: pull requests
+
+After this, the user reviews pull requests in Sidestack, and agents work on what was said, all of it also on GitHub.
+
+- [x] A GitHub app of the user's own, created from the PRs tab, also in the View menu with ⇧⌘P
+- [x] The open pull requests, and one with its changes, the threads below their lines, and the conversation
+- [x] The user connects their real account
+- [x] Agents push their branch and open a pull request, in the name of the app: `sidestack pr create` and `sidestack pr push`
+- [x] Comments, answers and resolved threads in the user's name
+- [x] The user approves and merges with a click, and agents merge what the user has approved: `sidestack pr merge`
+- [x] A fresh agent reviews a pull request after a click, and writes its findings at their lines: `sidestack pr show` and `review`
+- [ ] Agents answer the threads, in the name of the app. They can read them already
+
+Done when: an agent has fixed something that the user or a coworker asked for in a comment, and answered there.
+
+Pointers: in `crates/core/src/github/`, `connect.rs` leads the user through GitHub, `login.rs` keeps and renews the login, and
+`pulls.rs` reads. `bot.rs` there acts in the name of the app, and `crates/core/src/sending.rs` decides what may be pushed. Its tests
+in `crates/core/tests/sending.rs` push to a real repository. `crates/core/src/describe/pulls.rs` has the words, `app/src/pulls.rs`
+and `app/src/pulls/page.rs` draw the tab and a pull request, `app/src/state/pulls.rs` keeps them. `app/src/changes.rs` has the
+changes themselves and the list of their files, also for commits. `crates/core/tests/github.rs` has the stand-in for GitHub and for
+the browser. Comments are sent by `crates/core/src/github/writing.rs`, kept until then by `app/src/state/writing.rs`, and written in
+`app/src/pulls/writing.rs`. Approving and merging has a `merging.rs` in the same three places: the one in the core also decides what an
+agent may merge, which `crates/core/tests/sending.rs` tests. `crates/core/src/reviewing.rs` prepares a review and checks what comes of it,
+with the instructions in `review-rules.md` beside it. `app/src/state/reviewing.rs` starts it and knows how far it is. The stand-in for
+GitHub with a real repository is `crates/core/tests/hub/mod.rs`, which the tests of the window use, too.
+
+Found out (2026-12-29):
+
+- To see the tab without GitHub, set `SIDESTACK_GITHUB` to the address of a stand-in, whose API is below `/api`, and give the app its own
+  `HOME` and `SIDESTACK_DATA` with a `github.json`, as `sign_in` in the tests writes it.
+- GitHub publishes the schema of its GraphQL API at `https://docs.github.com/public/fpt/schema.docs.graphql`. Both queries were checked
+  against it with `graphql-core` for Python. Do that again after a change to them, as the stand-in in the tests takes any query.
+- A token of the user works for 8 hours. What renews it works once, and for 6 months. So `token` in `login.rs` holds a lock, also against
+  the command.
+- A new right for the app only counts once the user has accepted it on the page of the installation, which is another one than that of
+  the app. That is hard to find, so the right is a switch before the app is created. `sidestack pr push` on a branch
+  without a pull request tries all of it, without writing anything.
+- GitHub's list of rights says what a comment needs, but not what `resolveReviewThread` needs, as that is GraphQL. The buttons go by
+  `viewerCanResolve` and `viewerCanUnresolve`. If GitHub refuses it all the same, the page shows why.
+- Git's own server is a program that comes with git, `git http-backend`. So a test can push over HTTP without anything else.
+- Rune's diff view only draws the lines in sight when it scrolls itself, so the page of a pull request scrolls around it. What is below its
+  title is as high as the window, and `scroll_pull` in `app/src/state/pulls.rs` has the wheel move the page first. Rune only brings
+  things into view in the innermost of two such areas: what opens something further down also calls `scroll_to_bottom(PULL_PAGE)`.
+- To swipe in a test, use `wheel_event` with its phases, as `wheel` doesn't belong to a swipe that `wheel_began` has begun.
+- GitHub answers a request for a repository that the app doesn't have with `NOT_FOUND`, also when it exists. Public ones can always be
+  read.
+
+## Milestone 17: several agents at once
+
+After this, the user starts one ticket after the other without waiting, and gets a pull request for each.
+
+- [x] A folder and a branch of its own for each ticket that is started, and for sessions without one
+- [x] The Plan tab lists them with what their agents do, goes on there, and deletes them
+- [x] `sidestack` commands are about what is checked out in the folder they run in
+- [x] Agents that were started elsewhere get such a folder with `sidestack branch`
+- [ ] Each one shows its pull request, and is offered for deletion once that is merged
+
+Done when: two agents have worked on two tickets of a real project at the same time, and both pull requests were merged.
+
+Pointers: `crates/core/src/worktrees.rs` makes, lists and deletes them, with tests in `crates/core/tests/worktrees.rs`. `is_for` tells which
+ticket one is for, by git's description of its branch. `app/src/state/branches.rs` starts agents there, `app/src/branches.rs` draws the
+list. What agents are told is the part "A folder of your own" in `crates/core/src/ticket-rules.md`.
+
+Found out (2026-12-29):
+
+- Building this project in a new worktree takes 45 seconds and 2 GB with a copy of `target/debug` that keeps the dates (`cp -cRp`), and 94
+  seconds and 5 GB without them. The copy of 45 GB took 22 seconds and no space. Leave `incremental` out, it is of no use there.
+- Until then, `sidestack gate` in a worktree inside a project measured the project's own folder, and `sidestack pr` would have pushed
+  the branch that is checked out there. The check before each commit was right.
+- Git's description of a branch goes along when the branch is renamed. The names of tabs in tmux don't.
 
 ## Known problems
 

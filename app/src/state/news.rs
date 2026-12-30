@@ -15,7 +15,7 @@ use sidestack_core::todo::Ticket;
 use sidestack_core::{Agent, Facts, Sidestack, agents};
 
 use super::page::Answer;
-use super::{App, Tab};
+use super::{App, Review, Tab};
 use crate::outside::Outside;
 
 /// How often to look for agents that came or went while the window is shown. That lists every process
@@ -47,6 +47,8 @@ pub enum News {
     Answered(Answer),
     /// Something the user asked for didn't work.
     Failed(String),
+    /// Something they asked for has changed a project.
+    Changed,
     Setting(Setting),
     /// Time has passed: the reminder may be due.
     Tick,
@@ -195,7 +197,12 @@ impl App {
             Ok(mut agents) => {
                 agents::settle(&mut agents, self.projects.as_deref().unwrap_or_default());
                 let changed = agents != self.agents;
+                let was_reviewed = self.review() != Review::None;
                 self.agents = agents;
+                if was_reviewed && self.review() == Review::None {
+                    // By now it has written what it found.
+                    self.read_pulls_again();
+                }
                 changed
             }
             Err(e) => {
@@ -225,11 +232,18 @@ impl App {
             self.background("scan projects", move || Some(News::Scanned(scan(&sidestack))));
     }
 
-    /// Reads the projects again, unless that is under way.
+    /// Reads the projects again, unless that is under way, and what others may have written on GitHub.
     fn come_back(&mut self) {
+        self.forget_pulls();
         if !self.underway.scanning {
             self.scan();
         }
+    }
+
+    /// Reads all of it again because the user asked for it.
+    pub fn refresh(&mut self) {
+        self.forget_pulls();
+        self.scan();
     }
 
     fn take_scan(&mut self, result: Result<Scan>) {
@@ -291,7 +305,11 @@ impl App {
             News::Answered(answer) => self.take_answer(answer),
             News::Written { key, result } => self.take_readme(key, result),
             News::Setting(setting) => self.take_setting(setting),
-            News::Failed(why) => self.error = Some(why),
+            News::Failed(why) => {
+                self.error = Some(why);
+                self.forget_starting();
+            }
+            News::Changed => self.scan(),
         }
         true
     }

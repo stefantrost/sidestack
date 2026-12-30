@@ -9,7 +9,7 @@ use sidestack_core::{Facts, Status};
 
 use crate::state::{App, Tab};
 use crate::view::{button, document, paragraph, section, small};
-use crate::{details, history, insights, map, security, settings, tickets};
+use crate::{details, history, insights, map, pulls, security, settings, tickets};
 
 /// `None` when there is only one.
 pub fn bar(s: &App, facts: &Facts, shown: &Tab, k: &Kit) -> Option<El> {
@@ -42,15 +42,21 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
             Some(doc) => col().child(document(&doc.text, &doc.path, k).key("doc")),
             None => no_readme(s, facts, k),
         },
-        Tab::History => match s.details.as_ref().zip(s.detailed()) {
-            Some((details, session)) => details::page(s, facts, session, details, k),
-            None => history::page(s, facts, k),
-        },
+        Tab::History => past(s, facts, k),
         Tab::Plan => plans(s, facts, k),
         Tab::Insights => insights::page(s, k),
         Tab::Map => map::page(s, k),
         Tab::Security => security::page(s, k),
+        Tab::Pulls => pulls::view(s, k),
         Tab::Terminal => col(),
+    }
+}
+
+/// All days, or the session that was clicked there.
+fn past(s: &App, facts: &Facts, k: &Kit) -> El {
+    match s.details.as_ref().zip(s.detailed()) {
+        Some((details, session)) => details::page(s, facts, session, details, k),
+        None => history::page(s, facts, k),
     }
 }
 

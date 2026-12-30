@@ -4,6 +4,7 @@ pub mod architecture;
 pub mod flows;
 pub mod insights;
 pub mod map;
+pub mod pulls;
 pub mod security;
 
 use std::borrow::Borrow;
@@ -22,6 +23,7 @@ use crate::review::{Left, Review};
 use crate::sessions::{Period, Session, Turn, maker};
 use crate::text;
 use crate::turns::State;
+use crate::worktrees::Worktree;
 
 /// A sentence about a running agent.
 pub fn running(agent: &Agent, now: Timestamp) -> String {
@@ -37,6 +39,28 @@ pub fn running(agent: &Agent, now: Timestamp) -> String {
         (State::Idle, Some(when)) => format!("{name} is open, last active {when}."),
         (State::Idle, None) | (State::Unknown, _) => format!("{name} is open."),
     }
+}
+
+/// What a folder of its own is for.
+pub fn name_of_worktree(tree: &Worktree) -> String {
+    match tree.reviews() {
+        Some(number) => format!("Review of pull request #{number}"),
+        None => tree.about.as_ref().or(tree.branch.as_ref()).unwrap_or(&tree.name).clone(),
+    }
+}
+
+/// How far the work in there is.
+pub fn worktree(tree: &Worktree, agent: Option<&Agent>, now: Timestamp) -> String {
+    let agent = agent.map_or_else(|| "No agent is open.".into(), |agent| running(agent, now));
+    if tree.reviews().is_some() {
+        return agent;
+    }
+    let branch = match &tree.branch {
+        Some(branch) => format!("On {branch}"),
+        None => "On no branch".into(),
+    };
+    let commits = (tree.commits > 0).then(|| format!(", {}", count(tree.commits, "commit")));
+    format!("{branch}{}. {agent}", commits.unwrap_or_default())
 }
 
 impl Status {

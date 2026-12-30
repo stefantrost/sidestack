@@ -11,6 +11,7 @@ use crate::docs::{self, Doc, Plan, is_noise};
 use crate::git::{self, Git};
 use crate::project::{Places, Project};
 use crate::sessions::Session;
+use crate::worktrees::{self, Worktree};
 
 const ACTIVE_DAYS: i64 = 14;
 const COOLING_DAYS: i64 = 60;
@@ -40,6 +41,8 @@ pub struct Facts {
     /// Best first.
     pub docs: Vec<Doc>,
     pub plans: Vec<Plan>,
+    /// Folders of their own for branches.
+    pub worktrees: Vec<Worktree>,
     /// Newest first.
     pub sessions: Vec<Session>,
     /// What could not be read. The other facts still hold.
@@ -50,6 +53,9 @@ pub struct Facts {
     /// The same of [`git::look`]. `None` also when that failed.
     #[serde(skip)]
     seen_git: Option<git::Look>,
+    /// The same of [`worktrees::look`].
+    #[serde(skip)]
+    seen_worktrees: String,
 }
 
 impl Facts {
@@ -86,7 +92,16 @@ impl Facts {
     /// ask often.
     pub fn is_outdated(&self) -> bool {
         let dir = &self.project.path;
-        docs::look(dir) != self.seen || git::look(dir).ok().flatten() != self.seen_git
+        docs::look(dir) != self.seen
+            || git::look(dir).ok().flatten() != self.seen_git
+            || worktrees::look(dir).unwrap_or_default() != self.seen_worktrees
+    }
+
+    fn read_worktrees(&mut self) {
+        let (dir, Some(git)) = (&self.project.path, &self.git) else { return };
+        self.seen_worktrees = or_note(worktrees::look(dir), &mut self.problems);
+        let found = worktrees::read(dir, &self.seen_worktrees, &git.merged);
+        self.worktrees = or_note(found, &mut self.problems);
     }
 
     /// Reads the docs again, and nothing else. The facts stay outdated.
@@ -208,10 +223,12 @@ pub(crate) fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> 
         git: None,
         docs: Vec::new(),
         plans: Vec::new(),
+        worktrees: Vec::new(),
         sessions,
         problems: Vec::new(),
         seen: docs::look(&dir),
         seen_git: None,
+        seen_worktrees: String::new(),
     };
     if !dir.exists() {
         return facts;
@@ -219,6 +236,7 @@ pub(crate) fn read(project: Project, sessions: Vec<Session>, now: Timestamp) -> 
     facts.seen_git = or_note(git::look(&dir), &mut facts.problems);
     let git = facts.seen_git.as_ref().map(|look| git::read(&dir, look)).transpose();
     facts.git = or_note(git, &mut facts.problems);
+    facts.read_worktrees();
     facts.docs = or_note(docs::main_docs(&dir), &mut facts.problems);
     facts.plans = or_note(docs::plans(&dir), &mut facts.problems);
     facts.date_plans();
