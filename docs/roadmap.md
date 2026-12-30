@@ -17,7 +17,9 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 
 - Works: finding projects, git facts, plans, sessions, the `sidestack` command, and a window with the project list and a
   page for each project.
-- Since 2026-12-25, a project opens on its README instead of a summary (decision 41). Where there is none, a button has Claude
+- Since 2026-12-29, a project opens on its insights, and AGENTS.md has no tab anymore (decision 82). The user chose the order of the tabs,
+  but hasn't seen it yet.
+- Since 2026-12-25, the README takes the place of a summary (decision 41). Where there is none, a button has Claude
   Sonnet 5.6 write one. Tried with stand-ins only, so nobody has seen yet how good one is.
 - Since 2026-12-25, the top bar holds the project's name, its tabs and icons for where it stands, and the buttons are in a menu
   "Project" in the menu bar (decision 48). Tested end to end, but nobody has seen that menu open on a Mac yet, nor tried its keys.
@@ -208,8 +210,8 @@ Found out (2026-12-22, omp 19.8.9, Claude Code 2.1.345):
 ## Milestone 5: a new project view
 
 The user asked for tabs for the summary, the README and AGENTS.md. The agent proposed History and Plan, and the
-user agreed to all five. Later the user dropped the summary (decision 41), so every project opens on its README. Other tabs
-are only there when they have something to show.
+user agreed to all five. Later the user dropped the summary (decision 41), then the tab for AGENTS.md, and chose the order:
+Insights comes first, and a project opens on it (decision 82). Tabs are only there when they have something to show.
 
 - [x] The status and the tabs are in the top bar, the buttons in the menu bar (decision 48)
 - [x] README, or a button that has the LLM write one
@@ -222,9 +224,8 @@ are only there when they have something to show.
 - [x] A click on a commit shows its message and what it changed, with Rune's diff view (decision 47). Each file opens in nvim,
       for now at its start
 - [x] Plan: open items first, then the whole file (changed in milestone 9). A folder of tickets shows only its open tickets
-- [x] AGENTS.md, and CLAUDE.md when it says more than where to find another file
-- [x] Links in these files and in plans open with a click: pages in the browser, files of the project in nvim or
-      in their tab (decision 36). Pointing at a link shows where it leads
+- [x] Links in READMEs and plans open with a click: pages in the browser, files of the project in nvim, the README in its tab
+      (decision 36). Pointing at a link shows where it leads
 
 Done when: the user finds what they need about a project without leaving Sidestack.
 

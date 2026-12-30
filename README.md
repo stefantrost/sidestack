@@ -47,10 +47,13 @@ icon goes to the project's agent, continues its last session or starts one.
 The **Project** menu in the menu bar does the same with ⌘↩. It also starts a new session with any agent you have, opens nvim (⌘E)
 or a shell (⌘T) in the project, and its repository's page (⇧⌘R).
 
-Each project opens on its README. If it has none, **Write a README** has an LLM write one from the project's files and commits.
-It is a new file that isn't committed, so you can change it first.
+Each project opens on its insights, which show where work on the code is hard (see [below](#insights)). An empty one opens on its
+plan.
 
-A click on a link in a document or plan opens it: a page in the browser, a file of the project in nvim or in its tab.
+If a project has no README, **Write a README** in the README tab has an LLM write one from the project's files and commits. It is a
+new file that isn't committed, so you can change it first.
+
+A click on a link in a README or plan opens it: a page in the browser, the README in its tab, and other files of the project in nvim.
 
 The History tab shows for each day which agent sessions you worked in and the commits they made. Other commits are under "No
 session found": yours, a script's, or those an agent made in a way Sidestack can't see.

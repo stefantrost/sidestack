@@ -409,6 +409,7 @@ mod tests {
     fn a_missing_readme_is_written_on_request() {
         let mut window = Window::open(REPLY, RECORD);
         window.click("playground/alpha");
+        window.click("tab-readme");
         assert!(window.shows("This project has no README yet.") && window.rt.find("doc").is_none());
         let choose = |window: &mut Window, provider: Value| {
             window.rt.update(|s, _| s.change_settings(json!({"llm": {"provider": provider}})));
@@ -519,7 +520,7 @@ mod tests {
         window.settle();
         assert_eq!(window.rt.state.selected.as_deref(), Some("personal/zeta"));
         assert!(!window.shows("Welcome to Sidestack"));
-        assert!(window.rt.find("doc").is_some(), "its README is what one sees first");
+        window.wait("its insights, which one sees first", |w| w.shows("There is no code here"));
         assert_eq!(saved(&window), json!({"folders": ["~/Projects/personal"]}));
 
         window.rt.update(|s, _| s.remove_folder("~/Projects/personal"));
@@ -538,13 +539,15 @@ mod tests {
         let alpha = window.home.path().join("Projects/playground/alpha");
         fs::create_dir(alpha.join("docs")).unwrap();
         fs::write(alpha.join("docs/a guide.md"), "").unwrap();
-        fs::write(alpha.join("AGENTS.md"), "[guide](docs/a%20guide.md#start), [start](README.md)").unwrap();
-        let readme = "[page](https://a.dev), [rules](./AGENTS.md), [gone](gone.md), \
-                      [zeta](../../personal/zeta), [below](#below), [app](other:app)";
+        fs::write(alpha.join("AGENTS.md"), "Be nice.").unwrap();
+        fs::write(alpha.join("TODO.md"), "Begin with [this](./README.md).").unwrap();
+        let readme = "[page](https://a.dev), [rules](./AGENTS.md), [guide](docs/a%20guide.md#start), \
+                      [gone](gone.md), [zeta](../../personal/zeta), [below](#below), [app](other:app)";
         fs::write(alpha.join("README.md"), readme).unwrap();
         window.rt.state.scan();
         window.click("playground/alpha");
         window.until("the documents", |s| s.project().is_some_and(|facts| facts.docs.len() == 2));
+        window.click("tab-readme");
 
         assert!(window.shows("below") && window.rt.find("#below").is_none());
         assert!(window.rt.find("other:app").is_none(), "a document can't start another app");
@@ -554,14 +557,14 @@ mod tests {
         assert!(window.shows("Can't open gone.md: No such file"));
         window.click("../../personal/zeta");
         assert!(window.shows("outside of the project"));
-        window.click("./AGENTS.md");
-        assert!(window.rt.state.error.is_none());
-        window.click("README.md");
-        assert!(window.rt.state.tab == Tab::Readme);
-        window.click("./AGENTS.md");
-        let opened = window.click_and_open("docs/a%20guide.md#start");
-        let nvim = Some("nvim -- 'docs/a guide.md'".into());
-        assert_eq!(opened, ("Projects/playground/alpha".into(), nvim));
+        window.click("tab-plan");
+        window.click("./README.md");
+        assert!(window.rt.state.error.is_none() && window.rt.state.tab == Tab::Readme);
+        for (link, file) in [("./AGENTS.md", "AGENTS.md"), ("docs/a%20guide.md#start", "docs/a guide.md")] {
+            let opened = window.click_and_open(link);
+            assert_eq!(opened, ("Projects/playground/alpha".into(), Some(format!("nvim -- '{file}'"))));
+            window.click("tab-readme");
+        }
     }
 
     #[test]
@@ -611,10 +614,12 @@ mod tests {
         let mut window =
             Window::open(r#"echo '{"is_error": true, "result": "Please log in"}'; exit 1"#, RECORD);
         window.click("playground/alpha");
+        window.click("tab-readme");
         window.click("write-readme");
         window.until("the failure", |s| s.writing.is_empty());
         assert!(window.shows("Please log in") && window.rt.find("write-readme").is_some());
         window.click("personal/zeta");
+        window.click("tab-readme");
         assert!(!window.shows("Please log in"));
     }
 
@@ -867,6 +872,13 @@ mod tests {
         window.click("tab-history");
         window.settle();
         assert!(window.shows("3 files, +205 −0"), "back from nvim, the commit is still open");
+        window.pick_and_open("edit");
+        // The end of what `cat` reads, which ends it.
+        assert!(window.rt.state.terminal_text("\u{4}"));
+        window.until("the end of nvim", |s| s.session().is_none());
+        window.click("tab-history");
+        window.settle();
+        assert!(window.shows("3 files, +205 −0"), "also when nvim has ended");
         window.click("back-from-commit");
         window.settle();
         assert!(window.rt.find("tab-history").is_some() && window.shows("Add logout"));
@@ -1184,6 +1196,16 @@ mod tests {
         window.until("the new project", |s| s.project().is_some_and(|f| f.project.key() == "personal/zeta2"));
         assert!(home.join("Projects/personal/zeta2").is_dir() && window.rt.find("create-project").is_none());
 
+        // It is empty, so it opens on its plan, and stays there when it gets its first code.
+        assert!(window.rt.find("new-ticket").is_some() && window.rt.find("tab-insights").is_none());
+        fs::write(home.join("Projects/personal/zeta2/a.rs"), "fn a() {}\n").unwrap();
+        window.rt.state.scan();
+        window.wait("the code", |w| w.rt.find("tab-insights").is_some());
+        assert!(window.rt.find("new-ticket").is_some());
+        window.click("personal/zeta");
+        window.click("personal/zeta2");
+        window.wait("its insights", |w| w.shows("1 line of code"));
+
         // Next to the project shown, unless another place is chosen.
         window.choose("add", "new-project");
         window.write("tool");
@@ -1206,11 +1228,11 @@ mod tests {
         let alpha = window.home.path().join("Projects/playground/alpha");
         window.click("personal/zeta");
         assert!(window.rt.find("tab-readme").is_some() && window.rt.find("tab-history").is_none());
+        window.click("tab-readme");
         assert!(window.rt.find("doc").is_some() && window.rt.find("write-readme").is_none());
 
-        window.click("tab-plan");
         window.click("playground/alpha");
-        assert!(window.rt.find("write-readme").is_some(), "each project opens on its README");
+        window.wait("the insights, which each project opens on", |w| w.shows("There is no code here"));
         window.click("tab-plan");
         assert!(window.shows("TODO.md, 1 open. Last changed just now.") && window.shows("ship it"));
 
@@ -1220,6 +1242,70 @@ mod tests {
         window.until("the missing plan", |s| s.project().is_some_and(|f| f.plans.is_empty()));
         assert!(window.rt.find("new-ticket").is_some(), "there is a place for the first ticket");
         assert!(window.offers("open-terminal").is_some());
+
+        // All of them, in their order. What agents are told has none.
+        fs::write(alpha.join("AGENTS.md"), "Be nice.").unwrap();
+        fs::write(alpha.join("CLAUDE.md"), "Be quick.").unwrap();
+        let git = |args: &[&str]| {
+            assert!(Command::new("git").args(args).current_dir(&alpha).status().unwrap().success());
+        };
+        git(&["init", "-qb", "main"]);
+        git(&["remote", "add", "origin", "git@github.com:someone/alpha.git"]);
+        window.rt.state.scan();
+        window.until("the documents", |s| s.project().is_some_and(|f| f.docs.len() == 2 && f.git.is_some()));
+        window.pick_and_open("open-terminal");
+        let labels = |s: &App| -> Vec<String> {
+            s.tabs(s.project().unwrap()).iter().map(|tab| tab.label().to_owned()).collect()
+        };
+        let all = ["Insights", "Plan", "History", "Map", "Security", "README", "PRs", "Terminal"];
+        assert_eq!(labels(&window.rt.state), all);
+        let ids = ["insights", "plan", "history", "map", "security", "readme", "pulls", "terminal"];
+        let at = |id: &str| window.rt.find(&format!("tab-{id}")).unwrap().0;
+        assert!(ids.map(at).is_sorted(), "they are on screen from left to right");
+    }
+
+    #[test]
+    fn insights_are_read_again_when_they_take_the_place_of_the_terminal() {
+        // Ends once it gets a line.
+        let attach = |_: &str| ["/bin/sh", "-c", "read line"].map(String::from).to_vec();
+        let mut window = Window::open(REPLY, Outside { attach, ..RECORD });
+        let code = window.home.path().join("Projects/playground/alpha/a.rs");
+        window.click("playground/alpha");
+        window.wait("no code", |w| w.shows("There is no code here"));
+
+        window.pick_and_open("open-terminal");
+        fs::write(&code, "fn a() {}\n").unwrap();
+        assert!(window.rt.state.terminal_text("\r"));
+        window.wait("the code after the end", |w| w.shows("1 line of code"));
+
+        window.pick_and_open("open-terminal");
+        fs::write(&code, "fn a() {}\nfn b() {}\n").unwrap();
+        window.click("split-below");
+        window.wait("the code above the split", |w| w.shows("2 lines of code"));
+    }
+
+    #[test]
+    fn an_empty_project_stays_on_its_plan_after_its_terminal_has_ended() {
+        // Ends once it gets a line.
+        let attach = |_: &str| ["/bin/sh", "-c", "read line"].map(String::from).to_vec();
+        let mut window = Window::open(REPLY, Outside { attach, ..RECORD });
+        fs::create_dir(window.home.path().join("Projects/personal/new")).unwrap();
+        window.rt.state.scan();
+        window.wait("the empty project", |w| w.rt.find("personal/new").is_some());
+        window.click("personal/new");
+        window.pick_and_open("open-terminal");
+        assert!(window.rt.state.terminal_text("\r"));
+        window.wait("the plan after the end", |w| w.rt.find("new-ticket").is_some());
+
+        // The first ticket is also the first file.
+        window.click("new-ticket");
+        window.write("one");
+        window.press(Key::Enter);
+        window.write("two");
+        window.rt.state.scan();
+        window.wait("the insights", |w| w.rt.find("tab-insights").is_some());
+        assert!(window.rt.find("new-ticket").is_some(), "the page stays while the user types");
+        assert_eq!(window.rt.state.planning.ticket.text, "two");
     }
 
     #[test]
@@ -1243,6 +1329,7 @@ mod tests {
         window.rt.state.scan();
         window.wait("the style", |w| w.shows("No code is there more than once."));
         assert!(window.rt.find("insight-Duplicated code").is_some() && !window.shows("No function has"));
+        assert!(window.shows("a.css"));
 
         // Two files that always change together, in different folders.
         fs::create_dir_all(alpha.join("core")).unwrap();
@@ -1259,12 +1346,11 @@ mod tests {
         };
         change("0");
         window.click("playground/alpha");
-        assert!(window.rt.state.insights.is_none(), "that was the other project's");
+        assert!(!window.shows("a.css"), "that was the other project's");
         window.rt.state.scan();
         window.until("the repository", |s| s.project().is_some_and(|facts| facts.git.is_some()));
-        window.click("tab-insights");
-        window.until("the code", is_read);
-        assert!(window.shows("81 lines of code, in 2 files.") && window.shows("So far, there is 1."));
+        window
+            .wait("the code", |w| w.shows("81 lines of code, in 2 files.") && w.shows("So far, there is 1."));
         assert!(window.rt.find("hotspots-0").is_none() && window.rt.find("trend-Lines").is_none());
 
         // The page follows, and stays as it is meanwhile.

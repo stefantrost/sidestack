@@ -4,80 +4,86 @@ use sidestack_core::{Facts, Status};
 
 use super::{App, has_pulls};
 
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Tab {
-    /// The project's README, or the way to get one.
-    #[default]
-    Readme,
-    History,
-    Plan,
-    /// Pull requests on GitHub.
-    Pulls,
     /// What the code tells about where work is hard.
+    #[default]
     Insights,
+    Plan,
+    History,
     /// Pictures of how the code is divided.
     Map,
     /// Secrets where they don't belong.
     Security,
+    /// The project's README, or the way to get one.
+    Readme,
+    /// Pull requests on GitHub.
+    Pulls,
     /// Programs running in tmux.
     Terminal,
-    /// Another document, by path.
-    Doc(String),
 }
 
 impl Tab {
     pub fn label(&self) -> &str {
         match self {
-            Tab::Readme => "README",
-            Tab::History => "History",
-            Tab::Plan => "Plan",
-            Tab::Pulls => "PRs",
             Tab::Insights => "Insights",
+            Tab::Plan => "Plan",
+            Tab::History => "History",
             Tab::Map => "Map",
             Tab::Security => "Security",
+            Tab::Readme => "README",
+            Tab::Pulls => "PRs",
             Tab::Terminal => "Terminal",
-            Tab::Doc(path) => path,
         }
     }
 
     pub fn id(&self) -> &str {
         match self {
-            Tab::Readme => "readme",
-            Tab::History => "history",
-            Tab::Plan => "plan",
-            Tab::Pulls => "pulls",
             Tab::Insights => "insights",
+            Tab::Plan => "plan",
+            Tab::History => "history",
             Tab::Map => "map",
             Tab::Security => "security",
+            Tab::Readme => "readme",
+            Tab::Pulls => "pulls",
             Tab::Terminal => "terminal",
-            Tab::Doc(path) => path,
         }
     }
 }
 
 impl App {
+    /// In their order. A project opens on the first one.
     pub fn tabs(&self, facts: &Facts) -> Vec<Tab> {
         let git = facts.git.as_ref().is_some_and(|g| !g.commits.is_empty() || !g.changed.is_empty());
-        let mut tabs = Vec::new();
-        tabs.extend((facts.status != Status::Gone).then_some(Tab::Readme));
-        tabs.extend((self.session().is_some() && !self.split_is_open()).then_some(Tab::Terminal));
-        tabs.extend((git || !facts.sessions.is_empty()).then_some(Tab::History));
-        // Also without a plan: that is where the first ticket is added.
-        tabs.extend((facts.status != Status::Gone).then_some(Tab::Plan));
-        // Also without any: only GitHub knows, once it is connected.
-        tabs.extend(has_pulls(facts).then_some(Tab::Pulls));
-        // Whether there is code is only known once it was read.
-        if !matches!(facts.status, Status::Gone | Status::Empty) {
-            tabs.extend([Tab::Insights, Tab::Map, Tab::Security]);
-        }
-        let others = facts.docs.iter().filter(|doc| !doc.is_readme());
-        tabs.extend(others.map(|doc| Tab::Doc(doc.path.clone())));
-        tabs
+        let is_there = facts.status != Status::Gone;
+        // Whether there is code among them is only known once it was read.
+        let has_files = is_there && facts.status != Status::Empty;
+        let tabs = [
+            (Tab::Insights, has_files),
+            // Also without a plan: that is where the first ticket is added.
+            (Tab::Plan, is_there),
+            (Tab::History, git || !facts.sessions.is_empty()),
+            (Tab::Map, has_files),
+            (Tab::Security, has_files),
+            (Tab::Readme, is_there),
+            // Also without any: only GitHub knows, once it is connected.
+            (Tab::Pulls, has_pulls(facts)),
+            // Last, as it comes and goes: the others stay where they are.
+            (Tab::Terminal, self.session().is_some() && !self.split_is_open()),
+        ];
+        tabs.into_iter().filter_map(|(tab, has_something)| has_something.then_some(tab)).collect()
     }
 
     /// The chosen tab, or the first one once that has nothing to show anymore.
     pub fn shown_tab(&self, facts: &Facts) -> Tab {
         let tabs = self.tabs(facts);
-        if tabs.contains(&self.tab) { self.tab.clone() } else { tabs.into_iter().next().unwrap_or_default() }
+        if tabs.contains(&self.tab) { self.tab } else { tabs.first().copied().unwrap_or_default() }
+    }
+
+    /// Opens the project shown as it is at first. It stays on that tab when another one comes before it later, as
+    /// when an empty project gets its first code.
+    pub(super) fn open_first_tab(&mut self) {
+        let first = self.project().and_then(|facts| self.tabs(facts).first().copied());
+        self.open_tab(first.unwrap_or_default());
     }
 }
