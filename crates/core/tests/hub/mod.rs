@@ -37,6 +37,11 @@ pub struct GitHub {
     /// The reviews that were written, and the rights that were asked for.
     pub reviews: Vec<Value>,
     pub wanted: Vec<Value>,
+    /// Reviews in the name of the user.
+    pub by_user: Vec<Value>,
+    /// Answers of the app on #12, by the comment that they are for, and the threads that it has resolved.
+    pub answers: Vec<(String, Value)>,
+    pub resolved: Vec<Value>,
     /// What it tells the user about the repository, and what #12 changes. `None` when it knows no user.
     pub page: Option<(Value, String)>,
 }
@@ -98,6 +103,10 @@ impl GitHub {
                 (401, json!({"message": "Who?"}))
             };
         }
+        if request.login == "Bearer of-the-user" && page == Some("/pulls/12/reviews") {
+            self.by_user.push(serde_json::from_slice(&request.body).unwrap());
+            return (200, json!({}));
+        }
         if let Some((page, patch)) = self.page.as_ref().filter(|_| request.login == "Bearer of-the-user") {
             return match &*request.path {
                 "/api/graphql" => (200, json!({"data": {"repository": page}})),
@@ -110,6 +119,16 @@ impl GitHub {
         if request.path == "/api/graphql" {
             let asked: Value = serde_json::from_slice(&request.body).unwrap();
             let mut variables = json!({"owner": "zoe", "name": "app", "number": 12});
+            if asked["query"].as_str().unwrap().contains("{ resolveReviewThread") {
+                // GitHub wants that right, too, though this changes no code.
+                if self.wanted.last().unwrap()["contents"] != "write" {
+                    let why =
+                        json!({"type": "FORBIDDEN", "message": "Resource not accessible by integration"});
+                    return (200, json!({"data": null, "errors": [why]}));
+                }
+                self.resolved.push(asked["variables"]["thread"].clone());
+                return (200, json!({"data": {}}));
+            }
             if asked["query"].as_str().unwrap().contains("$user") {
                 variables["user"] = json!("zoe");
             }
@@ -138,6 +157,12 @@ impl GitHub {
                     (200, json!({"html_url": "https://github.com/zoe/app/pull/12#review-1"}))
                 }
             },
+            ("POST", Some(page)) if page.ends_with("/replies") => {
+                let first =
+                    page.strip_prefix("/pulls/12/comments/").unwrap().strip_suffix("/replies").unwrap();
+                self.answers.push((first.to_owned(), serde_json::from_slice(&request.body).unwrap()));
+                (201, json!({"id": 5}))
+            }
             ("GET", Some(page)) if page.starts_with("/compare/") => {
                 let (base, head) = page["/compare/".len()..].split_once("...").unwrap();
                 let mut git = Command::new("git");
@@ -270,6 +295,9 @@ impl World {
             known: Value::Null,
             reviews: Vec::new(),
             wanted: Vec::new(),
+            by_user: Vec::new(),
+            answers: Vec::new(),
+            resolved: Vec::new(),
             page: None,
         }));
         let server = github.clone();

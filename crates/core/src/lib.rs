@@ -37,6 +37,7 @@ pub mod scope;
 pub mod security;
 pub mod sending;
 pub mod sessions;
+pub mod settling;
 pub mod store;
 pub mod terminals;
 pub mod text;
@@ -61,7 +62,7 @@ pub use arrangement::Arrangement;
 pub use config::Config;
 pub use facts::{Facts, Status};
 use gate::Gate;
-use github::merging::{Merged, Merging, Wanted};
+use github::merging::{Approved, Merged, Merging, Wanted};
 use github::pulls::{Found, Pull};
 use github::writing::Place;
 use github::{Connection, GitHub, Repository, Site, Visit};
@@ -80,6 +81,7 @@ use security::updates::{self, Updates};
 use security::{licenses, sbom};
 use sending::{Proposal, Sent};
 use sessions::Session;
+use settling::Resolved;
 use todo::{Change, Ticket};
 use trend::Earlier;
 use worktrees::Worktree;
@@ -431,10 +433,28 @@ impl Sidestack {
         self.github().fulfil(at, wanted)
     }
 
-    /// Merges a pull request of a project in the name of the user's app, if the user has approved it as it is now.
+    /// Merges a pull request of a project in the name of the user's app, if the user has approved it as it is now, or lets
+    /// agents do that for them.
     pub fn merge_approved(&self, facts: &Facts, number: u64) -> Result<Merged> {
         let at = Repository::of(facts).context("this project has no repository on GitHub")?;
-        self.github().merge_approved(&at, number)
+        self.github().merge_approved(&at, number, self.config.agent_approvals)
+    }
+
+    /// Approves a pull request for an agent, in the name that the user has chosen for that. `facts` are about the folder
+    /// with the code that the agent has looked at, and `why` is what it has checked.
+    pub fn approve_for_agent(&self, facts: &Facts, number: u64, why: &str) -> Result<Approved> {
+        settling::approve(&self.github(), facts, number, why, self.config.agent_approvals)
+    }
+
+    /// Answers in a thread of a pull request and marks it as resolved, in the name of the user's app.
+    pub fn resolve_for_agent(
+        &self,
+        facts: &Facts,
+        number: u64,
+        thread: &str,
+        answer: &str,
+    ) -> Result<Resolved> {
+        settling::resolve(&self.github(), facts, number, thread, answer)
     }
 
     /// Writes a comment on a pull request in the user's name. Others see it at once.

@@ -5,7 +5,8 @@ use jiff::Timestamp;
 use super::insights::number;
 use super::{ago, count, running};
 use crate::agents::Agent;
-use crate::github::merging::{Approval, Merging, Obstacle, Way};
+use crate::config::Approvals;
+use crate::github::merging::{Approval, Merging, Next, Obstacle, Way};
 use crate::github::pulls::{Comment, Decision, Pull, State, Summary, Thread, Verdict};
 use crate::github::writing::Lines;
 use crate::tools::Tool;
@@ -111,9 +112,43 @@ pub fn cannot_comment(app: &str) -> String {
 pub fn approval(approval: Approval) -> Option<&'static str> {
     match approval {
         Approval::Given => Some("You approved it, so an agent can merge it when you tell it to."),
+        Approval::ByAgent => Some(
+            "An agent approved it in your name. Agents can merge it as long as your settings let them approve like that.",
+        ),
         Approval::Outdated => Some("You approved it before its last commits came."),
         Approval::ChangesRequested => Some("You asked for changes."),
+        Approval::Dismissed => Some(
+            "Your review of its last commit was dismissed, so agents can't approve that one in your name.",
+        ),
         Approval::Own | Approval::Missing => None,
+    }
+}
+
+/// What it means that agents may approve pull requests like that. `app` is the one of the user.
+pub fn approvals(approvals: Approvals, app: &str) -> String {
+    match approvals {
+        Approvals::Never => "Only you approve them, with a click.".into(),
+        Approvals::App => format!(
+            "When you tell them to, as {app}. GitHub doesn't allow that for what agents have opened, as that is by {app}, too. \
+             Agents still merge only what you have approved yourself."
+        ),
+        Approvals::User => format!(
+            "When you tell them to. GitHub then shows it as approved by you, with a note that it was an agent. Your own pull requests \
+             are approved as {app}. Agents can merge what they have approved in your name, so code can get into your main branch \
+             that you never looked at. Something that an agent reads could talk it into that."
+        ),
+    }
+}
+
+/// What an agent reads after it has approved the pull request `number`.
+pub fn next(next: Next, number: u64) -> String {
+    match next {
+        Next::Merge => format!("When the user wants it merged, `sidestack pr merge {number}` does that now."),
+        Next::Approval => "`sidestack pr merge` still wants the approval of the user themselves.".into(),
+        Next::User => {
+            "It is the user's own, so they can't approve it, and agents can't merge it. They can, with “Merge…” in the PRs tab of the app."
+                .into()
+        }
     }
 }
 
@@ -185,7 +220,9 @@ pub fn for_agent(pull: &Pull, now: Timestamp) -> String {
     parts.extend((!pull.threads.is_empty()).then(|| "## About lines of the code".into()));
     parts.extend(pull.threads.iter().map(|thread| {
         let comments: Vec<String> = thread.comments().iter().map(said).collect();
-        format!("### {}\n\n{}", place(thread), comments.join("\n"))
+        // To resolve it.
+        let id = if thread.is_resolved { String::new() } else { format!(" · thread {}", thread.id) };
+        format!("### {}{id}\n\n{}", place(thread), comments.join("\n"))
     }));
     parts.extend((pull.left_out > 0).then(|| {
         let left_out = count(pull.left_out, "comment");

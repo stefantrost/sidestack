@@ -929,3 +929,31 @@ Agent's choices:
   the page shouldn't change while the user reads or types. The next time, it opens on its insights.
 - The insights are read each time a project is selected, which takes 0.05 to 0.5 s. They aren't kept for the next time, as the code may
   have changed.
+
+## 83. Agents resolve threads, and approve in the name that the user chooses (user, details by agent, 2026-12-30)
+The user wants agents to resolve threads and approve pull requests. For approvals, they were shown three ways, and wanted all of them, as
+a setting. This changes decisions 74, 79 and 81, by which no agent approves.
+
+- Pull requests by agents belong to the app, and GitHub lets nobody approve their own. So the app can approve those of the user and of
+  others, and only the user's login those of agents. That is why there are two names to choose from.
+- It is off at first. In the user's name, an agent can write, approve and merge without anybody looking, which decision 79 was there to
+  prevent. The user knows that, and the settings and the README say so.
+- An approval by the app never lets an agent merge. One in the user's name does, but only as long as the setting is there: its text begins
+  with “Approved by an agent”, by which `sidestack pr merge` and the PRs tab tell it from a click.
+- It is for the commit that is checked out where the agent is, which has to be the last one, without changes to its files. So the code that
+  it has tried is what it approves, and what is pushed in between isn't.
+- It takes back nothing that the user has said: not a wish for changes, and it doesn't replace an approval by click. When a review of the
+  user on the last commit was dismissed, only they can approve that commit, whether it was a yes or a no: the review doesn't tell that
+  anymore, and asking costs them one click. New commits allow a new approval, as GitHub itself may dismiss old ones then. Not for forks
+  either, for the reasons in decision 81.
+- In the user's name, their own pull requests are approved by the app, as GitHub refuses the other. Agents still can't merge those.
+- Resolving has no setting, as the user can open a thread again with a click. It always comes with an answer, or nobody would know why it
+  is closed. It is refused while that branch has changes or commits here that aren't on GitHub, as the answer may be about those. `TODO.md`
+  may differ, as in decision 80, and so may new files, which can be anything.
+- GitHub only lets an app resolve threads if it may also write code, though that changes none. So it takes the right to push.
+
+Not chosen:
+
+- A setting for each project. GitHub's rulesets are for each repository already, and one place is easier to check.
+- A second app that only approves. It could approve what the first one has opened, but the user would have to create and install it, and
+  would know as little about the code.

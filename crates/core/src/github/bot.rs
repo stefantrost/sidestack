@@ -24,7 +24,7 @@ const JSON: &str = "application/vnd.github+json";
 
 /// It at work in a repository. Can't be printed, because of its token.
 pub(crate) struct Bot<'a> {
-    site: &'a Site,
+    pub(super) site: &'a Site,
     pub(super) at: &'a Repository,
     token: String,
     /// How GitHub shows it.
@@ -77,7 +77,7 @@ pub(crate) struct Remark<'a> {
 pub(crate) enum Need {
     /// Write on pull requests, and read code.
     Comment,
-    /// Push, too, and open and merge pull requests.
+    /// Push, too, open and merge pull requests, and resolve threads, for which GitHub wants the same right.
     Push,
 }
 

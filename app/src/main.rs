@@ -146,9 +146,9 @@ mod tests {
     use anyhow::Result;
     use rune::{Env, GesturePhase, Key, MenuItem, Mods, Runtime, TrayItem, WheelEvent};
     use serde_json::{Value, json};
-    use sidestack_core::config::{Day, Provider};
+    use sidestack_core::config::{Approvals, Day, Provider};
     use sidestack_core::git::Commit;
-    use sidestack_core::github::Site;
+    use sidestack_core::github::{Connection, Site};
     use sidestack_core::security::download::Sources;
     use sidestack_core::tools::Tool;
     use sidestack_core::turns::State;
@@ -3051,6 +3051,34 @@ mod tests {
             (&saved(&window)["package_folders"], &saved(&window)["known_holes"]),
             (&json!(false), &json!(true))
         );
+    }
+
+    #[test]
+    fn the_user_chooses_in_whose_name_agents_approve() {
+        let mut window = settings_window();
+        let trigger = format!("{}-trigger", settings::APPROVALS);
+        assert!(window.rt.find(&trigger).is_none(), "there is nothing to approve without GitHub");
+        window.rt.update(|s, _| {
+            s.github.connection = Some(Connection {
+                user: Some("zoe".into()),
+                app: "zoe-agents".into(),
+                repositories: String::new(),
+                settings: String::new(),
+            });
+        });
+        window.settle();
+        assert!(window.shows("Only you approve them"));
+        for (choice, approvals, about) in [
+            ("user", Approvals::User, "GitHub then shows it as approved by you"),
+            ("app", Approvals::App, "Agents still merge only what you have approved yourself"),
+            ("never", Approvals::Never, "Only you approve them"),
+        ] {
+            window.click(&trigger);
+            window.click(&format!("{}-option-{choice}", settings::APPROVALS));
+            assert_eq!(saved(&window)["agent_approvals"], choice);
+            assert_eq!(window.rt.state.config().unwrap().agent_approvals, approvals);
+            assert!(window.shows(about), "{about}");
+        }
     }
 
     #[test]
