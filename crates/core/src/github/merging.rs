@@ -54,6 +54,8 @@ pub enum Approval {
     /// It has got other commits since.
     Outdated,
     ChangesRequested,
+    /// What they said about it as it is now was dismissed. Such a review doesn't tell whether it was a yes or a no.
+    Dismissed,
     /// An agent approved it as it is now, in their name.
     ByAgent,
     /// They approved it as it is now.
@@ -196,6 +198,8 @@ impl Standing {
             "APPROVED" if review.body.starts_with(BY_AGENT) => Approval::ByAgent,
             "APPROVED" => Approval::Given,
             "CHANGES_REQUESTED" => Approval::ChangesRequested,
+            // GitHub itself may dismiss those of older commits when new ones come.
+            "DISMISSED" if is_last => Approval::Dismissed,
             _ => Approval::Missing,
         }
     }
@@ -210,6 +214,10 @@ impl Standing {
                 Approval::ChangesRequested => {
                     bail!("{user} wants something changed, and only they can take that back")
                 }
+                Approval::Dismissed => bail!(
+                    "the review by {user} of its last commit was dismissed, so only they can approve that one. Ask them to look at \
+                     it in the PRs tab of the app and click “Approve”"
+                ),
                 _ => Ok(true),
             };
         }
@@ -362,6 +370,7 @@ fn may_be_merged(pull: &Standing, number: u64, user: &str, approvals: Approvals)
         ),
         Approval::Outdated => "approved it before its last commits came",
         Approval::ChangesRequested => "wants something changed",
+        Approval::Dismissed => "hasn't approved it since their review of its last commit was dismissed",
         Approval::Missing => "hasn't approved it",
     };
     bail!(

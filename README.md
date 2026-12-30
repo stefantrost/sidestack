@@ -304,9 +304,10 @@ In the settings (⌘,), under GitHub, **Agents approve pull requests** says whet
   wants one approval lets them. So one agent can write code, approve it and merge it without you looking at it, and something that it
   reads could talk it into that. Choose this only where you could live with that, as it counts for all projects.
 
-An agent approves only the last commit, and only with that commit unchanged in its folder, and says what it has checked. It can't approve pull
-requests from forks, and not in your name when you have asked for changes. When you change the setting back, what agents have approved
-in your name no longer lets them merge.
+An agent approves only the last commit, and only with that commit unchanged in its folder, and says what it has checked. It can't approve
+pull requests from forks, and not in your name when you have asked for changes. If you don't agree with an approval in your name, dismiss
+that review on GitHub: agents can't merge it then, nor approve the same commit in your name again. When you change the setting back, what
+agents have approved in your name no longer lets them merge.
 
 ### Connect GitHub
 

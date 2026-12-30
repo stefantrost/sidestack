@@ -117,6 +117,9 @@ pub fn approval(approval: Approval) -> Option<&'static str> {
         ),
         Approval::Outdated => Some("You approved it before its last commits came."),
         Approval::ChangesRequested => Some("You asked for changes."),
+        Approval::Dismissed => Some(
+            "Your review of its last commit was dismissed, so agents can't approve that one in your name.",
+        ),
         Approval::Own | Approval::Missing => None,
     }
 }

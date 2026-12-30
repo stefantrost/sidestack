@@ -495,6 +495,9 @@ fn the_user_approves_and_merges_the_commit_that_they_saw() {
     by_agent["body"] = json!("**Approved by an agent** in the name of zoe, up to c0ffee\n\nRan it");
     let by_agent = merging("author", Value::Null, &[by_agent]).approval;
     assert!(by_agent == Approval::ByAgent && by_agent.is_open(), "the user can still say so themselves");
+    let dismissed = json!({"state": "DISMISSED", "commit": {"oid": "c0ffee"}});
+    let dismissed = merging("author", Value::Null, &[dismissed]).approval;
+    assert!(dismissed == Approval::Dismissed && dismissed.is_open(), "the user can still change their mind");
     let own = merging("author", json!({"login": "zoe", "kind": "User"}), &[]);
     assert_eq!(own.approval, Approval::Own);
     let conflicts = merging("mergeable", json!("CONFLICTING"), &[]);

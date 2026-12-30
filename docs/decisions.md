@@ -942,8 +942,10 @@ a setting. This changes decisions 74, 79 and 81, by which no agent approves.
   with “Approved by an agent”, by which `sidestack pr merge` and the PRs tab tell it from a click.
 - It is for the commit that is checked out where the agent is, which has to be the last one, without changes to its files. So the code that
   it has tried is what it approves, and what is pushed in between isn't.
-- It takes back nothing that the user has said: not a wish for changes, and it doesn't replace an approval by click. Not for forks either,
-  for the reasons in decision 81.
+- It takes back nothing that the user has said: not a wish for changes, and it doesn't replace an approval by click. When a review of the
+  user on the last commit was dismissed, only they can approve that commit, whether it was a yes or a no: the review doesn't tell that
+  anymore, and asking costs them one click. New commits allow a new approval, as GitHub itself may dismiss old ones then. Not for forks
+  either, for the reasons in decision 81.
 - In the user's name, their own pull requests are approved by the app, as GitHub refuses the other. Agents still can't merge those.
 - Resolving has no setting, as the user can open a thread again with a click. It always comes with an answer, or nobody would know why it
   is closed. It is refused while that branch has changes or commits here that aren't on GitHub, as the answer may be about those. `TODO.md`

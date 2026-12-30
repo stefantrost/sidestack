@@ -290,12 +290,25 @@ fn an_approval_by_an_agent_counts_only_as_long_as_the_user_allows_it() {
         ("CHANGES_REQUESTED", "No", "only they can take that back"),
         ("APPROVED", "", "zoe has approved it already"),
         ("APPROVED", &*body, "zoe has approved it already"),
+        ("DISMISSED", "", "only they can approve that one"),
+        ("DISMISSED", &*body, "only they can approve that one"),
     ] {
         pull.stands(APP, Some((state, body)));
         let told = pull.approve(Approvals::User, "Ran the tests").unwrap_err();
         assert!(told.contains(why), "{told}");
     }
     assert_eq!(pull.written(), (vec![], vec![]));
+    assert!(
+        pull.merge(Approvals::User)
+            .unwrap_err()
+            .contains("since their review of its last commit was dismissed")
+    );
+
+    // That was about another commit, and GitHub itself may have done it when this one came.
+    pull.world.github.lock().unwrap().standing["pull"]["reviews"]["nodes"][0]["commit"]["oid"] =
+        json!("older");
+    assert_eq!(pull.approve(Approvals::User, "Ran the tests").unwrap(), ("zoe".into(), Next::Merge));
+    assert_eq!(pull.written(), (vec![], vec![pull.review(" in the name of zoe")]));
 }
 
 #[test]
