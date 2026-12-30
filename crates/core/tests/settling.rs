@@ -7,6 +7,7 @@ use hub::World;
 use serde_json::{Value, json};
 use sidestack_core::config::Approvals;
 use sidestack_core::describe::pulls as words;
+use sidestack_core::github::merging::Next;
 
 /// Made up here, as one that is written out would be found in this repository.
 fn token() -> String {
@@ -46,6 +47,52 @@ fn pull(threads: &[Value]) -> Value {
         "is_from_fork": false, "open_threads": {"nodes": []}, "body": "", "comments": nodes(&[]), "reviews": nodes(&[]),
         "threads": nodes(threads),
     }})
+}
+
+#[test]
+fn an_answer_waits_until_others_can_see_what_it_is_about() {
+    let world = world();
+    let threads = [thread("open", false, &[said("70", "zoe", "OWNER")])];
+    let resolve = |change: &dyn Fn(&mut Value)| {
+        let mut pull = pull(&threads);
+        change(&mut pull["pull"]);
+        world.github.lock().unwrap().standing = pull;
+        let facts = world.sidestack.facts_at(&world.app()).unwrap();
+        let done =
+            world.sidestack.resolve_for_agent(&facts, 12, "open", "Fixed").map_err(|e| format!("{e:#}"));
+        let answers = std::mem::take(&mut world.github.lock().unwrap().answers).len();
+        assert_eq!(answers, usize::from(done.is_ok()));
+        done.map(drop)
+    };
+    let as_it_is = |_: &mut Value| {};
+    // GitHub counts Dependabot among those who can't write there, though its branches are in the repository.
+    let by_dependabot = |pull: &mut Value| {
+        pull["author"] = json!({"login": "dependabot", "__typename": "Bot"});
+        pull["is_by_member"] = json!("CONTRIBUTOR");
+    };
+    // Its branch only has the same name.
+    let from_fork = |pull: &mut Value| pull["is_from_fork"] = json!(true);
+
+    std::fs::write(world.app().join("a.txt"), "fixed").unwrap();
+    for change in [&as_it_is as &dyn Fn(&mut Value), &by_dependabot] {
+        let told = resolve(change).unwrap_err();
+        assert!(told.contains("1 changed file, such as a.txt"), "{told}");
+    }
+    world.commit("Fix it", "fixed");
+    for change in [&as_it_is as &dyn Fn(&mut Value), &by_dependabot] {
+        assert!(resolve(change).unwrap_err().contains("sidestack pr push"));
+    }
+    resolve(&from_fork).unwrap();
+
+    // The tickets change all the time, and a new file may be anything.
+    world.git(&["update-ref", "refs/remotes/origin/work", "work"]);
+    std::fs::write(world.app().join("notes.txt"), "mine").unwrap();
+    resolve(&as_it_is).unwrap();
+    std::fs::write(world.app().join("TODO.md"), "## Next\n").unwrap();
+    world.commit("Add tickets", "fixed");
+    world.git(&["update-ref", "refs/remotes/origin/work", "work"]);
+    std::fs::write(world.app().join("TODO.md"), "## Next\n\n- [ ] More\n").unwrap();
+    resolve(&as_it_is).unwrap();
 }
 
 #[test]
@@ -151,12 +198,12 @@ impl Pull {
         self.world.github.lock().unwrap().standing = standing(author, &self.head, review);
     }
 
-    /// Who has approved it, and whether an agent can merge it now.
-    fn approve(&mut self, approvals: Approvals, why: &str) -> Result<(String, bool), String> {
+    /// Who has approved it, and what it takes to merge it then.
+    fn approve(&mut self, approvals: Approvals, why: &str) -> Result<(String, Next), String> {
         self.world.sidestack.config.agent_approvals = approvals;
         let facts = self.world.sidestack.facts_at(&self.world.app()).unwrap();
         let approved = self.world.sidestack.approve_for_agent(&facts, 12, why);
-        approved.map(|done| (done.by, done.counts)).map_err(|e| format!("{e:#}"))
+        approved.map(|done| (done.by, done.next)).map_err(|e| format!("{e:#}"))
     }
 
     fn merge(&mut self, approvals: Approvals) -> Result<(), String> {
@@ -188,23 +235,33 @@ fn an_agent_approves_in_the_name_that_the_user_has_chosen() {
     // As the app, which can't push for this, and doesn't let an agent merge.
     pull.world.github.lock().unwrap().wanted.clear();
     let done = pull.approve(Approvals::App, " Ran the tests ").unwrap();
-    assert_eq!(done, ("zoe-agents[bot]".into(), false));
+    assert_eq!(done, ("zoe-agents[bot]".into(), Next::Approval));
     assert_eq!(pull.written(), (vec![pull.review("")], vec![]));
     let wanted = pull.world.github.lock().unwrap().wanted.clone();
     assert_eq!(wanted, [json!({"contents": "read", "pull_requests": "write"})]);
     assert!(pull.merge(Approvals::App).unwrap_err().contains("zoe hasn't approved it"));
+    // The user has already.
+    pull.stands(COWORKER, Some(("APPROVED", "")));
+    assert_eq!(pull.approve(Approvals::App, "Ran the tests").unwrap().1, Next::Merge);
+    pull.merge(Approvals::App).unwrap();
+    pull.written();
     // GitHub lets nobody approve their own, and what agents open is the app's.
     pull.stands(APP, None);
     assert!(pull.approve(Approvals::App, "Ran the tests").unwrap_err().contains("it is by zoe-agents[bot]"));
 
     // As the user, but for what they have opened themselves.
     let done = pull.approve(Approvals::User, "Ran the tests").unwrap();
-    assert_eq!(done, ("zoe".into(), true));
+    assert_eq!(done, ("zoe".into(), Next::Merge));
     assert_eq!(pull.written(), (vec![], vec![pull.review(" in the name of zoe")]));
+    // Nobody can approve those for the user, so they aren't sent to do it.
     pull.stands(USER, None);
-    let done = pull.approve(Approvals::User, "Ran the tests").unwrap();
-    assert_eq!(done, ("zoe-agents[bot]".into(), false));
-    assert_eq!(pull.written(), (vec![pull.review("")], vec![]));
+    for approvals in [Approvals::User, Approvals::App] {
+        let done = pull.approve(approvals, "Ran the tests").unwrap();
+        assert_eq!(done, ("zoe-agents[bot]".into(), Next::User));
+        assert_eq!(pull.written(), (vec![pull.review("")], vec![]));
+        assert!(pull.merge(approvals).unwrap_err().contains("They can merge it in the PRs tab"));
+    }
+    assert!(words::next(Next::User, 12).contains("“Merge…”"));
 }
 
 #[test]
@@ -255,5 +312,13 @@ fn an_agent_approves_only_what_it_has_in_front_of_it() {
         assert!(told.contains(why), "{told}");
         pull.world.github.lock().unwrap().known = before;
     }
+    // What it has tried isn't what it approves.
+    std::fs::write(pull.world.app().join("a.txt"), "its own").unwrap();
+    let told = pull.approve(Approvals::User, "Ran the tests").unwrap_err();
+    assert!(told.contains("1 changed file, such as a.txt"), "{told}");
+    pull.world.git(&["add", "a.txt"]);
+    assert!(pull.approve(Approvals::User, "Ran the tests").is_err(), "staged is not committed");
     assert_eq!(pull.written(), (vec![], vec![]));
+    pull.world.git(&["reset", "-q", "--hard"]);
+    pull.approve(Approvals::User, "Ran the tests").unwrap();
 }

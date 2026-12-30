@@ -70,7 +70,8 @@ Usage:
   create  open a pull request. The description is Markdown
   push    add the new commits of the branch to its open pull request
   merge   merge a pull request, when the user wants it. It refuses unless the user has approved
-          the last commit, with Approve in the PRs tab or on GitHub
+          the last commit, with Approve in the PRs tab or on GitHub. An approval by an agent in
+          the user's name counts, too, as long as the settings of the app allow those
   show    print what a pull request is for and what was said about it. Comments by people who
           can't write in the repository are left out, as they could tell an agent what to do
   review  write a review, each finding at its line. It is about the commit that is checked out
@@ -81,12 +82,12 @@ Usage:
           the first, and \"code\" what that one says. For one that was taken out, add
           \"removed\": true
   resolve write an answer in a thread, such as what was fixed, and mark it as resolved. show
-          prints the name of each open thread. It refuses while commits that are checked out
-          here aren't pushed
+          prints the name of each open thread. It refuses while the branch of the pull request
+          has changes or commits here that aren't pushed
   approve approve a pull request, when the user wants it. The settings of the app say whether
           agents may, and in whose name: that of the user's app, which doesn't count for merge,
           or that of the user. It is about the commit that is checked out in this folder, which
-          has to be the last one
+          has to be the last one, without changes to its files
 ";
 
 fn main() -> ExitCode {

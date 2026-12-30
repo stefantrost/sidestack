@@ -287,7 +287,7 @@ Agents open pull requests at the end of their work, if you [let them push](#let-
 Tell an agent to take care of the comments on a pull request. When it has dealt with one, it answers in the thread, such as with what it
 has fixed, and resolves it. Both come from your app. If you don't agree, open the thread and click **Open again**.
 
-- **The fix is there first**: an agent can't answer while its last commits are only on your computer.
+- **The fix is there first**: an agent can't answer while its last changes are only on your computer, committed or not.
 - **Threads by strangers** aren't shown to agents, so they can't resolve them either.
 - **It needs the right to push**, see [Let agents push](#let-agents-push). GitHub asks for that, though resolving changes no code.
 
@@ -304,7 +304,7 @@ In the settings (⌘,), under GitHub, **Agents approve pull requests** says whet
   wants one approval lets them. So one agent can write code, approve it and merge it without you looking at it, and something that it
   reads could talk it into that. Choose this only where you could live with that, as it counts for all projects.
 
-An agent approves only the last commit, and only with that commit in its folder, and says what it has checked. It can't approve pull
+An agent approves only the last commit, and only with that commit unchanged in its folder, and says what it has checked. It can't approve pull
 requests from forks, and not in your name when you have asked for changes. When you change the setting back, what agents have approved
 in your name no longer lets them merge.
 
@@ -345,7 +345,8 @@ and approve it. The same right lets you [merge](#approve-and-merge) in Sidestack
    making tags and releases. In the settings of each repository, under Rules, Rulesets, add a branch ruleset for the default branch
    with **Require a pull request before merging**. In there, set the required approvals to 1 and turn on **Dismiss stale pull request
    approvals when new commits are pushed**. Put yourself (“Repository admin”) on the bypass list. Then nothing gets into that branch
-   from an agent that you haven't approved. If agents should never merge, also turn on **Restrict updates**. If a tag starts something,
+   from an agent that you haven't approved, unless you let agents approve [in your name](#let-agents-approve): GitHub can't tell that
+   from you. If agents should never merge, also turn on **Restrict updates**. If a tag starts something,
    such as a release, add a tag ruleset with **Restrict creations** as well. For private repositories, rulesets need a paid plan of
    GitHub.
 
@@ -364,7 +365,8 @@ Then tell an agent to open a pull request. Those that Sidestack starts know how,
     sidestack pr approve 12 "Read all changes and ran the tests"  # if you let agents
 
 The command keeps to limits that GitHub doesn't have. It only pushes the branch that is checked out, never the main branch or tags, and
-overwrites nothing. It merges only what you have [approved](#approve-and-merge), up to the last commit. It refuses to push
+overwrites nothing. It merges only what you have [approved](#approve-and-merge), up to the last commit, or what agents have approved
+[in your name](#let-agents-approve) if you let them. It refuses to push
 
 - commits that are on your main branch here but not on GitHub, because the pull request would publish them, too: push them first
 - commits with a key or token, also when a later one takes it out

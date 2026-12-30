@@ -69,11 +69,8 @@ pub fn run(sidestack: &Sidestack, here: &Path, request: Request) -> Result<Strin
 
 fn approve(sidestack: &Sidestack, here: &Path, number: u64, why: &str) -> Result<String> {
     let approved = sidestack.approve_for_agent(&sidestack.facts_at(here)?, number, why)?;
-    let then = match approved.counts {
-        true => format!("When the user wants it merged, `sidestack pr merge {number}` does that now."),
-        false => "To merge it, `sidestack pr merge` still wants the approval of the user.".into(),
-    };
-    Ok(text::clean(&format!("Approved #{number} as {}: {}\n{then}\n", approved.by, approved.url)))
+    let next = words::next(approved.next, number);
+    Ok(text::clean(&format!("Approved #{number} as {}: {}\n{next}\n", approved.by, approved.url)))
 }
 
 /// Writes the findings that come in as JSON.

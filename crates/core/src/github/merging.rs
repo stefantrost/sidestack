@@ -103,8 +103,18 @@ pub struct Approved {
     pub url: String,
     /// Who GitHub says it was.
     pub by: String,
-    /// Whether an agent can merge it because of that.
-    pub counts: bool,
+    pub next: Next,
+}
+
+/// What it takes to merge a pull request that an agent has approved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Next {
+    /// Nothing more: an agent can do it.
+    Merge,
+    /// The user has to approve it themselves first.
+    Approval,
+    /// It is the user's own. They can't approve it, so only they can merge it.
+    User,
 }
 
 const QUERY: &str = "query($owner: String!, $name: String!, $number: Int!, $user: String!) { \
@@ -301,8 +311,14 @@ impl GitHub<'_> {
         let page = page(self.site, bot.at, number);
         let send = |token: &str| approve(&page, &review, token);
         check(if is_for_user { self.ask(send)? } else { bot.ask(send)? })?;
+        let next = match pull.approval(&user) {
+            Approval::Own => Next::User,
+            Approval::Given => Next::Merge,
+            _ if is_for_user => Next::Merge,
+            _ => Next::Approval,
+        };
         let by = if is_for_user { user } else { bot.name.clone() };
-        Ok(Approved { url: pull.url, by, counts: is_for_user })
+        Ok(Approved { url: pull.url, by, next })
     }
 
     /// Merges what the user has approved, in the name of the app. By `approvals`, an agent may have done that for them.

@@ -6,7 +6,7 @@ use super::insights::number;
 use super::{ago, count, running};
 use crate::agents::Agent;
 use crate::config::Approvals;
-use crate::github::merging::{Approval, Merging, Obstacle, Way};
+use crate::github::merging::{Approval, Merging, Next, Obstacle, Way};
 use crate::github::pulls::{Comment, Decision, Pull, State, Summary, Thread, Verdict};
 use crate::github::writing::Lines;
 use crate::tools::Tool;
@@ -134,6 +134,18 @@ pub fn approvals(approvals: Approvals, app: &str) -> String {
              are approved as {app}. Agents can merge what they have approved in your name, so code can get into your main branch \
              that you never looked at. Something that an agent reads could talk it into that."
         ),
+    }
+}
+
+/// What an agent reads after it has approved the pull request `number`.
+pub fn next(next: Next, number: u64) -> String {
+    match next {
+        Next::Merge => format!("When the user wants it merged, `sidestack pr merge {number}` does that now."),
+        Next::Approval => "`sidestack pr merge` still wants the approval of the user themselves.".into(),
+        Next::User => {
+            "It is the user's own, so they can't approve it, and agents can't merge it. They can, with “Merge…” in the PRs tab of the app."
+                .into()
+        }
     }
 }
 

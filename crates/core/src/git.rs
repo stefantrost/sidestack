@@ -561,6 +561,12 @@ pub fn changes_between(dir: &Path, from: &str, to: &str) -> Result<String> {
     run(dir, &[&form[..], &how, &PLAIN, &[from, to]].concat())
 }
 
+/// Files that git knows and that aren't as in the last commit, staged or not. New ones aren't among them.
+pub fn uncommitted(dir: &Path) -> Result<Vec<String>> {
+    let names = run(dir, &["diff", "--name-only", "-z", "HEAD"])?;
+    Ok(names.split_terminator('\0').map(str::to_owned).collect())
+}
+
 /// Whether a remote has a commit, as of the last fetch.
 pub fn is_pushed(dir: &Path, hash: &str) -> Result<bool> {
     let ask = ["for-each-ref", "--count=1", "--format=%(refname)", "--contains", hash, "refs/remotes"];
