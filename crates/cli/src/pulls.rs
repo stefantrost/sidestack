@@ -59,8 +59,8 @@ pub fn run(sidestack: &Sidestack, here: &Path, request: Request) -> Result<Strin
         Request::Resolve(number, thread, answer) => {
             let done = sidestack.resolve_for_agent(&sidestack.facts_at(here)?, number, thread, answer)?;
             let out = format!(
-                "Answered at {} on #{number} and resolved that thread as {}: {}\n",
-                done.place, done.by, done.url
+                "Answered and resolved a thread on #{number} as {}: {}\nIt was about {}.\n",
+                done.by, done.url, done.place
             );
             Ok(text::clean(&out))
         }

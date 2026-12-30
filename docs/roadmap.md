@@ -59,8 +59,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   (decision 79). The first real one was #2: its approval and merge are two seconds apart, so it was one click. So GitHub counts an
   approval that comes through the app, and `reviewDecision` knows about rulesets. No agent has merged anything yet.
 - Since 2026-12-30, agents can answer in a thread and resolve it with `sidestack pr resolve`, and approve with `sidestack pr approve`, in the
-  name that the user chooses in the settings (decision 83). That is off at first. Only tried with a stand-in: look at the first real ones
-  on GitHub, above all whether it lets the app resolve threads.
+  name that the user chooses in the settings (decision 83). That is off at first. The findings of the review of #6 were the first threads
+  that an agent has resolved on the real GitHub. Approvals were only tried with a stand-in.
 - Since 2026-12-30, a button on a pull request has a fresh agent review it (decision 81). Two agents have tried the instructions with a
   stand-in for GitHub, on the code of #3 and on that of the button itself. Each needed three minutes and had five findings, all of them
   true. Those about the button are fixed, those about #3 are a ticket. Look at the first real one on GitHub.
@@ -688,8 +688,9 @@ Found out (2026-12-29):
   without a pull request tries all of it, without writing anything.
 - GitHub's list of rights says what a comment needs, but not what `resolveReviewThread` needs, as that is GraphQL. The buttons go by
   `viewerCanResolve` and `viewerCanUnresolve`. If GitHub refuses it all the same, the page shows why. Others found out that it wants
-  `contents: write` besides `pull_requests: write`, also of an app (https://github.com/orgs/community/discussions/204269). The stand-in in
-  `crates/core/tests/hub/mod.rs` refuses it without. Whether the user's own click needs it, too, isn't known.
+  `contents: write` besides `pull_requests: write`, also of an app (https://github.com/orgs/community/discussions/204269). With both, it
+  worked for the app on 2026-12-30. The stand-in in `crates/core/tests/hub/mod.rs` refuses it without. Whether the user's own click needs
+  it, too, isn't known.
 - Git's own server is a program that comes with git, `git http-backend`. So a test can push over HTTP without anything else.
 - Rune's diff view only draws the lines in sight when it scrolls itself, so the page of a pull request scrolls around it. What is below its
   title is as high as the window, and `scroll_pull` in `app/src/state/pulls.rs` has the wheel move the page first. Rune only brings
