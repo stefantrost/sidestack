@@ -259,7 +259,7 @@ fn a_readme_is_written_and_the_repository_page_opens() {
     let config = json!({"folders": ["~/Projects/personal"], "llm": llm});
     world.write(".config/sidestack/config.json", &config.to_string());
 
-    let app = world.click(&["personal/app", "write-readme", "doc", "menu:browse"]);
+    let app = world.click(&["personal/app", "tab-readme", "write-readme", "doc", "menu:browse"]);
     world.expect(app, &["open https://github.com/someone/app".into()]);
     assert_eq!(fs::read_to_string(readme).unwrap(), "# App\n\nSays hi.\n");
 }
@@ -273,7 +273,7 @@ fn links_in_the_readme_open_in_the_browser_and_in_nvim() {
         "See the [page](https://a.dev/x) and [a guide](docs/a.md).",
     );
     world.write("Projects/personal/app/docs/a.md", "");
-    let app = world.click(&["personal/app", "https://a.dev/x", "docs/a.md"]);
+    let app = world.click(&["personal/app", "tab-readme", "https://a.dev/x", "docs/a.md"]);
     world.expect(app, &["open https://a.dev/x".into(), world.in_app("nvim -- docs/a.md")]);
 }
 
@@ -461,6 +461,7 @@ fn the_split_shows_each_projects_shell_next_to_its_page() {
         write(11.0, "echo back $PWD >> ~/calls"),
         enter(12.0),
         // Text of the page can be copied while the terminal gets the keys.
+        click(12.5, "tab-readme"),
         write(13.0, "echo "),
         json!({"t": 13.5, "type": "triple-click", "key": "doc"}),
         press(14.5, "c"),

@@ -305,6 +305,7 @@ impl App {
     }
 
     fn show(&mut self, scan: Scan) {
+        let before = self.selected.clone();
         self.now = scan.time;
         agents::settle(&mut self.agents, &scan.facts);
         self.projects = Some(scan.facts);
@@ -318,7 +319,10 @@ impl App {
             self.select_first();
         }
         self.read_details();
-        self.read_code();
+        // Another project was read when it was selected.
+        if self.selected == before {
+            self.read_code();
+        }
         self.look_for_harm();
     }
 }

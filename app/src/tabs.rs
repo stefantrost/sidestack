@@ -50,10 +50,6 @@ pub fn content(s: &App, facts: &Facts, tab: &Tab, k: &Kit) -> El {
         Tab::Insights => insights::page(s, k),
         Tab::Map => map::page(s, k),
         Tab::Security => security::page(s, k),
-        Tab::Doc(path) => {
-            let doc = facts.docs.iter().find(|doc| doc.path == *path);
-            col().children(doc.map(|doc| document(&doc.text, path, k).key("doc")))
-        }
         Tab::Terminal => col(),
     }
 }

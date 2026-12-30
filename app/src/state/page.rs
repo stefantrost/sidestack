@@ -86,7 +86,8 @@ impl App {
 
     /// Reads what the tab shown is about, if that is the code or where secrets are.
     pub(super) fn read_code(&mut self) {
-        match self.tab {
+        let Some(tab) = self.project().map(|facts| self.shown_tab(facts)) else { return };
+        match tab {
             Tab::Insights => self.read_insights(),
             Tab::Map => self.read_map(),
             Tab::Security => self.read_security(),
@@ -208,18 +209,17 @@ impl App {
         self.commit.is_some() && self.project().is_some_and(is_history)
     }
 
-    /// Opens a link in `doc`, a document by its path in the project: a page in the browser, a file in its tab
-    /// or in nvim.
+    /// Opens a link in `doc`, a document by its path in the project: a page in the browser, the README in its tab,
+    /// and other files in nvim.
     pub fn follow(&mut self, doc: &str, link: &str) {
         if is_address(link) {
             return self.browse_to(link.to_owned());
         }
         let Some(facts) = self.project() else { return };
         match docs::linked(&facts.project.path, doc, link) {
-            Ok(path) if facts.docs.iter().any(|doc| doc.path == path) => {
-                let is_readme = facts.readme().is_some_and(|doc| doc.path == path);
+            Ok(path) if facts.readme().is_some_and(|doc| doc.path == path) => {
                 self.error = None;
-                self.show_tab(if is_readme { Tab::Readme } else { Tab::Doc(path) });
+                self.show_tab(Tab::Readme);
             }
             Ok(path) => self.edit_file(&path),
             Err(e) => self.error = Some(format!("Can't open {link}: {e:#}")),

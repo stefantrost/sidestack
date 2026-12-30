@@ -746,3 +746,16 @@ Decision 72 left them out, because they are outside of the folders that the user
 - Licenses that one can choose from are always in the same order, or `MIT OR Apache-2.0` and `Apache-2.0 OR MIT` would count as two.
 
 Not chosen: `cargo metadata` and `go list`, which can download things, and asking crates.io, which would tell it the packages.
+
+## 82. A project opens on its insights, and AGENTS.md has no tab (user, 2026-12-29)
+Changes decisions 36 and 41. The user chose the order: Insights, Plan, History, Map, Security, README.
+
+Agent's choices:
+
+- Tabs that the user didn't name come after these, and Terminal is the last. It comes and goes, and there it moves no other.
+- CLAUDE.md has no tab either, as it is the same kind of file. Links to both open in nvim, like those to other files. Both are still
+  read for rules about modules.
+- An empty project has no insights, so it opens on its plan, where its first ticket is added. It stays there when it gets its first code:
+  the page shouldn't change while the user reads or types. The next time, it opens on its insights.
+- The insights are read each time a project is selected, which takes 0.05 to 0.5 s. They aren't kept for the next time, as the code may
+  have changed.
