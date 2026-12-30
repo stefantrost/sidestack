@@ -29,15 +29,6 @@ pub struct Lines {
     pub to: (Side, u32),
 }
 
-impl Side {
-    fn name(self) -> &'static str {
-        match self {
-            Side::Left => "LEFT",
-            Side::Right => "RIGHT",
-        }
-    }
-}
-
 impl Lines {
     /// What GitHub wants to know about them, with the comment.
     fn request(&self, body: &str) -> Value {

@@ -520,6 +520,25 @@ pub fn push(dir: &Path, address: &str, login: &str, branch: &str, new: &Outgoing
     let to = format!("{}:{HEADS}{branch}", new.hash);
     let mut git =
         command(dir, &["push", "--quiet", "--no-follow-tags", "--recurse-submodules=no", address, &to]);
+    let_in(&mut git, address, login);
+    output(git, "push")?;
+    // As git itself notes it for a remote with a name.
+    run(dir, &["update-ref", &format!("refs/remotes/{}/{branch}", new.remote), &new.hash])?;
+    Ok(())
+}
+
+/// Gets something from the repository at `address`, where the header `login` lets git in. `what` says where it goes here.
+pub fn fetch(dir: &Path, address: &str, login: &str, what: &str) -> Result<()> {
+    let mut git = command(
+        dir,
+        &["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", address, what],
+    );
+    let_in(&mut git, address, login);
+    output(git, "fetch").map(drop)
+}
+
+/// Has git use only this header to get in at `address`, and nothing that the user has set.
+fn let_in(git: &mut Command, address: &str, login: &str) {
     git.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1").env("GIT_TERMINAL_PROMPT", "0");
     // Not as an argument, which every program on the computer can read.
     let header = format!("http.{address}.extraHeader");
@@ -528,10 +547,18 @@ pub fn push(dir: &Path, address: &str, login: &str, branch: &str, new: &Outgoing
         .env("GIT_CONFIG_VALUE_0", "")
         .env("GIT_CONFIG_KEY_1", header)
         .env("GIT_CONFIG_VALUE_1", login);
-    output(git, "push")?;
-    // As git itself notes it for a remote with a name.
-    run(dir, &["update-ref", &format!("refs/remotes/{}/{branch}", new.remote), &new.hash])?;
-    Ok(())
+}
+
+/// The hash of the commit that `name` stands for.
+pub fn hash_of(dir: &Path, name: &str) -> Result<String> {
+    Ok(run(dir, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")])?.trim().to_owned())
+}
+
+/// What changed from one commit to the other, as GitHub shows it.
+pub fn changes_between(dir: &Path, from: &str, to: &str) -> Result<String> {
+    let form = ["diff", "--unified=3", "--inter-hunk-context=0", "--find-renames", "--submodule=short"];
+    let how = ["--diff-algorithm=default", "--indent-heuristic"];
+    run(dir, &[&form[..], &how, &PLAIN, &[from, to]].concat())
 }
 
 /// Whether a remote has a commit, as of the last fetch.
@@ -707,9 +734,7 @@ fn show_within(dir: &Path, hash: &str, whole: usize, most: usize) -> Result<Show
     let (author, message) = about.split_once('\u{1f}').context("unexpected `git show` output")?;
     let patch = |context: &str, most: usize| {
         let form = ["show", "--format=", "--patch", "--find-renames", "--submodule=short", context];
-        // Whatever the user has set for their own eyes.
-        let plain = ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
-        run_up_to(dir, &[&form[..], &plain, &[hash]].concat(), most)
+        run_up_to(dir, &[&form[..], &PLAIN, &[hash]].concat(), most)
     };
     let patch = match patch("--unified=1000000", whole)? {
         Some(patch) => patch,
@@ -717,6 +742,10 @@ fn show_within(dir: &Path, hash: &str, whole: usize, most: usize) -> Result<Show
     };
     Ok(Shown { author: text::clean(author), message: text::clean(message).trim().to_owned(), patch })
 }
+
+/// For a patch, whatever the user has set for their own eyes.
+const PLAIN: [&str; 5] =
+    ["--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
 
 /// Like [`run`], or `None` when git prints more than `most` bytes.
 fn run_up_to(dir: &Path, args: &[&str], most: usize) -> Result<Option<String>> {
@@ -743,6 +772,7 @@ fn command(dir: &Path, args: &[&str]) -> Command {
         .args(["-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"])
         // What the user may have set for their own eyes.
         .args(["-c", "core.quotepath=false", "-c", "log.showSignature=false", "-c", "log.showRoot=true"])
+        .args(["-c", "diff.suppressBlankEmpty=false"])
         .args(args)
         .current_dir(dir)
         .env_remove("GIT_DIR")

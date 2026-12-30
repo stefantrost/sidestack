@@ -12,13 +12,14 @@ use jiff::{SignedDuration, Timestamp};
 use rune::{Key, KeyEvent, Tx, WheelEvent, WheelForward};
 use rune_kit::diff::{DiffMode, PreparedDiff, parse};
 use sidestack_core::github::merging::Merging;
-use sidestack_core::github::pulls::{Found, Pull, Summary};
+use sidestack_core::github::pulls::{Found, Pull, Summary, Thread};
 use sidestack_core::github::{Connection, Repository, Visit};
 use sidestack_core::{Facts, Sidestack, Status};
 
 use super::commit::diff_key;
 use super::merging::Step;
 use super::page::Answer;
+use super::writing::Whose;
 use super::{App, News, Tab};
 
 /// How long it is fine not to ask GitHub again, when only something on this computer has changed.
@@ -127,6 +128,8 @@ pub enum Pulled {
     Resolved(String, Result<()>),
     /// One was approved or merged, by its number.
     Done(Step, u64, Result<()>),
+    /// The agent for a review was started.
+    Started(Whose, Result<()>),
     /// The user has signed in.
     Connected(Result<()>),
 }
@@ -252,6 +255,14 @@ impl App {
         self.pulls.as_ref().filter(|_| is_shown && self.github.is_signed_in())?.opened.as_ref()
     }
 
+    /// How many threads on lines of this file aren't resolved, when a pull request is shown.
+    pub fn open_threads_in(&self, path: &str) -> usize {
+        let pull = self.shown_pull().and_then(|opened| opened.read.as_ref()?.as_ref().ok());
+        let threads = pull.into_iter().flat_map(|pull| &pull.threads);
+        let is_there = |thread: &&Thread| !thread.is_resolved && thread.line.is_some() && thread.path == path;
+        threads.filter(is_there).count()
+    }
+
     fn read_pull(&mut self) {
         let (Some(sidestack), Some(at)) = (self.sidestack.clone(), self.repository()) else { return };
         let Some(opened) = self.pulls.as_mut().and_then(|page| page.opened.as_mut()) else { return };
@@ -293,6 +304,7 @@ impl App {
             Pulled::Written(id, result) => self.take_written(id, result),
             Pulled::Resolved(thread, result) => self.take_resolved(&thread, result),
             Pulled::Done(step, number, result) => self.take_done(step, number, result),
+            Pulled::Started(whose, result) => self.take_started(&whose, result),
         }
     }
 

@@ -180,14 +180,17 @@ impl App {
         }
     }
 
-    /// The ticket to do next, which is the first that neither waits for the user nor is under way, and the agent for
-    /// it: the one used last in the project, if it is still installed.
+    /// The ticket to do next, which is the first that neither waits for the user nor is under way, and the agent for it.
     pub fn next_ticket(&self) -> Option<(&Ticket, Tool)> {
         let mut next = self.tickets().filter(|t| t.section == todo::Section::Next && !t.done);
         let ticket = next.find(|t| !t.is_waiting() && !self.is_under_way(t))?;
+        Some((ticket, self.usual_tool()?))
+    }
+
+    /// The agent used last in the project, if it is still installed, or else the first that is.
+    pub fn usual_tool(&self) -> Option<Tool> {
         let last = self.project()?.sessions.first().map(|session| session.tool);
-        let last = last.filter(|tool| self.tools.contains(tool));
-        Some((ticket, last.or(self.tools.first().copied())?))
+        last.filter(|tool| self.tools.contains(tool)).or(self.tools.first().copied())
     }
 
     pub fn start_ticket(&mut self) {

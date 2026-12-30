@@ -147,6 +147,7 @@ fn a_folder_goes_only_when_nothing_in_it_is_lost() {
     assert!(remove("work").unwrap_err().contains("aren't committed"));
     commit(&made.path, "new.txt", "x");
     git(&made.path, &["switch", "-q", "--detach"]);
+    commit(&made.path, "new.txt", "only here");
     assert!(remove("work").unwrap_err().contains("no branch is checked out"));
     git(&made.path, &["switch", "-q", "work"]);
     // What git ignores can be made again.

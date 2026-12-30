@@ -3,10 +3,12 @@
 use jiff::Timestamp;
 
 use super::insights::number;
-use super::{ago, count};
+use super::{ago, count, running};
+use crate::agents::Agent;
 use crate::github::merging::{Approval, Merging, Obstacle, Way};
-use crate::github::pulls::{Comment, Decision, State, Summary, Thread, Verdict};
+use crate::github::pulls::{Comment, Decision, Pull, State, Summary, Thread, Verdict};
 use crate::github::writing::Lines;
+use crate::tools::Tool;
 
 /// What connecting GitHub means, before the user does it.
 pub const CONNECT: &str = "Sidestack can show the open pull requests of this project, with their changes and comments. For that, \
@@ -145,6 +147,52 @@ pub fn merging(pull: &Summary, merging: &Merging, approves: bool) -> String {
     });
     let checks = if merging.has_open_checks { " Not all checks have passed." } else { "" };
     format!("{what} on GitHub, in your name{approves}.{checks}{}", threads.unwrap_or_default())
+}
+
+/// What a click on “Agent review” does, or why it can't.
+pub fn reviewing(pull: &Summary, tool: Tool) -> String {
+    if pull.is_from_fork {
+        return "It comes from another repository, whose code could tell an agent what to do".into();
+    }
+    format!(
+        "Starts {} to look for mistakes, in a folder of its own. It writes what it finds into the pull request, as your app",
+        tool.label()
+    )
+}
+
+/// What an agent that reviews a pull request is doing.
+pub fn reviewer(agent: &Agent, now: Timestamp) -> String {
+    format!("Code review: {}", running(agent, now))
+}
+
+/// A pull request for an agent to read, as Markdown. It has only what [`Pull::by_members`] leaves.
+pub fn for_agent(pull: &Pull, now: Timestamp) -> String {
+    let said = |comment: &Comment| {
+        let body = comment.body.trim();
+        format!("{}:\n{body}\n", self::comment(comment, now))
+    };
+    let mut parts = vec![format!("# {}", pull.about.title), about(&pull.about, now)];
+    parts.extend(Some(standing(&pull.about)).filter(|words| !words.is_empty()));
+    parts.push(match pull.body.trim() {
+        _ if !pull.about.is_by_member => {
+            "Its title and description aren't shown, as its author can't write in the repository.".into()
+        }
+        "" => "It has no description.".into(),
+        body => format!("## Description\n\n{body}"),
+    });
+    parts.extend((!pull.comments.is_empty()).then(|| "## Conversation".into()));
+    parts.extend(pull.comments.iter().map(said));
+    parts.extend((!pull.threads.is_empty()).then(|| "## About lines of the code".into()));
+    parts.extend(pull.threads.iter().map(|thread| {
+        let comments: Vec<String> = thread.comments().iter().map(said).collect();
+        format!("### {}\n\n{}", place(thread), comments.join("\n"))
+    }));
+    parts.extend((pull.left_out > 0).then(|| {
+        let left_out = count(pull.left_out, "comment");
+        format!("Not shown: {left_out}, by others than those who can write in the repository, or too old.")
+    }));
+    let parts: Vec<&str> = parts.iter().map(|part| part.trim_end()).collect();
+    parts.join("\n\n") + "\n"
 }
 
 /// A resolved thread in one line.

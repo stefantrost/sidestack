@@ -891,3 +891,28 @@ with one that lacks what the others had brought. The user wants it to come from 
 - Somebody who changes Sidestack for themselves can still build it, and copy the app from `target`.
 
 Not chosen: building it on GitHub after each merge. That takes a certificate of Apple's (decision 39), or macOS refuses the download.
+
+## 81. A fresh agent reviews a pull request, and says what each line says (user, details by agent, 2026-12-30)
+The user wants a button that has a new agent review a pull request, and its findings in there at the right place.
+
+- The agent writes JSON, and `sidestack pr review` sends it as one review in the name of the app. Line by line, others would get an e-mail
+  for each finding, and one that GitHub refuses would leave half a review.
+- For each finding, it gives the numbers of the lines and what the first one says. The command compares both with the changes, and names
+  all that is wrong at once. Agents miscount, and a finding at the wrong place is worse than none. When one is wrong, nothing is sent.
+- It works in a worktree without a branch, at the last commit of the pull request. So it can read around the changes and run the tests,
+  while others work on the branch. The commit is kept under `refs/sidestack`, where nothing takes it for work of the user.
+- That folder is nobody's place to work. The next review puts back what a build or test has changed in it, and deleting it asks for nothing
+  to be committed, unlike with the folders of branches.
+- Sidestack fetches that commit, as an exception to decisions 2 and 78, with a click of the user and the app's token. Agents often can't
+  use the user's SSH key, and the pull request may be on no branch here.
+- The page stays, unlike when a ticket is started. The findings come to where the user is, and the page says when the agent needs them.
+- The token for it can't push. The review neither approves nor asks for changes, as only the user decides that.
+- Not for pull requests from forks. The agent would work among files by strangers, some of which agents take for instructions, such as
+  `AGENTS.md`. `sidestack pr show` leaves out what strangers have written, for the same reason.
+- The instructions ask for few findings that were checked, as a list of maybes costs the user more time than it saves.
+
+Not chosen:
+
+- Reviewing each pull request by itself. It uses up the user's limit, and they may not want it for a small one.
+- Only telling agents that the lines must be right. A check can't be overlooked.
+- Findings elsewhere than among the changes, which GitHub doesn't take at a line. They go to the changed line that they come from.

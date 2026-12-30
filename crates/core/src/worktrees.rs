@@ -11,6 +11,8 @@ use crate::git::{self, Git};
 use crate::text;
 
 const FOLDER: &str = ".worktrees";
+/// What the name of one for a review begins with. The number of the pull request comes behind it.
+const REVIEW: &str = "review-";
 /// The most characters of a name that is made from a title.
 const LENGTH: usize = 40;
 
@@ -28,6 +30,11 @@ pub struct Worktree {
 }
 
 impl Worktree {
+    /// The number of the pull request that it was made to review.
+    pub fn reviews(&self) -> Option<u64> {
+        self.name.strip_prefix(REVIEW).filter(|_| self.branch.is_none())?.parse().ok()
+    }
+
     /// Whether it was made for the ticket with this title.
     pub fn is_for(&self, title: &str) -> bool {
         self.about.as_ref().is_some_and(|about| *about == plain(title))
@@ -147,22 +154,51 @@ pub(crate) fn add(dir: &Path, git: &Git, branch: &str) -> Result<Worktree> {
         return Ok(there);
     }
 
-    let home = home(dir)?;
     let name = branch.replace('/', "-");
-    let path = home.join(&name);
+    let place = free_place(dir, &name, &seen)?;
+    if has_branch(dir, branch) {
+        git::run(dir, &["worktree", "add", &place, branch])?;
+    } else {
+        git::run(dir, &["worktree", "add", "--no-track", "-b", branch, &place, start(dir, git)])?;
+    }
+    let made = read(dir, &look(dir)?, &git.merged)?.into_iter().find(|tree| tree.name == name);
+    made.context("git made no worktree")
+}
+
+/// The path for a new folder with this name. `seen` is what [`look`] says.
+fn free_place(dir: &Path, name: &str, seen: &str) -> Result<String> {
+    let path = home(dir)?.join(name);
     let place = path.to_str().context("the folder's name isn't text")?;
     let entry = format!("worktree {}", path.display());
     if !path.exists() && seen.split('\0').any(|line| line == entry) {
         // Somebody has deleted the folder, and git still waits for it to come back.
         git::run(dir, &["worktree", "remove", place])?;
     }
-    if has_branch(dir, branch) {
-        git::run(dir, &["worktree", "add", place, branch])?;
-    } else {
-        git::run(dir, &["worktree", "add", "--no-track", "-b", branch, place, start(dir, git)])?;
+    Ok(place.to_owned())
+}
+
+pub(crate) fn name_of_review(number: u64) -> String {
+    format!("{REVIEW}{number}")
+}
+
+/// Where git keeps the commit that is looked at in the folder `name`. It isn't a branch, so nothing shows it as one.
+pub(crate) fn kept(name: &str) -> String {
+    format!("refs/sidestack/{name}")
+}
+
+/// A folder to look at a commit without a branch: the one that is there from the last time, or a new one.
+pub(crate) fn add_review(dir: &Path, name: &str, commit: &str) -> Result<Worktree> {
+    let seen = look(dir)?;
+    let there = read(dir, &seen, &[])?.into_iter().find(|tree| tree.name == name);
+    if let Some(tree) = there {
+        ensure!(tree.branch.is_none(), "somebody works on a branch in the folder {name}");
+        // Building and testing may have changed something, which would be looked at as a part of the commit.
+        git::run(&tree.path, &["checkout", "--quiet", "--force", "--detach", commit])?;
+        return Ok(tree);
     }
-    let made = read(dir, &look(dir)?, &git.merged)?.into_iter().find(|tree| tree.name == name);
-    made.context("git made no worktree")
+    let place = free_place(dir, name, &seen)?;
+    git::run(dir, &["worktree", "add", "--detach", &place, commit])?;
+    read(dir, &look(dir)?, &[])?.into_iter().find(|tree| tree.name == name).context("git made no worktree")
 }
 
 /// The folder that has them all, with links resolved as git does.
@@ -190,15 +226,22 @@ fn start<'a>(dir: &Path, git: &'a Git) -> &'a str {
 pub(crate) fn remove(dir: &Path, git: &Git, name: &str) -> Result<()> {
     let trees = read(dir, &look(dir)?, &git.merged)?;
     let tree = trees.into_iter().find(|tree| tree.name == name).context("it is gone already")?;
+    let is_review = tree.reviews().is_some();
     let changed = git::run(&tree.path, &["status", "--porcelain"])?;
-    ensure!(changed.is_empty(), "there are changes in it that aren't committed");
-    let branch = tree.branch.context("no branch is checked out in it, so its commits could get lost")?;
-    let path = tree.path.to_str().context("the folder's name isn't text")?;
-    git::run(dir, &["worktree", "remove", path])?;
-    if tree.commits == 0 {
-        git::run(dir, &["branch", "-D", "--", &branch])?;
+    // Nobody works there, so what a review leaves isn't missed.
+    ensure!(is_review || changed.is_empty(), "there are changes in it that aren't committed");
+    if tree.branch.is_none() {
+        let elsewhere = git::run(&tree.path, &["for-each-ref", "--count=1", "--contains", "HEAD"])?;
+        ensure!(!elsewhere.is_empty(), "no branch is checked out in it, so its commits could get lost");
     }
-    Ok(())
+    let path = tree.path.to_str().context("the folder's name isn't text")?;
+    let force: &[&str] = if is_review { &["--force"] } else { &[] };
+    git::run(dir, &[&["worktree", "remove"], force, &[path]].concat())?;
+    match tree.branch {
+        Some(branch) if tree.commits == 0 => git::run(dir, &["branch", "-D", "--", &branch]).map(drop),
+        Some(_) => Ok(()),
+        None => git::run(dir, &["update-ref", "-d", &kept(name)]).map(drop),
+    }
 }
 
 /// The folder that git has checked out around `path`, which is in the project `dir`: a worktree in there, or the project's

@@ -192,6 +192,11 @@ pub(crate) fn in_files(facts: &Facts, revoked: &BTreeSet<String>) -> Result<Vec<
     Ok(search.left(revoked))
 }
 
+/// What kinds of them a text has.
+pub(crate) fn kinds_in(text: &str) -> Vec<&'static str> {
+    keys(text.as_bytes()).into_iter().map(|key| key.kind).collect()
+}
+
 /// Those that the next commit in the repository `dir` brings, whatever is on disk. One that was in a file already isn't
 /// new, also when it moves to another one.
 pub(crate) fn staged(dir: &Path, revoked: &BTreeSet<String>) -> Result<Vec<Leak>> {
