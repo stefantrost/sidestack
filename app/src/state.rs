@@ -1,5 +1,6 @@
 //! The window's state. Everything slow runs in the background and reports back as [`News`].
 
+mod branches;
 mod checking;
 mod commit;
 mod map;
@@ -48,6 +49,7 @@ use projects::Arranging;
 use reminders::Remind;
 use tickets::Planning;
 
+use branches::Starting;
 pub use commit::{Opened, diff_key};
 pub use map::{Direction, FlowPage, Lens, MapPage, TracePage};
 pub use menus::Offers;
@@ -89,6 +91,8 @@ pub struct App {
     pub ideas_shown: bool,
     pub ideas: Vec<Ticket>,
     pub planning: Planning,
+    /// Tickets whose agents aren't seen yet.
+    starting: Starting,
     /// The tab chosen for that project; see [`App::shown_tab`].
     pub tab: Tab,
     /// The session shown in the History tab in place of the list.

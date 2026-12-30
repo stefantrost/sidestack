@@ -14,6 +14,8 @@ pub struct Offers {
     pub opens: bool,
     /// Whether that may have code.
     pub has_code: bool,
+    /// See [`App::can_branch`].
+    pub can_branch: bool,
     /// See [`App::way_back`].
     pub way_back: Option<String>,
     pub tools: Vec<Tool>,
@@ -31,6 +33,7 @@ impl App {
         Offers {
             opens: true,
             has_code: facts.status != Status::Empty,
+            can_branch: self.can_branch(),
             way_back: self.way_back(),
             tools: self.tools.clone(),
             has_page: facts.git.as_ref().is_some_and(|git| git.page.is_some()),

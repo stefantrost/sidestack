@@ -58,6 +58,23 @@ pub fn one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// The first words of `text` for the name of a folder or branch, with fewer than `max` characters unless the first one
+/// alone has more.
+pub fn hyphenated(text: &str, max: usize) -> String {
+    let mut name = String::new();
+    let text = text.replace(['\'', '’'], "");
+    for word in text.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()) {
+        if !name.is_empty() {
+            if name.chars().count() + word.chars().count() >= max {
+                break;
+            }
+            name.push('-');
+        }
+        name.push_str(&word.to_lowercase());
+    }
+    name
+}
+
 /// The question at the end of what an agent said, without what it said before. As Markdown.
 pub fn last_question(text: &str) -> &str {
     let line = text.trim_end().lines().next_back().unwrap_or_default();

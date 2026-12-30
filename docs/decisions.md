@@ -827,3 +827,29 @@ The user wants to comment on pull requests in Sidestack, in their own name.
 
 Not chosen: approving, asking for changes and merging. The page on GitHub is one click away, and shows checks and conflicts that
 Sidestack doesn't know.
+
+## 78. Agents work at once, each in a worktree in the project, and end with a pull request (user, details by agent, 2026-12-29)
+The user wants agents to work on different branches at the same time, and to open pull requests at the end. This changes decision 35:
+no worktrees, one ticket at a time, and a merge at the end.
+
+- The worktrees are in `.worktrees` in the project's folder. There, sessions, running agents and the check before commits count as the
+  project's without more code, and nothing outside of the configured folders is touched. A `.gitignore` in there with `*` hides them from
+  git, without a change to the project's own files.
+- Each ticket that is started gets one, not only the second at a time. So there is one way that work goes, and the project's folder stays
+  the user's.
+- Which ticket a worktree is for is kept in git's description of its branch. That is a field of git's own, survives renaming, and needs
+  no notes of ours. A ticket whose agent was stopped goes on in the same one.
+- Agents read and change `TODO.md` only in the project's folder, and don't commit it. On branches, ticks of neighboring tickets would be
+  conflicts, a question would only be seen after a merge, and tickets that the user has just added wouldn't be there.
+- Whether it ends with a pull request is what the user has allowed on GitHub: the app may push to this repository, or not. There is
+  no second switch. Without that, the agent merges on this computer as before.
+- Sidestack doesn't fetch. The agent does, with the user's login for git, and merges the main branch before it begins and before it ends.
+- A worktree is deleted by the user, not by the agent: they may want changes after looking at the pull request. It is refused while
+  something isn't committed, and the branch only goes when the main one has all of it.
+
+Not chosen:
+
+- Worktrees in Sidestack's data folder or beside the project. They would need code for sessions, agents and the check, and the ones beside
+  it would show up as projects.
+- One tmux session for each agent. The user finds all of a project in one, as before, now with names on the tabs.
+- Copying dependencies and builds. What a project needs differs, and agents can tell. They are told how to do it without using space.

@@ -751,7 +751,7 @@ fn command(dir: &Path, args: &[&str]) -> Command {
     git
 }
 
-fn run(dir: &Path, args: &[&str]) -> Result<String> {
+pub(crate) fn run(dir: &Path, args: &[&str]) -> Result<String> {
     output(command(dir, args), args[0])
 }
 

@@ -55,6 +55,9 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
   Agents that answer are a ticket under New.
 - Since 2026-12-29, agents can push their branch and open a pull request with `sidestack pr` (decision 75). The first
   one is #1 of this project, for the PRs tab itself.
+- Since 2026-12-29, several agents can work on a project at once, each in a worktree in `.worktrees`, and end with a pull request
+  (decision 78, milestone 17). Tried end to end with stand-ins for agents. No real agent has followed the new rules yet: look whether
+  it stays in its folder, ticks the ticket in the right `TODO.md`, and opens the pull request.
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
   user asked for the map first.
 - Since 2026-12-26, no modules in `app` or `crates/core` need each other anymore (decision 57). Only two in `crates/metrics` do.
@@ -277,6 +280,9 @@ Found out:
 - To see it without tmux, run the app with `sandbox-exec` and a profile that denies reading tmux.
 - In scripts for the window, `{"hold": "cmd"}` holds ⌘ for clicks.
 - Tests must give tmux their own `HOME` too, not only `TMUX_TMPDIR`: its programs get the server's environment.
+- Inside of tmux, the variable `TMUX` counts more than `TMUX_TMPDIR`. On 2026-12-29, an agent that had tried the app cleaned up with
+  `env TMUX_TMPDIR=… tmux kill-server`, and ended the user's own tmux with five agents in it. So trials go through
+  `scripts/try.sh`, which names its tmux by the socket, and the rules for agents forbid that command in all projects.
 - While an agent worked in the terminal, the app took 13 to 20 % of a core (2026-12-23), nearly all of it for drawing.
   omp prints 20 times a second to animate its status line, and each time the whole window was built and drawn again, at
   about 6 ms of CPU time. 40 % of that was building and laying out the list, the page and the terminal, 6 % reading what
@@ -289,8 +295,7 @@ Found out:
   without drawing the window, unless something covers the mark. The 4 % measured before didn't come back.
 - To measure this, build with `CARGO_PROFILE_RELEASE_STRIP=none`, `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only` and
   `LIBGHOSTTY_VT_SYS_OPTIMIZE=ReleaseFast` into another target folder, then use `sample`. Without the last one, the engine
-  becomes a debug build, which is much slower. Start it with its own `SIDESTACK_DATA` and `TMUX_TMPDIR`, without `TMUX`, and
-  let a script in its tmux print like an agent.
+  becomes a debug build, which is much slower. Start it as `scripts/try.sh` does, and let a script in its tmux print like an agent.
 
 Done when: the user continues a project's last conversation and works in it without leaving Sidestack, and it
 survives an update of Sidestack.
@@ -668,6 +673,30 @@ Found out (2026-12-29):
 - Git's own server is a program that comes with git, `git http-backend`. So a test can push over HTTP without anything else.
 - GitHub answers a request for a repository that the app doesn't have with `NOT_FOUND`, also when it exists. Public ones can always be
   read.
+
+## Milestone 17: several agents at once
+
+After this, the user starts one ticket after the other without waiting, and gets a pull request for each.
+
+- [x] A folder and a branch of its own for each ticket that is started, and for sessions without one
+- [x] The Plan tab lists them with what their agents do, goes on there, and deletes them
+- [x] `sidestack` commands are about what is checked out in the folder they run in
+- [x] Agents that were started elsewhere get such a folder with `sidestack branch`
+- [ ] Each one shows its pull request, and is offered for deletion once that is merged
+
+Done when: two agents have worked on two tickets of a real project at the same time, and both pull requests were merged.
+
+Pointers: `crates/core/src/worktrees.rs` makes, lists and deletes them, with tests in `crates/core/tests/worktrees.rs`. `is_for` tells which
+ticket one is for, by git's description of its branch. `app/src/state/branches.rs` starts agents there, `app/src/branches.rs` draws the
+list. What agents are told is the part "A folder of your own" in `crates/core/src/ticket-rules.md`.
+
+Found out (2026-12-29):
+
+- Building this project in a new worktree takes 45 seconds and 2 GB with a copy of `target/debug` that keeps the dates (`cp -cRp`), and 94
+  seconds and 5 GB without them. The copy of 45 GB took 22 seconds and no space. Leave `incremental` out, it is of no use there.
+- Until then, `sidestack gate` in a worktree inside a project measured the project's own folder, and `sidestack pr` would have pushed
+  the branch that is checked out there. The check before each commit was right.
+- Git's description of a branch goes along when the branch is renamed. The names of tabs in tmux don't.
 
 ## Known problems
 
