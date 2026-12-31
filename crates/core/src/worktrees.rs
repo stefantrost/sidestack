@@ -234,8 +234,10 @@ pub(crate) fn remove(dir: &Path, git: &Git, name: &str) -> Result<()> {
 
 /// What would be lost with a folder, as the reason not to delete it.
 pub(crate) fn loss(tree: &Worktree) -> Result<Option<&'static str>> {
+    // Also new files, which the user may have told git not to list.
+    let changed = || git::run(&tree.path, &["status", "--porcelain", "--untracked-files=normal"]);
     // Nobody works in one for a review, so what is left there isn't missed.
-    if tree.reviews().is_none() && !git::run(&tree.path, &["status", "--porcelain"])?.is_empty() {
+    if tree.reviews().is_none() && !changed()?.is_empty() {
         return Ok(Some("there are changes in it that aren't committed"));
     }
     let is_elsewhere = || git::run(&tree.path, &["for-each-ref", "--count=1", "--contains", "HEAD"]);
