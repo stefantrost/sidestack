@@ -60,7 +60,8 @@ Usage:
   several agents can work on a project at once, each on a branch of its own. The branch is
   made from the main one, unless it is there already. The folder is a worktree of git, below
   .worktrees in the project, which git ignores. Files that git ignores aren't in it, such as
-  dependencies and builds. `git worktree remove` deletes it.
+  dependencies and builds. The app deletes it after its pull request was merged, and
+  `git worktree remove` does at any time.
 
   pr is for agents, to get their work to GitHub when the user wants a pull request. It pushes
   the branch that is checked out in this folder, in the name of the app that the user has

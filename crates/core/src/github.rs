@@ -1,4 +1,5 @@
-//! Pull requests on GitHub, through an app that the user creates there for themselves. See decisions 74, 75, 79, 81 and 83.
+//! Pull requests on GitHub, through an app that the user creates there for themselves. See decisions 74, 75, 79, 81, 83
+//! and 84.
 
 mod bot;
 mod connect;
@@ -6,6 +7,7 @@ mod graphql;
 mod http;
 mod login;
 pub mod merging;
+pub(crate) mod past;
 pub mod pulls;
 pub mod writing;
 

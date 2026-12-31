@@ -1,13 +1,15 @@
 //! Agents on branches of their own, each in a folder of its own: starting them, going on there, and cleaning up.
 
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use sidestack_core::Agent;
 use sidestack_core::sessions::Session;
 use sidestack_core::todo::{self, Ticket};
 use sidestack_core::tools::Tool;
 use sidestack_core::worktrees::Worktree;
+use sidestack_core::{Agent, Facts};
 
 use super::reviewing::Asked;
 use super::{App, News};
@@ -103,6 +105,46 @@ impl App {
         }
         let open = self.outside.open;
         self.show_in_terminal("Can't open a terminal", move |key| open(key, &tree.path, None));
+    }
+
+    /// Has the folders and branches deleted that merged pull requests have left, in all projects.
+    pub(super) fn clean_up(&mut self) {
+        self.clean_up_in(|_| true);
+    }
+
+    /// The same in the projects whose agents aren't as `before`: one may have merged something, or have left its folder.
+    pub(super) fn clean_up_after(&mut self, before: &[Agent]) {
+        // Not `since`: for some, that is another time after each step.
+        let is_same = |a: &Agent, b: &Agent| (a.pid, a.state, &a.cwd) == (b.pid, b.state, &b.cwd);
+        let is_in = |agent: &Agent, others: &[Agent]| others.iter().any(|other| is_same(agent, other));
+        let left = before.iter().filter(|agent| !is_in(agent, &self.agents));
+        let new = self.agents.iter().filter(|agent| !is_in(agent, before));
+        let projects: HashSet<String> = left.chain(new).map(|agent| agent.project.clone()).collect();
+        self.clean_up_in(|facts| projects.contains(&facts.project.key()));
+    }
+
+    fn clean_up_in(&mut self, is_wanted: impl Fn(&Facts) -> bool) {
+        let Some(sidestack) = self.sidestack.clone().filter(|_| self.github.is_signed_in()) else { return };
+        let projects = self.projects.iter().flatten().filter(|facts| is_wanted(facts));
+        let projects: Vec<Arc<Facts>> = projects.cloned().collect();
+        if projects.is_empty() {
+            return;
+        }
+        let (agents, turn, outbox) = (self.outside.agents, self.underway.cleaning.clone(), self.outbox());
+        self.background("clean up after merges", move || {
+            // Two at once would get in each other's way.
+            let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut problem = None;
+            for facts in &projects {
+                let name = &facts.project.name;
+                match sidestack.clean_up(facts, || agents(&sidestack)) {
+                    Ok(0) => {}
+                    Ok(_) => _ = outbox.send(News::Changed),
+                    Err(e) => problem = Some(format!("Can't clean up after a merge in {name}: {e:#}")),
+                }
+            }
+            problem.map(News::Failed)
+        });
     }
 
     /// Deletes such a folder. Fails when something in it isn't committed.

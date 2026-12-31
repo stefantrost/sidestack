@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
 use crate::git::{self, Git};
@@ -27,6 +27,9 @@ pub struct Worktree {
     pub about: Option<String>,
     /// How many of its commits aren't in the main branch.
     pub commits: usize,
+    /// The one that was checked out when this was read.
+    #[serde(skip)]
+    pub commit: String,
 }
 
 impl Worktree {
@@ -79,10 +82,11 @@ pub(crate) fn read(dir: &Path, look: &str, merged: &[String]) -> Result<Vec<Work
             let about = git::run(dir, &["config", "--get", &described(branch)]).ok()?;
             Some(text::clean(about.trim())).filter(|about| !about.is_empty())
         });
-        let new =
-            [&["rev-list", "--count", field("HEAD ").unwrap_or("HEAD"), "--not"][..], &refs(merged)].concat();
+        let commit = field("HEAD ").unwrap_or("HEAD").to_owned();
+        let new = [&["rev-list", "--count", &commit, "--not"][..], &refs(merged)].concat();
         let commits = git::run(dir, &new)?.trim().parse().context("unexpected `git rev-list` output")?;
-        found.push(Worktree { name: name.to_string_lossy().into_owned(), path, branch, about, commits });
+        let name = name.to_string_lossy().into_owned();
+        found.push(Worktree { name, path, branch, about, commits, commit });
     }
     found.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(found)
@@ -226,21 +230,39 @@ fn start<'a>(dir: &Path, git: &'a Git) -> &'a str {
 pub(crate) fn remove(dir: &Path, git: &Git, name: &str) -> Result<()> {
     let trees = read(dir, &look(dir)?, &git.merged)?;
     let tree = trees.into_iter().find(|tree| tree.name == name).context("it is gone already")?;
-    let is_review = tree.reviews().is_some();
-    let changed = git::run(&tree.path, &["status", "--porcelain"])?;
-    // Nobody works there, so what a review leaves isn't missed.
-    ensure!(is_review || changed.is_empty(), "there are changes in it that aren't committed");
-    if tree.branch.is_none() {
-        let elsewhere = git::run(&tree.path, &["for-each-ref", "--count=1", "--contains", "HEAD"])?;
-        ensure!(!elsewhere.is_empty(), "no branch is checked out in it, so its commits could get lost");
+    match loss(&tree)? {
+        Some(why) => bail!(why),
+        None => delete(dir, &tree, tree.commits == 0),
     }
+}
+
+/// What would be lost with a folder, as the reason not to delete it.
+pub(crate) fn loss(tree: &Worktree) -> Result<Option<&'static str>> {
+    // Also new files, which the user may have told git not to list.
+    let changed = || git::run(&tree.path, &["status", "--porcelain", "--untracked-files=normal"]);
+    // Nobody works in one for a review, so what is left there isn't missed.
+    if tree.reviews().is_none() && !changed()?.is_empty() {
+        return Ok(Some("there are changes in it that aren't committed"));
+    }
+    if git::hash_of(&tree.path, "HEAD")? != tree.commit {
+        return Ok(Some("somebody has just committed something in it"));
+    }
+    let is_elsewhere = || git::run(&tree.path, &["for-each-ref", "--count=1", "--contains", "HEAD"]);
+    if tree.branch.is_none() && is_elsewhere()?.is_empty() {
+        return Ok(Some("no branch is checked out in it, so its commits could get lost"));
+    }
+    Ok(None)
+}
+
+/// Deletes a folder that nothing is lost with, and its branch if nobody needs that either.
+pub(crate) fn delete(dir: &Path, tree: &Worktree, with_branch: bool) -> Result<()> {
     let path = tree.path.to_str().context("the folder's name isn't text")?;
-    let force: &[&str] = if is_review { &["--force"] } else { &[] };
+    let force: &[&str] = if tree.reviews().is_some() { &["--force"] } else { &[] };
     git::run(dir, &[&["worktree", "remove"], force, &[path]].concat())?;
-    match tree.branch {
-        Some(branch) if tree.commits == 0 => git::run(dir, &["branch", "-D", "--", &branch]).map(drop),
+    match &tree.branch {
+        Some(branch) if with_branch => git::delete_branch(dir, branch, &tree.commit),
         Some(_) => Ok(()),
-        None => git::run(dir, &["update-ref", "-d", &kept(name)]).map(drop),
+        None => git::run(dir, &["update-ref", "-d", &kept(&tree.name)]).map(drop),
     }
 }
 

@@ -145,6 +145,10 @@ fn a_folder_goes_only_when_nothing_in_it_is_lost() {
     let made = world.sidestack.branch_at(&world.app(), "work").unwrap();
     fs::write(made.path.join("new.txt"), "x").unwrap();
     assert!(remove("work").unwrap_err().contains("aren't committed"));
+    // Also when the user has told git not to list new files.
+    git(&world.app(), &["config", "status.showUntrackedFiles", "no"]);
+    assert!(remove("work").is_err_and(|why| why.contains("aren't committed")));
+    git(&world.app(), &["config", "--unset", "status.showUntrackedFiles"]);
     commit(&made.path, "new.txt", "x");
     git(&made.path, &["switch", "-q", "--detach"]);
     commit(&made.path, "new.txt", "only here");

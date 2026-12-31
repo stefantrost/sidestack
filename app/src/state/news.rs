@@ -1,7 +1,7 @@
 //! What runs in the background, and what comes of it when it reports back.
 
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -118,6 +118,8 @@ pub(super) struct Underway {
     looking: bool,
     /// Whether the next look is for agents that came or went, too.
     search: bool,
+    /// Held while what merges have left is being deleted.
+    pub cleaning: Arc<Mutex<()>>,
 }
 
 impl App {
@@ -198,7 +200,10 @@ impl App {
                 agents::settle(&mut agents, self.projects.as_deref().unwrap_or_default());
                 let changed = agents != self.agents;
                 let was_reviewed = self.review() != Review::None;
-                self.agents = agents;
+                let before = std::mem::replace(&mut self.agents, agents);
+                if changed {
+                    self.clean_up_after(&before);
+                }
                 if was_reviewed && self.review() == Review::None {
                     // By now it has written what it found.
                     self.read_pulls_again();
@@ -238,12 +243,14 @@ impl App {
         if !self.underway.scanning {
             self.scan();
         }
+        self.clean_up();
     }
 
     /// Reads all of it again because the user asked for it.
     pub fn refresh(&mut self) {
         self.forget_pulls();
         self.scan();
+        self.clean_up();
     }
 
     fn take_scan(&mut self, result: Result<Scan>) {
@@ -326,7 +333,10 @@ impl App {
         let before = self.selected.clone();
         self.now = scan.time;
         agents::settle(&mut self.agents, &scan.facts);
-        self.projects = Some(scan.facts);
+        if self.projects.replace(scan.facts).is_none() {
+            // Something may have been merged since the app was last open.
+            self.clean_up();
+        }
         let there = |key: &mut String| self.projects.iter().flatten().any(|f| f.project.key() == *key);
         if let Some(key) = self.arranging.created.take_if(there) {
             self.arranging.reveal = Some(key.clone());

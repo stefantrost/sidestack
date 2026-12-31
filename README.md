@@ -211,8 +211,16 @@ while others are still working. For work without a ticket, use **New Session on 
   it merges its branch into the main one on your computer, as long as your project's folder has that checked out.
 - **`TODO.md` stays yours**: all agents tick and note things in the one in your project's folder, and don't commit it. That way you see
   it at once, and branches don't get in each other's way.
-- **The bin deletes a folder** that you don't need anymore, such as after its pull request was merged. It refuses while something in there
-  isn't committed. The branch stays, unless your main branch has all of it. Its sessions can't go on after that.
+- **After a merge, the folder and its branch are deleted**, no matter whether you merged in Sidestack or on GitHub, or an agent did. The
+  same goes for the folder of a review, and for a branch without a folder. That needs a [connection to GitHub](#connect-github), and
+  happens while Sidestack is open. Its sessions can't go on after that.
+- **What you may need stays**: a folder while an agent is open that was started in there, something isn't committed, or it has commits
+  that weren't in the pull request. An agent that was started in your project's folder and made another one with `sidestack branch`
+  doesn't count. A branch stays with its folder if its pull request didn't come from your app, such as a `develop` of yours.
+- **On GitHub, the branch stays** unless you turn on **Automatically delete head branches** in the settings of the repository, under
+  General.
+- **The bin deletes a folder** that you don't need for another reason. It refuses while something in there isn't committed. The branch
+  stays, unless your main branch has all of it.
 
 The folders are in `.worktrees` in the project, as [worktrees of git](https://git-scm.com/docs/git-worktree), and git ignores them. They
 need room on your disk: dependencies and builds are there again for each one. Agents are told to copy those in a way that takes no

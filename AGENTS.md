@@ -46,7 +46,7 @@ You run in the user's tmux. Never run `tmux kill-server`: it once ended all thei
 
 ## Rules
 
-- Write only to `config::data_dir`, and when the user clicks: `TODO.md`, a missing README, a new folder, `.worktrees`, `~/.gitconfig`, a file they pick.
+- Write only to `config::data_dir`, and when the user clicks: `TODO.md`, a missing README, a new folder, `.worktrees`, `~/.gitconfig`, a file they pick. Only `cleaning.rs` deletes without a click: folders in `.worktrees` and branches whose pull request is merged.
 - Never open anything outside the configured folders: employer projects sit next to them. `package_folders` allows licenses in `~/.cargo` and `~/go`.
 - Project data leaves the computer only when the user asks for a README and `llm.allow_remote` is set. Only `known_holes` allows downloads, and GitHub is only asked once the user has connected it. Only `sending.rs` pushes: an agent's branch, never the main one, tags or by force.
 - What Sidestack says about a project comes from code, never from the LLM. That one only writes a missing README.
