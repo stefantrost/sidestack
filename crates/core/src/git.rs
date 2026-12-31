@@ -111,7 +111,36 @@ fn remote(dir: &Path) -> Result<Option<String>> {
     Ok(remotes.lines().find(|r| *r == "origin").or(remotes.lines().next()).map(str::to_owned))
 }
 
+/// A branch on this computer.
+pub(crate) struct Branch {
+    pub name: String,
+    /// Its last one.
+    pub commit: String,
+    /// Whether a folder has it checked out, the project's own or another one.
+    pub is_checked_out: bool,
+}
+
+pub(crate) fn branches(dir: &Path) -> Result<Vec<Branch>> {
+    let form = "--format=%(objectname) %(if)%(worktreepath)%(then)+%(else)-%(end) %(refname:lstrip=2)";
+    let parse = |line: &str| {
+        let mut parts = line.splitn(3, ' ');
+        let (commit, place, name) = (parts.next()?, parts.next()?, parts.next()?);
+        Some(Branch { name: name.into(), commit: commit.into(), is_checked_out: place == "+" })
+    };
+    run(dir, &["for-each-ref", form, HEADS])?.lines().map(|line| parse(line).context(UNEXPECTED)).collect()
+}
+
+/// Deletes a branch, also when it has commits that no other one has.
+pub(crate) fn delete_branch(dir: &Path, name: &str) -> Result<()> {
+    run(dir, &["branch", "-D", "--", name]).map(drop)
+}
+
 impl Git {
+    /// Whether that is the main branch.
+    pub(crate) fn is_main(&self, branch: &str) -> bool {
+        self.merged.iter().any(|main| main.strip_prefix(HEADS) == Some(branch))
+    }
+
     /// Reads the latest commits, on HEAD and elsewhere. Expects the branches to be known.
     fn read_commits(&mut self, dir: &Path) -> Result<()> {
         let count = COMMITS.to_string();

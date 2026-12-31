@@ -80,9 +80,13 @@ impl App {
         if let Some(opened) = self.opened().filter(|opened| opened.about.number == number) {
             opened.step = if result.is_ok() { Step::Done } else { Step::None };
         }
-        if let Err(e) = result {
-            let what = if step == Step::Merging { "merge" } else { "approve" };
-            self.error = Some(format!("Can't {what} #{number}: {e:#}"));
+        match result {
+            Ok(()) if step == Step::Merging => self.clean_up(),
+            Ok(()) => {}
+            Err(e) => {
+                let what = if step == Step::Merging { "merge" } else { "approve" };
+                self.error = Some(format!("Can't {what} #{number}: {e:#}"));
+            }
         }
         self.read_pulls_again();
     }

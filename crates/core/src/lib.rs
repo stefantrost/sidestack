@@ -10,6 +10,7 @@ pub mod architecture;
 pub mod arrangement;
 mod blobs;
 pub mod calls;
+mod cleaning;
 pub mod config;
 mod databases;
 pub mod describe;
@@ -255,6 +256,12 @@ impl Sidestack {
     /// Deletes such a folder, by its name. Its branch stays, unless the main one has all of it.
     pub fn remove_worktree(&self, facts: &Facts, name: &str) -> Result<()> {
         worktrees::remove(&facts.project.path, git_of(facts)?, name)
+    }
+
+    /// Deletes the folders and branches that merged pull requests of a project have left on this computer, unless something
+    /// would be lost or an agent is there. Returns how many. `agents` finds those that run now.
+    pub fn clean_up(&self, facts: &Facts, agents: impl FnOnce() -> Result<Vec<Agent>>) -> Result<usize> {
+        cleaning::clean(&self.github(), facts, agents)
     }
 
     /// The same with its sessions.

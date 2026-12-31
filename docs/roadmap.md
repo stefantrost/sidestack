@@ -69,6 +69,8 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Since 2026-12-29, several agents can work on a project at once, each in a worktree in `.worktrees`, and end with a pull request
   (decision 78, milestone 17). Tried end to end with stand-ins for agents. No real agent has followed the new rules yet: look whether
   it stays in its folder, ticks the ticket in the right `TODO.md`, and opens the pull request.
+- Since 2026-12-31, the app deletes the folder and branch of a pull request after the merge (decision 84), in `cleaning.rs`. Look whether
+  the folders are gone after the next real merge.
 - An unfinished split of `crates/metrics/src/uses.rs` by language, with an example `probe`, is set aside in `git stash`, because the
   user asked for the map first.
 - Since 2026-12-26, no modules in `app` or `crates/core` need each other anymore (decision 57). Only two in `crates/metrics` do.
@@ -707,7 +709,8 @@ After this, the user starts one ticket after the other without waiting, and gets
 - [x] The Plan tab lists them with what their agents do, goes on there, and deletes them
 - [x] `sidestack` commands are about what is checked out in the folder they run in
 - [x] Agents that were started elsewhere get such a folder with `sidestack branch`
-- [ ] Each one shows its pull request, and is offered for deletion once that is merged
+- [x] Each one is deleted once its pull request is merged and no agent is in it anymore
+- [ ] Each one shows its pull request
 
 Done when: two agents have worked on two tickets of a real project at the same time, and both pull requests were merged.
 
@@ -722,6 +725,7 @@ Found out (2026-12-29):
 - Until then, `sidestack gate` in a worktree inside a project measured the project's own folder, and `sidestack pr` would have pushed
   the branch that is checked out there. The check before each commit was right.
 - Git's description of a branch goes along when the branch is renamed. The names of tabs in tmux don't.
+- `git worktree remove` also deletes what git ignores, and refuses a locked folder and one with submodules (2026-12-31).
 
 ## Known problems
 

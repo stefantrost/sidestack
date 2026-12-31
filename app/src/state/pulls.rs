@@ -51,7 +51,7 @@ impl GitHub {
         self.waiting.is_some()
     }
 
-    fn is_signed_in(&self) -> bool {
+    pub(super) fn is_signed_in(&self) -> bool {
         self.connection.as_ref().is_some_and(|connection| connection.user.is_some())
     }
 }

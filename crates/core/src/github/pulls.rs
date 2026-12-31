@@ -219,7 +219,7 @@ fn clean<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
 }
 
 /// Of who wrote something, as GitHub shows it. It has none for an account that is gone.
-fn name<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
+pub(super) fn name<'de, D: Deserializer<'de>>(from: D) -> Result<String, D::Error> {
     #[derive(Deserialize)]
     struct Actor {
         login: String,

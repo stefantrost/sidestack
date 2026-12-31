@@ -1,13 +1,16 @@
 //! Agents on branches of their own, each in a folder of its own: starting them, going on there, and cleaning up.
 
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
-use sidestack_core::Agent;
+use anyhow::Result;
 use sidestack_core::sessions::Session;
 use sidestack_core::todo::{self, Ticket};
 use sidestack_core::tools::Tool;
 use sidestack_core::worktrees::Worktree;
+use sidestack_core::{Agent, Facts};
 
 use super::reviewing::Asked;
 use super::{App, News};
@@ -103,6 +106,39 @@ impl App {
         }
         let open = self.outside.open;
         self.show_in_terminal("Can't open a terminal", move |key| open(key, &tree.path, None));
+    }
+
+    /// Has the folders and branches deleted that merged pull requests have left, in all projects.
+    pub(super) fn clean_up(&mut self) {
+        self.clean_up_in(|_| true);
+    }
+
+    /// The same in the projects whose agents aren't as `before`: one may have merged something, or have left its folder.
+    pub(super) fn clean_up_after(&mut self, before: &[Agent]) {
+        let left = before.iter().filter(|agent| !self.agents.contains(agent));
+        let new = self.agents.iter().filter(|agent| !before.contains(agent));
+        let projects: HashSet<String> = left.chain(new).map(|agent| agent.project.clone()).collect();
+        self.clean_up_in(|facts| projects.contains(&facts.project.key()));
+    }
+
+    fn clean_up_in(&mut self, is_wanted: impl Fn(&Facts) -> bool) {
+        let Some(sidestack) = self.sidestack.clone().filter(|_| self.github.is_signed_in()) else { return };
+        let projects = self.projects.iter().flatten().filter(|facts| is_wanted(facts));
+        let projects: Vec<Arc<Facts>> = projects.cloned().collect();
+        if projects.is_empty() {
+            return;
+        }
+        let (agents, turn) = (self.outside.agents, self.underway.cleaning.clone());
+        self.background("clean up after merges", move || {
+            // Two at once would get in each other's way.
+            let _turn = turn.lock().unwrap_or_else(PoisonError::into_inner);
+            let clean = |facts: &Arc<Facts>| sidestack.clean_up(facts, || agents(&sidestack));
+            match projects.iter().map(clean).sum::<Result<usize>>() {
+                Ok(0) => None,
+                Ok(_) => Some(News::Changed),
+                Err(e) => Some(News::Failed(format!("Can't clean up after a merge: {e:#}"))),
+            }
+        });
     }
 
     /// Deletes such a folder. Fails when something in it isn't committed.

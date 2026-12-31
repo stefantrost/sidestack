@@ -2839,6 +2839,86 @@ mod tests {
     }
 
     #[test]
+    fn a_merge_leaves_no_folder_behind_once_its_agent_has_left() {
+        let hub = crate::hub::World::new();
+        hub.sign_in();
+        // Each with a commit, and what GitHub says about its pull request.
+        let pull_of = |branch: &str| {
+            let folder = hub.sidestack.branch_at(&hub.app(), branch).unwrap().path;
+            fs::write(folder.join("b.txt"), branch).unwrap();
+            crate::hub::git(&folder, &["add", "."]);
+            crate::hub::git(&folder, &["commit", "-qm", branch]);
+            let tip = crate::hub::git(&folder, &["rev-parse", "HEAD"]);
+            let mut pull = pull_with(&[]);
+            let more = json!({"branch": branch, "is_from_fork": false, "mergeable": "MERGEABLE", "status": "CLEAN",
+                              "commits": {"nodes": [{"commit": {"oid": tip}}]}});
+            pull.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            pull
+        };
+        // By name, the one with the agent comes first.
+        let (mut busy, login) = (pull_of("busy"), pull_of("login"));
+        busy["number"] = json!(11);
+        let github = hub.github.clone();
+        let show = |merged: &[&Value]| {
+            let pulls = json!({"totalCount": merged.len(), "nodes": merged});
+            let page = json!({"merge": true, "squash": true, "pull": login, "pulls": pulls});
+            github.lock().unwrap().page = Some((page, PATCH.into()));
+        };
+        let mut open = login.clone();
+        open["commits"] = json!({"nodes": []});
+        show(&[&open]);
+        let note = hub.dir.path().join("data/agent");
+        fs::write(&note, hub.app().join(".worktrees/busy").to_str().unwrap()).unwrap();
+        let agents = |sidestack: &Sidestack| {
+            let Ok(cwd) = fs::read_to_string(sidestack.data().join("agent")) else { return Ok(Vec::new()) };
+            let (project, tty) = ("code/app".into(), "ttys007".into());
+            let (tool, state) = (Tool::Omp, State::Idle);
+            Ok(vec![Agent { project, tool, state, since: None, cwd: cwd.into(), pid: 7, tty }])
+        };
+        let crate::hub::World { dir: home, sidestack, .. } = hub;
+        let start = || {
+            let env = Env { system_dark: true, scale: 2.0 };
+            let state = App::new(Ok(sidestack.clone()), Outside { agents, ..RECORD });
+            app(state).headless_runtime((1040.0, 680.0), env)
+        };
+        let mut window = Window { home, rt: start() };
+        window.until("the first scan", |s| s.projects.is_some());
+        window.click("code/app");
+        window.pick("pulls");
+        window.wait("the list", |w| w.rt.find("pull-12").is_some());
+        window.click("pull-12");
+        window.wait("the button", |w| w.rt.find("ask-to-merge").is_some());
+        window.until("the agent", |s| !s.agents.is_empty());
+        let names = |s: &App| s.worktrees().iter().map(|tree| tree.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&window.rt.state), ["busy", "login"]);
+
+        window.click("ask-to-merge");
+        window.settle();
+        show(&[&busy, &login]);
+        window.click("merge-pull");
+        window.until("that one is gone", |s| names(s) == ["busy"]);
+        fs::remove_file(note).unwrap();
+        window.rt.state.scan();
+        window.until("that the other is gone, too", |s| s.worktrees().is_empty());
+        assert!(window.rt.find("error").is_none());
+        let project = window.home.path().join("code/app");
+        let git = |args: &[&str]| crate::hub::git(&project, args);
+        assert_eq!(git(&["branch", "--format=%(refname:short)"]), "main");
+
+        // One that was merged elsewhere is seen when the user comes back, and when the app starts.
+        let tip = login["commits"]["nodes"][0]["commit"]["oid"].as_str().unwrap();
+        let add = || git(&["worktree", "add", "-qb", "login", ".worktrees/login", tip]);
+        add();
+        window.rt.state.scan();
+        window.until("the folder", |s| names(s) == ["login"]);
+        assert!(window.rt.state.outbox().send(News::Focused));
+        window.until("that it is gone", |s| s.worktrees().is_empty());
+        add();
+        window.rt = start();
+        window.until("that it is gone again", |_| !project.join(".worktrees/login").exists());
+    }
+
+    #[test]
     fn an_agent_reviews_a_pull_request_while_its_page_stays() {
         let hub = crate::hub::World::new();
         hub.sign_in();

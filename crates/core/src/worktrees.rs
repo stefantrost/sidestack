@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
 use crate::git::{self, Git};
@@ -226,21 +226,34 @@ fn start<'a>(dir: &Path, git: &'a Git) -> &'a str {
 pub(crate) fn remove(dir: &Path, git: &Git, name: &str) -> Result<()> {
     let trees = read(dir, &look(dir)?, &git.merged)?;
     let tree = trees.into_iter().find(|tree| tree.name == name).context("it is gone already")?;
-    let is_review = tree.reviews().is_some();
-    let changed = git::run(&tree.path, &["status", "--porcelain"])?;
-    // Nobody works there, so what a review leaves isn't missed.
-    ensure!(is_review || changed.is_empty(), "there are changes in it that aren't committed");
-    if tree.branch.is_none() {
-        let elsewhere = git::run(&tree.path, &["for-each-ref", "--count=1", "--contains", "HEAD"])?;
-        ensure!(!elsewhere.is_empty(), "no branch is checked out in it, so its commits could get lost");
+    match loss(&tree)? {
+        Some(why) => bail!(why),
+        None => delete(dir, &tree, tree.commits == 0),
     }
+}
+
+/// What would be lost with a folder, as the reason not to delete it.
+pub(crate) fn loss(tree: &Worktree) -> Result<Option<&'static str>> {
+    // Nobody works in one for a review, so what is left there isn't missed.
+    if tree.reviews().is_none() && !git::run(&tree.path, &["status", "--porcelain"])?.is_empty() {
+        return Ok(Some("there are changes in it that aren't committed"));
+    }
+    let is_elsewhere = || git::run(&tree.path, &["for-each-ref", "--count=1", "--contains", "HEAD"]);
+    if tree.branch.is_none() && is_elsewhere()?.is_empty() {
+        return Ok(Some("no branch is checked out in it, so its commits could get lost"));
+    }
+    Ok(None)
+}
+
+/// Deletes a folder that nothing is lost with, and its branch when all of that `is_merged`.
+pub(crate) fn delete(dir: &Path, tree: &Worktree, is_merged: bool) -> Result<()> {
     let path = tree.path.to_str().context("the folder's name isn't text")?;
-    let force: &[&str] = if is_review { &["--force"] } else { &[] };
+    let force: &[&str] = if tree.reviews().is_some() { &["--force"] } else { &[] };
     git::run(dir, &[&["worktree", "remove"], force, &[path]].concat())?;
-    match tree.branch {
-        Some(branch) if tree.commits == 0 => git::run(dir, &["branch", "-D", "--", &branch]).map(drop),
+    match &tree.branch {
+        Some(branch) if is_merged => git::delete_branch(dir, branch),
         Some(_) => Ok(()),
-        None => git::run(dir, &["update-ref", "-d", &kept(name)]).map(drop),
+        None => git::run(dir, &["update-ref", "-d", &kept(&tree.name)]).map(drop),
     }
 }
 
