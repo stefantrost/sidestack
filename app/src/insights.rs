@@ -1,12 +1,13 @@
 //! The Insights tab: what the code and its history tell about where work is hard. The lists have a bar behind
 //! each line, because lengths side by side are what one compares best. See decision 49.
 
-mod architecture;
+pub mod architecture;
 
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use jiff::civil::Date;
-use rune::{Color, Cursor, El, LineCap, Path, Shape, canvas_with, col, el, row, text};
+use rune::{Color, Cursor, El, LineCap, Path, Shape, Tx, canvas_with, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use sidestack_core::describe::insights::{
     self as words, date, day, files, lines, number, percent, spell, split, times,
@@ -14,7 +15,8 @@ use sidestack_core::describe::insights::{
 use sidestack_core::describe::{count, list};
 use sidestack_core::git::Commit;
 use sidestack_core::insights::{
-    Copied, CopyPlace, Coupled, Function, History, Insights, Language, MOST, Place, Rewritten, Span, Step,
+    Copied, CopyPlace, Coupled, Function, History, Insights, Language, MOST, Place, Rewritten, Span, Spot,
+    Step,
 };
 use sidestack_core::map::Module;
 use sidestack_core::scope::{COGNITIVE, COMPLEXITIES, LENGTHS, class};
@@ -190,7 +192,7 @@ fn copies(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
 }
 
 /// `most` is how many lines the longest copy has.
-fn copy(copied: &Copied, most: usize, k: &Kit) -> Option<Entry> {
+pub fn copy(copied: &Copied, most: usize, k: &Kit) -> Option<Entry> {
     let [one, other, more @ ..] = &copied.places[..] else { return None };
     let names = copy_names(one, other, more.len());
     let files =
@@ -231,17 +233,22 @@ fn copy_places(all: &[CopyPlace]) -> String {
 }
 
 fn ignored(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
-    let entries = read.ignored.iter().flatten().take(MOST).map(|(path, spot)| Entry {
-        name: format!("{}:{}", split(path).1, spot.line),
-        code: Some(spot.text.clone()),
-        about: format!("{path}, line {}\n{}", spot.line, spot.text),
-        open: Open::Function(path.clone(), spot.line),
-        ..Entry::file(path, 0.0, k)
-    });
+    let entries = read.ignored.iter().flatten().take(MOST).map(|(path, spot)| spot_entry(path, spot, k));
     let about = "Something can go wrong there, and nobody would hear of it. A comment that says why takes a place \
                  off the list. This knows Rust, Go, Python, TypeScript and JavaScript.";
     let list = self::entries("ignored", entries.collect(), page, k);
     part("Ignored errors", &words::ignored(read), about, with_trend(read, Measure::Ignored, [list], k), k)
+}
+
+/// A line of code.
+pub fn spot_entry(path: &str, spot: &Spot, k: &Kit) -> Entry {
+    Entry {
+        name: format!("{}:{}", split(path).1, spot.line),
+        code: Some(spot.text.clone()),
+        about: format!("{path}, line {}\n{}", spot.line, spot.text),
+        open: Open::Function(path.into(), spot.line),
+        ..Entry::file(path, 0.0, k)
+    }
 }
 
 /// What the commits tell.
@@ -327,16 +334,14 @@ fn coupled(page: &InsightsPage, coupled: &[Coupled], k: &Kit) -> El {
         Entry {
             name: format!("{one_name} + {other_name}"),
             place,
-            code: None,
             value: percent.clone(),
-            share: pair.share,
             color: if pair.is_apart() { k.c.warning.icon } else { k.c.icon_muted },
             about: format!(
                 "{one}\n{other}\nChanged together {}, {percent} of their changes.",
                 times(pair.together)
             ),
-            chart: None,
             open: Open::Both(pair.paths.clone()),
+            ..Entry::file(one, pair.share, k)
         }
     });
     let about = "How many of their changes were in the same commits. Yellow pairs are in different folders, where \
@@ -448,6 +453,11 @@ pub enum Open {
     Both([String; 2]),
     /// Each at its line.
     Places([(String, usize); 2]),
+    /// In the changes of the pull request that is shown: see [`App::show_change`].
+    Change {
+        places: Vec<(String, RangeInclusive<usize>)>,
+        is_old: bool,
+    },
     /// A request, command or program in the Map tab, by its place.
     Way(usize),
     /// A flow or trace from this function on, by its place in the code.
@@ -464,9 +474,10 @@ pub enum Open {
 }
 
 impl Open {
-    fn go(&self, s: &mut App) {
+    fn go(&self, s: &mut App, tx: &mut Tx) {
         match self {
             Open::File(..) | Open::Function(..) | Open::Both(_) | Open::Places(_) => self.edit(s),
+            Open::Change { places, is_old } => s.show_change(places, *is_old, tx),
             Open::Way(way) => s.change_map(|page| page.follow(*way)),
             Open::Start(function) => s.change_map(|page| page.start_at(*function)),
             Open::Session(source) => s.open_session(source.clone()),
@@ -499,6 +510,8 @@ pub struct Entry {
     /// Length of the bar, up to 1.
     pub share: f32,
     pub color: Color,
+    /// How the bar goes on in another color.
+    pub more: Option<(f32, Color)>,
     pub about: String,
     /// In front of the value.
     pub chart: Option<El>,
@@ -515,13 +528,14 @@ impl Entry {
             value: String::new(),
             share,
             color: k.c.icon_muted,
+            more: None,
             about: path.into(),
             chart: None,
             open: Open::File(path.into()),
         }
     }
 
-    fn function(place: &Place, share: f32, color: Color) -> Entry {
+    pub fn function(place: &Place, share: f32, color: Color) -> Entry {
         let Place { path, function } = place;
         Entry {
             name: function.name.clone(),
@@ -530,6 +544,7 @@ impl Entry {
             value: String::new(),
             share,
             color,
+            more: None,
             about: format!(
                 "{}\n{path}, line {}\n{}, complexity {}, cognitive {}",
                 function.name,
@@ -558,9 +573,17 @@ impl Entry {
         row().grow(1.0).min_w(0.0).items_center().gap(10.0).child(name).child(place)
     }
 
+    /// What is behind the words.
+    fn bar(&self, k: &Kit) -> El {
+        let pieces = [Some((self.share, self.color)), self.more].into_iter().flatten();
+        let pieces = pieces.map(|(share, color)| {
+            el().w_frac(share.clamp(0.0, 1.0)).h_full().fill(color.alpha(0.22)).radius(k.radius.sm)
+        });
+        row().absolute(0.0, 0.0).w_full().h_full().children(pieces)
+    }
+
     pub fn build(self, key: String, k: &Kit) -> El {
-        let bar = el().absolute(0.0, 0.0).w_frac(self.share.clamp(0.0, 1.0)).h_full();
-        let bar = bar.fill(self.color.alpha(0.22)).radius(k.radius.sm);
+        let bar = self.bar(k);
         let words = Entry::words(self.name.clone(), self.place, self.code, k);
         let value = text(self.value).font(k.ty.small).color(k.c.text_muted).truncate().min_w(0.0).shrink();
         // All as wide, so that the charts are below each other.
@@ -581,7 +604,7 @@ impl Entry {
             .role("link")
             .label(self.name)
             .help(self.about)
-            .on_press(move |s: &mut App| open.go(s))
+            .on_press(move |s: &mut App, tx: &mut Tx| open.go(s, tx))
             .child(bar)
             .child(words)
             .children(chart)
@@ -622,7 +645,7 @@ fn functions(places: &[Place], size: fn(&Function) -> usize, limits: [usize; 3],
 }
 
 /// Only what is too long or complex has a color.
-fn class_colors(k: &Kit) -> [Color; 4] {
+pub fn class_colors(k: &Kit) -> [Color; 4] {
     [k.c.icon_muted.alpha(0.25), k.c.icon_muted.alpha(0.6), k.c.warning.icon, k.c.danger.icon]
 }
 
@@ -682,7 +705,7 @@ fn or_top(folder: &str) -> &str {
     if folder.is_empty() { "top folder" } else { folder }
 }
 
-fn share(value: usize, most: usize) -> f32 {
+pub fn share(value: usize, most: usize) -> f32 {
     value as f32 / most.max(1) as f32
 }
 

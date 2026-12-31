@@ -91,6 +91,8 @@ pub struct Pull {
     pub patch: Option<String>,
     /// The last commit of these changes.
     pub commit: String,
+    /// The last one of the branch that they are for, as of when these were pushed.
+    pub base_commit: String,
     /// Whether the user can comment on it. Anybody can read a public repository, but the app has to be installed there.
     pub can_comment: bool,
 }
@@ -268,7 +270,7 @@ fn list_query() -> String {
 fn pull_query() -> String {
     format!(
         "query($owner: String!, $name: String!, $number: Int!) {{ repository(owner: $owner, name: $name) {{ \
-           pull: pullRequest(number: $number) {{ {SUMMARY} body commit: headRefOid \
+           pull: pullRequest(number: $number) {{ {SUMMARY} body commit: headRefOid base_commit: baseRefOid \
              comments(last: 50) {{ totalCount nodes {{ {COMMENT} }} }} \
              reviews(last: 50) {{ totalCount nodes {{ {COMMENT} verdict: state }} }} \
              threads: reviewThreads(last: 100) {{ totalCount nodes {{ id path line original_line: originalLine \
@@ -340,6 +342,7 @@ struct Said {
     #[serde(deserialize_with = "clean")]
     body: String,
     commit: String,
+    base_commit: String,
     comments: Nodes<Comment>,
     reviews: Nodes<Comment>,
     threads: Nodes<Thread>,
@@ -348,7 +351,7 @@ struct Said {
 /// What was said on a pull request, from the answer to [`pull_query`].
 fn read(answer: Answer) -> Result<Pull> {
     let found: Option<Place> = answer.repository()?;
-    let Said { about, body, commit, comments, reviews, threads } =
+    let Said { about, body, commit, base_commit, comments, reviews, threads } =
         found.context("GitHub doesn't show it anymore")?.pull;
     let in_threads: usize = threads.nodes.iter().map(|thread| thread.comments.left_out()).sum();
     let left_out = comments.left_out() + reviews.left_out() + threads.left_out() + in_threads;
@@ -364,6 +367,7 @@ fn read(answer: Answer) -> Result<Pull> {
         left_out,
         patch: None,
         commit,
+        base_commit,
         can_comment: true,
     })
 }

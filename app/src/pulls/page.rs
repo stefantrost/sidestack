@@ -1,5 +1,5 @@
-//! A pull request: what it changes, with the threads below their lines, and all else that was said about it. It takes the
-//! place of the whole page, as a commit does.
+//! A pull request: what it changes, with the threads below their lines, all else that was said about it, and what it does to
+//! the insights. It takes the place of the whole page, as a commit does.
 
 use rune::{El, ScrollSpec, Tx, WheelEvent, col, row, text};
 use rune_kit::diff::{Annotation, LineRange};
@@ -10,24 +10,25 @@ use sidestack_core::github::pulls::{Comment, Pull, Thread};
 use sidestack_core::github::writing::Place;
 use sidestack_core::text::opening;
 
-use super::{merging, reviewing, writing};
+use super::{effect, merging, reviewing, writing};
 use crate::changes;
-use crate::state::{App, Draft, OpenedPull, PULL_PAGE, pull_key};
+use crate::state::{App, Draft, OpenedPull, PULL_PAGE, PullPart, pull_key};
 use crate::view::{WIDTH, document, paragraph, problem, reading, section, small, viewport};
 
 /// What the pull request is about is scrolled out of sight before the rest moves. The bar with the switch stays.
 pub fn view(s: &App, opened: &OpenedPull, k: &Kit) -> El {
     let pull = opened.read.as_ref().and_then(|read| read.as_ref().ok());
-    let content = reading(&opened.read, "the pull request", k, |pull| match opened.shows_talk {
-        true => talk(s, opened, pull, k),
-        false => code(s, opened, pull, k),
+    let content = reading(&opened.read, "the pull request", k, |pull| match opened.part {
+        PullPart::Changes => code(s, opened, pull, k),
+        PullPart::Talk => talk(s, opened, pull, k),
+        PullPart::Insights => insights(s, opened, k),
     });
     // Notes keep away from the edge, like the text above them.
     let content = if pull.is_some() { content.h_full() } else { content.px(24.0) };
     let content = col().key("pull").w_full().grow(1.0).min_h(0.0).child(content);
     // As high as the window, so that the page ends when the bar is at its top.
     let below = col().w_full().h_full().shrink_by(0.0).child(bar(s, opened, pull, k)).child(content);
-    let inside = if opened.shows_talk { talk_key(opened) } else { changes::ROWS.into() };
+    let inside = inside(opened);
     let below = below.on_wheel(move |s: &mut App, wheel: WheelEvent, tx: &mut Tx| {
         s.scroll_pull(wheel, &inside, tx);
         false
@@ -46,7 +47,7 @@ fn about(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
     let about = [Some(words::about(&opened.about, s.now)), standing].into_iter().flatten();
     let title = col().w_full().gap(4.0).child(title).children(about.map(|line| small(&line, k)));
     let title = title.children(reviewing::note(s, k)).children(merging::notes(opened, k));
-    let body = pull.filter(|pull| !opened.shows_talk && !pull.body.is_empty());
+    let body = pull.filter(|pull| opened.part != PullPart::Talk && !pull.body.is_empty());
     // All of it is with the comments.
     let body = body.map(|pull| document(opening(&pull.body), "", k).key("message"));
     let why_not = pull.filter(|pull| !pull.can_comment).and_then(|_| writing::why_not(s, k));
@@ -75,14 +76,16 @@ fn back(opened: &OpenedPull, k: &Kit) -> El {
         .key("back-from-pull")
 }
 
-/// Between the changes and what was said, the way to its page, and the buttons that decide on it.
+/// Between its parts, the way to its page, and the buttons that decide on it.
 fn switch(s: &App, opened: &OpenedPull, pull: Option<&Pull>, k: &Kit) -> El {
     let said = pull.map_or(0, |pull| pull.comments.len() + loose(s, pull).count());
     let said = if said > 0 { format!("Conversation ({})", number(said)) } else { "Conversation".into() };
-    let bar = SegmentedControl::new(&["Changes", &said], Some(usize::from(opened.shows_talk)));
-    let bar = bar.label("Pull request").key("pull-parts").width(Some(280.0));
-    let bar = bar.segment_key(0, "show-changes").segment_key(1, "show-talk");
-    let bar = bar.on_pick(|s: &mut App, i, tx: &mut Tx| s.show_talk(i == 1, tx)).build(k);
+    const PARTS: [PullPart; 3] = [PullPart::Changes, PullPart::Talk, PullPart::Insights];
+    let shown = PARTS.iter().position(|part| *part == opened.part);
+    let bar = SegmentedControl::new(&["Changes", &said, "Insights"], shown);
+    let bar = bar.label("Pull request").key("pull-parts").width(Some(380.0));
+    let bar = bar.segment_key(0, "show-changes").segment_key(1, "show-talk").segment_key(2, "show-effect");
+    let bar = bar.on_pick(|s: &mut App, i, tx: &mut Tx| s.show_part(PARTS[i], tx)).build(k);
     let page = opened.about.url.clone();
     let open = Button::new("Open on GitHub").variant(ButtonVariant::Outline).control_size(ControlSize::Small);
     let open = open.on_press(move |s: &mut App| s.browse_to(page.clone())).build(k).key("open-pull");
@@ -187,10 +190,20 @@ fn talk(s: &App, opened: &OpenedPull, pull: &Pull, k: &Kit) -> El {
     let content = col().w_full().max_w(WIDTH).px(24.0).pb(24.0).gap(18.0).children(body).children(comments);
     let content = content.children(threads).children(nothing).children(more);
     let content = content.children(writing::whole(s, pull.can_comment, k));
-    k.scroll_bar(viewport(talk_key(opened)).child(content))
+    k.scroll_bar(viewport(inside(opened)).child(content))
 }
 
-/// Key of what scrolls in the conversation.
-fn talk_key(opened: &OpenedPull) -> String {
-    format!("talk-{}", opened.about.number)
+fn insights(s: &App, opened: &OpenedPull, k: &Kit) -> El {
+    let Some(page) = &s.insights else { return col() };
+    let content = col().w_full().max_w(WIDTH).px(24.0).pb(24.0).child(effect::view(opened, page, k));
+    k.scroll_bar(viewport(inside(opened)).child(content))
+}
+
+/// Key of what scrolls in the part that is shown.
+fn inside(opened: &OpenedPull) -> String {
+    match opened.part {
+        PullPart::Changes => changes::ROWS.into(),
+        PullPart::Talk => format!("talk-{}", opened.about.number),
+        PullPart::Insights => format!("effect-{}", opened.about.number),
+    }
 }

@@ -386,6 +386,7 @@ fn a_pull_request_has_its_changes_and_all_that_was_said() {
     };
     let mut pull = summary(12, "Add login");
     (pull["body"], pull["commit"]) = (json!("Closes #3."), json!("c0ffee"));
+    pull["base_commit"] = json!("decaf");
     pull["comments"] = nodes(2, &[said(zoe(), 5, None, "Ready")]);
     pull["reviews"] = nodes(
         3,
@@ -554,6 +555,7 @@ fn what_the_user_can_do_depends_on_the_rights_of_the_app() {
 
     let mut pull = summary(12, "Add login");
     (pull["body"], pull["commit"]) = (json!(""), json!("c0ffee"));
+    pull["base_commit"] = json!("decaf");
     for part in ["comments", "reviews", "threads"] {
         pull[part] = nodes(0, &[]);
     }

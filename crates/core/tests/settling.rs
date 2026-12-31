@@ -43,7 +43,8 @@ fn pull(threads: &[Value]) -> Value {
     json!({"pull": {
         "number": 12, "title": "Save it", "url": "https://github.com/zoe/app/pull/12", "state": "OPEN", "is_draft": false,
         "updated": "2026-01-01T10:00:00Z", "added": 1, "removed": 1, "head": "work", "base": "main", "decision": null,
-        "commit": "head", "author": {"login": "zoe-agents", "__typename": "Bot"}, "is_by_member": "NONE",
+        "commit": "head", "base_commit": "base", "author": {"login": "zoe-agents", "__typename": "Bot"},
+        "is_by_member": "NONE",
         "is_from_fork": false, "open_threads": {"nodes": []}, "body": "", "comments": nodes(&[]), "reviews": nodes(&[]),
         "threads": nodes(threads),
     }})

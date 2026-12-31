@@ -81,7 +81,7 @@ pub(crate) fn prepare(github: &GitHub, facts: &Facts, number: u64) -> Result<Rea
     let name = worktrees::name_of_review(number);
     let kept = worktrees::kept(&name);
     let what = format!("+refs/pull/{number}/head:{kept}");
-    git::fetch(dir, &bot.address(), &bot.login(), &what)?;
+    git::fetch(dir, &bot.address(), &bot.login(), &[&what])?;
     let head = git::hash_of(dir, &kept)?;
     let base = bot.shared(&pull.base, &head)?;
     let Worktree { path, .. } = worktrees::add_review(dir, &name, &head)?;

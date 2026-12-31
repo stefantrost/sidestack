@@ -116,7 +116,7 @@ fn entry([name, place, value]: [String; 3], open: Open, color: Color) -> Entry {
     let about = [&name, &place, &value].map(String::as_str);
     let about: Vec<&str> = about.into_iter().filter(|words| !words.is_empty()).collect();
     let about = about.join("\n");
-    Entry { name, place, code: None, value, share: 0.0, color, about, chart: None, open }
+    Entry { name, place, code: None, value, share: 0.0, color, more: None, about, chart: None, open }
 }
 
 /// What workflows and agents may do without asking, if that is a lot.

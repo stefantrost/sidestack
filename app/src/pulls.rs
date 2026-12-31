@@ -1,5 +1,6 @@
 //! The PRs tab: the open pull requests of the project, or the way to connect GitHub. See decision 74.
 
+mod effect;
 mod merging;
 pub mod page;
 mod reviewing;

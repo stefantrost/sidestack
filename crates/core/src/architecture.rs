@@ -90,13 +90,16 @@ impl Before {
         F: Borrow<File>,
         M: Borrow<Manifest>,
     {
-        let links = code_metrics::links(files, manifests);
-        let modules = links.modules();
+        Before::of(&Architecture::with(files, manifests, rules.to_vec()))
+    }
+
+    pub(crate) fn of(Architecture { modules, breaches, .. }: &Architecture) -> Before {
         let in_loops: HashSet<String> =
             modules.loops.iter().flatten().map(|at| modules.all[*at].path.clone()).collect();
-        let (broken, passed): (Vec<_>, Vec<_>) =
-            links.breaches(&plain(rules)).into_iter().partition(is_of_rule);
-        let places = |breaches: Vec<Breach>| breaches.into_iter().map(|b| (b.file, b.what)).collect();
+        let (broken, passed): (Vec<&Breach>, Vec<&Breach>) =
+            breaches.iter().partition(|breach| is_of_rule(breach));
+        let places =
+            |breaches: Vec<&Breach>| breaches.iter().map(|b| (b.file.clone(), b.what.clone())).collect();
         Before { looped: in_loops.len(), in_loops, passed: places(passed), broken: places(broken) }
     }
 
@@ -123,8 +126,16 @@ impl Architecture {
         F: Borrow<File>,
         M: Borrow<Manifest>,
     {
+        Architecture::with(files, manifests, rules(docs))
+    }
+
+    /// The same with rules that are known already.
+    pub(crate) fn with<F, M>(files: &[F], manifests: &[M], mut rules: Vec<Rule>) -> Architecture
+    where
+        F: Borrow<File>,
+        M: Borrow<Manifest>,
+    {
         let links = code_metrics::links(files, manifests);
-        let mut rules = rules(docs);
         rules.iter_mut().for_each(|rule| rule.has_code = links.has(&rule.rule.from));
         let breaches = links.breaches(&plain(&rules));
         Architecture { modules: links.modules(), rules, breaches }

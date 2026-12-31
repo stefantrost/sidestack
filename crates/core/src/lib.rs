@@ -3,7 +3,8 @@
 //! adds a missing README, when the user asks for that in the window, makes worktrees for agents that they start, and creates
 //! the folder of a new one.
 //! The user's git config gets a line when they want their commits to be checked. GitHub is only asked once they have
-//! connected it, and gets the branch of an agent that wants to open a pull request.
+//! connected it, and gets the branch of an agent that wants to open a pull request. The commits of a pull request come from
+//! there when the user wants it reviewed or compared.
 
 pub mod agents;
 pub mod architecture;
@@ -15,6 +16,7 @@ pub mod config;
 mod databases;
 pub mod describe;
 pub mod docs;
+pub mod effect;
 pub mod facts;
 pub mod gate;
 pub mod git;
@@ -61,6 +63,7 @@ use serde_json::{Value, json};
 pub use agents::Agent;
 pub use arrangement::Arrangement;
 pub use config::Config;
+use effect::{Commits, Effect};
 pub use facts::{Facts, Status};
 use gate::Gate;
 use github::merging::{Approved, Merged, Merging, Wanted};
@@ -428,6 +431,11 @@ impl Sidestack {
     /// One of them, with what it changes and what was said about it.
     pub fn pull(&self, at: &Repository, number: u64) -> Result<Pull> {
         self.github().pull(at, number)
+    }
+
+    /// What a pull request of a project does to its insights. Gets the commits from GitHub, unless they are here.
+    pub fn effect(&self, facts: &Facts, commits: &Commits) -> Result<Effect> {
+        effect::read(&self.github(), facts, commits)
     }
 
     /// How the user can merge it.

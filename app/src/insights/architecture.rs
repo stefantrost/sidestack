@@ -47,7 +47,7 @@ fn loops(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
 }
 
 /// The modules in a loop, by their places in the list.
-fn loop_entry(modules: &Modules, group: &[usize], k: &Kit) -> Entry {
+pub fn loop_entry(modules: &Modules, group: &[usize], k: &Kit) -> Entry {
     let names: Vec<&str> = group.iter().map(|at| &*modules.all[*at].name).collect();
     let size = modules.packages[modules.all[group[0]].package].modules;
     let words = words::members(modules, group);
@@ -65,7 +65,7 @@ fn loop_entry(modules: &Modules, group: &[usize], k: &Kit) -> Entry {
     }
 }
 
-fn link_entry(modules: &Modules, link: &Link, k: &Kit) -> Entry {
+pub fn link_entry(modules: &Modules, link: &Link, k: &Kit) -> Entry {
     let name = words::link(modules, link);
     Entry {
         about: format!("{name}\n{}, line {}", link.file, link.line),
@@ -97,7 +97,7 @@ fn rules(page: &InsightsPage, architecture: &Architecture, k: &Kit) -> El {
 }
 
 /// A place in the code that breaks a rule or passes a boundary.
-fn breach_entry(architecture: &Architecture, breach: &Breach, k: &Kit) -> Entry {
+pub fn breach_entry(architecture: &Architecture, breach: &Breach, k: &Kit) -> Entry {
     let against = words::against(architecture, breach);
     Entry {
         name: format!("{}:{}", split(&breach.file).1, breach.line),
@@ -138,7 +138,7 @@ fn links(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
             named("Used by", &module.used_by)
         );
         let value = format!("{} out, {} in", module.uses.len(), module.used_by.len());
-        Entry { value, about, ..entry(module, share(sum(module), most), k) }
+        Entry { value, about, ..module_entry(module, share(sum(module), most), k) }
     });
     let about = "How many others a module uses, and how many use it. Much of both is a crossing: what changes on one \
                  side can reach the other through it. Much in alone is fine for small helpers.";
@@ -154,7 +154,7 @@ fn reach(page: &InsightsPage, read: &Insights, k: &Kit) -> El {
         let size = read.architecture.package(module).modules;
         let about = format!("{}\n{}", module.path, words::reached(modules, module));
         let value = percent(module.reach, size).unwrap_or_default();
-        Entry { value, about, ..entry(module, share(module.reach, size), k) }
+        Entry { value, about, ..module_entry(module, share(module.reach, size), k) }
     });
     let about = "Over any number of steps, and with the module itself (propagation cost). Loops push it up, because a \
                  change to one of their modules can reach all of them.";
@@ -193,7 +193,7 @@ fn pairs(page: &InsightsPage, modules: &Modules, pairs: &[Pair], k: &Kit) -> El 
     part("Modules that change together", &words::pairs(modules, pairs), about, [list], k)
 }
 
-fn entry(module: &Module, share: f32, k: &Kit) -> Entry {
+pub fn module_entry(module: &Module, share: f32, k: &Kit) -> Entry {
     let open = Open::File(module.file.clone());
     Entry { name: module.name.clone(), open, ..Entry::file(&module.path, share, k) }
 }

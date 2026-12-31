@@ -253,6 +253,14 @@ pub enum Fate {
     Deleted(String),
 }
 
+/// Files that have another path in the commit `to` than in `from`: the new one by the old one.
+pub fn moved(dir: &Path, from: &str, to: &str) -> Result<HashMap<String, String>> {
+    let what = ["diff", "--raw", "--no-abbrev", "--numstat", "-z"];
+    let how = ["--find-renames", "--no-ext-diff", "--no-textconv", from, to];
+    let files = touched(run(dir, &[what, how].concat())?.split('\0'))?;
+    Ok(files.into_iter().filter_map(|file| Some((file.from?, file.path))).collect())
+}
+
 /// What each commit on HEAD changed that was made at `time` or later, without merges. Newest first.
 pub fn changes(dir: &Path, time: Timestamp) -> Result<Vec<(Commit, Vec<Touched>)>> {
     let since = format!("--since=@{}", time.as_second() - 1);
@@ -302,12 +310,24 @@ fn touched<'a>(mut parts: impl Iterator<Item = &'a str>) -> Result<Vec<Touched>>
 
 /// What isn't committed, and the commits on HEAD made at `time` or later, as [`code_metrics::changes`] reads them.
 pub fn patches(dir: &Path, time: Timestamp) -> Result<(String, String)> {
+    Ok((patch(dir, &["HEAD"])?, past(dir, time, "HEAD")?))
+}
+
+/// What differs between two commits, in the same form. With only one, what is on disk is the other.
+pub fn patch(dir: &Path, between: &[&str]) -> Result<String> {
+    code_patch(dir, code_metrics::UNCOMMITTED, between)
+}
+
+/// The commits up to this one that were made at `time` or later, in the same form.
+pub fn past(dir: &Path, time: Timestamp, commit: &str) -> Result<String> {
     let since = format!("--since=@{}", time.as_second() - 1);
+    code_patch(dir, code_metrics::COMMITTED, &[&since, commit])
+}
+
+fn code_patch(dir: &Path, what: &[&str], from: &[&str]) -> Result<String> {
     let files: Vec<String> = code_metrics::patterns().collect();
     let files: Vec<&str> = files.iter().map(String::as_str).collect();
-    let patch = |what: &[&str], from: &[&str]| run(dir, &[what, code_metrics::PATCH, from, &files].concat());
-    let uncommitted = patch(code_metrics::UNCOMMITTED, &["HEAD", "--"])?;
-    Ok((uncommitted, patch(code_metrics::COMMITTED, &[&since, "HEAD", "--"])?))
+    run(dir, &[what, code_metrics::PATCH, from, &["--"], &files].concat())
 }
 
 /// A state of the project that HEAD went through.
@@ -560,11 +580,9 @@ pub fn push(dir: &Path, address: &str, login: &str, branch: &str, new: &Outgoing
 }
 
 /// Gets something from the repository at `address`, where the header `login` lets git in. `what` says where it goes here.
-pub fn fetch(dir: &Path, address: &str, login: &str, what: &str) -> Result<()> {
-    let mut git = command(
-        dir,
-        &["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", address, what],
-    );
+pub fn fetch(dir: &Path, address: &str, login: &str, what: &[&str]) -> Result<()> {
+    let how = ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--recurse-submodules=no", address];
+    let mut git = command(dir, &[&how, what].concat());
     let_in(&mut git, address, login);
     output(git, "fetch").map(drop)
 }
@@ -584,6 +602,16 @@ fn let_in(git: &mut Command, address: &str, login: &str) {
 /// The hash of the commit that `name` stands for.
 pub fn hash_of(dir: &Path, name: &str) -> Result<String> {
     Ok(run(dir, &["rev-parse", "--verify", "--quiet", &format!("{name}^{{commit}}")])?.trim().to_owned())
+}
+
+/// Whether a commit is here, by its hash.
+pub fn has(dir: &Path, hash: &str) -> bool {
+    run(dir, &["cat-file", "-e", &format!("{hash}^{{commit}}")]).is_ok()
+}
+
+/// The last commit that both have in common.
+pub fn shared(dir: &Path, one: &str, other: &str) -> Result<String> {
+    Ok(run(dir, &["merge-base", one, other])?.trim().to_owned())
 }
 
 /// What changed from one commit to the other, as GitHub shows it.

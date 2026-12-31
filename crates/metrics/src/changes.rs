@@ -1,5 +1,6 @@
 //! Finds out how often each function was changed, by following its lines back through the commits.
 
+use std::borrow::Borrow;
 use std::collections::HashMap;
 
 use crate::diff::{self, Diff, Mark, Row};
@@ -28,7 +29,14 @@ pub const PATCH: &[&str] = &[
 /// How often each function of `files` was changed since it was written, in the order of [`File::functions`].
 /// `uncommitted` and `committed` are what git printed. Commits that change more files than `bulk` don't count: they
 /// are about something else, such as a new formatting.
-pub fn changes(files: &[File], uncommitted: &str, committed: &str, bulk: usize) -> Vec<Vec<usize>> {
+pub fn changes<F: Borrow<File>>(
+    files: &[F],
+    uncommitted: &str,
+    committed: &str,
+    bulk: usize,
+) -> Vec<Vec<usize>> {
+    let files: Vec<&File> = files.iter().map(Borrow::borrow).collect();
+    let files = &files[..];
     let known = files.iter().enumerate().map(|(i, file)| (file.path.clone(), i)).collect();
     let alive = files.iter().map(|file| {
         let functions = file.functions.iter().enumerate();
@@ -48,7 +56,7 @@ pub fn changes(files: &[File], uncommitted: &str, committed: &str, bulk: usize) 
 
 /// Goes back from the files as they are now, and moves the functions along with each change.
 struct Walk<'a> {
-    files: &'a [File],
+    files: &'a [&'a File],
     /// By path at the time. A file leaves with the change that added it.
     known: HashMap<String, usize>,
     /// By file, the functions that were there already, and in which lines.

@@ -124,6 +124,7 @@ fn code_that_strangers_have_written_is_not_for_an_agent() {
     let mut pull = json!({
         "number": 12, "title": "Save it", "url": "", "state": "OPEN", "is_draft": false, "updated": "2026-01-01T10:00:00Z",
         "added": 2, "removed": 2, "head": "work", "base": "main", "decision": null, "commit": "c0ffee",
+        "base_commit": "decaf",
         "author": {"login": "zoe-agents", "__typename": "Bot"}, "is_by_member": "NONE", "is_from_fork": false,
         "open_threads": {"nodes": []}, "body": "Keeps the text.", "comments": nodes(&[theirs.clone(), mine.clone()]),
         "reviews": nodes(&[]), "threads": nodes(&[thread("a", &[mine, theirs.clone(), app]), thread("b", &[theirs])]),
