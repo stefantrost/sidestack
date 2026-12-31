@@ -44,6 +44,8 @@ pub struct GitHub {
     pub resolved: Vec<Value>,
     /// What it tells the user about the repository, and what #12 changes. `None` when it knows no user.
     pub page: Option<(Value, String)>,
+    /// How often the user has asked it what is merged.
+    pub asked: usize,
 }
 
 struct Request {
@@ -107,6 +109,7 @@ impl GitHub {
             self.by_user.push(serde_json::from_slice(&request.body).unwrap());
             return (200, json!({}));
         }
+        self.asked += usize::from(String::from_utf8_lossy(&request.body).contains("states: MERGED"));
         if let Some((page, patch)) = self.page.as_ref().filter(|_| request.login == "Bearer of-the-user") {
             return match &*request.path {
                 "/api/graphql" => (200, json!({"data": {"repository": page}})),
@@ -299,6 +302,7 @@ impl World {
             answers: Vec::new(),
             resolved: Vec::new(),
             page: None,
+            asked: 0,
         }));
         let server = github.clone();
         thread::spawn(move || {

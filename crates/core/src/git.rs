@@ -130,8 +130,11 @@ pub(crate) fn branches(dir: &Path) -> Result<Vec<Branch>> {
     run(dir, &["for-each-ref", form, HEADS])?.lines().map(|line| parse(line).context(UNEXPECTED)).collect()
 }
 
-/// Deletes a branch, also when it has commits that no other one has.
-pub(crate) fn delete_branch(dir: &Path, name: &str) -> Result<()> {
+/// Deletes a branch, also when it has commits that no other one has. Fails when `commit` isn't its last one anymore, or when
+/// a folder has it checked out: only there can somebody commit to it meanwhile.
+pub(crate) fn delete_branch(dir: &Path, name: &str, commit: &str) -> Result<()> {
+    let is_same = hash_of(dir, &format!("{HEADS}{name}"))? == commit;
+    ensure!(is_same, "the branch {} has just got other commits", text::clean(name));
     run(dir, &["branch", "-D", "--", name]).map(drop)
 }
 

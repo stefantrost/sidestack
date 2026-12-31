@@ -46,7 +46,8 @@ are in one:
   `git branch -m NAME`.
 
 You aren't in one, but another agent works in the same folder? Then run `sidestack branch NAME` before you change anything. It makes
-a folder with this branch and prints where it is. Work in there.
+a folder with this branch and prints where it is. Work in there. Once its pull request is merged, Sidestack deletes both, also while
+you are open. So make another one for what comes after that.
 
 ## Commits that fix a bug
 

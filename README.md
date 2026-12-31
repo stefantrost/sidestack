@@ -212,9 +212,11 @@ while others are still working. For work without a ticket, use **New Session on 
 - **`TODO.md` stays yours**: all agents tick and note things in the one in your project's folder, and don't commit it. That way you see
   it at once, and branches don't get in each other's way.
 - **After a merge, the folder and its branch are deleted**, no matter whether you merged in Sidestack or on GitHub, or an agent did. The
-  same goes for the folder of a review, and for a branch without a folder if its pull request came from your app. That needs a
-  [connection to GitHub](#connect-github), and happens while Sidestack is open. A folder stays as long as an agent is open in it,
-  something isn't committed, or it has commits that weren't in the pull request. Its sessions can't go on after that.
+  same goes for the folder of a review, and for a branch without a folder. That needs a [connection to GitHub](#connect-github), and
+  happens while Sidestack is open. Its sessions can't go on after that.
+- **What you may need stays**: a folder while an agent is open that was started in there, something isn't committed, or it has commits
+  that weren't in the pull request. An agent that was started in your project's folder and made another one with `sidestack branch`
+  doesn't count. A branch stays if its pull request didn't come from your app, such as a `develop` of yours.
 - **On GitHub, the branch stays** unless you turn on **Automatically delete head branches** in the settings of the repository, under
   General.
 - **The bin deletes a folder** that you don't need for another reason. It refuses while something in there isn't committed. The branch

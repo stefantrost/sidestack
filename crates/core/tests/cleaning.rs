@@ -42,6 +42,11 @@ fn clean(world: &World, pulls: &[Value]) -> usize {
     clean_with(world, Some(json!({"pulls": {"nodes": pulls}})), Vec::new())
 }
 
+fn agent(cwd: PathBuf) -> Agent {
+    let (project, tty) = ("code/app".into(), "ttys007".into());
+    Agent { project, tool: Tool::Omp, state: State::Idle, since: None, cwd, pid: 7, tty }
+}
+
 fn branches(world: &World) -> String {
     world.git(&["branch", "--format=%(refname:short)"])
 }
@@ -78,19 +83,13 @@ fn a_folder_that_is_needed_stays() {
         assert_eq!(clean(&world, &[pull]), 0);
     }
 
-    let agent = Agent {
-        project: "code/app".into(),
-        tool: Tool::Omp,
-        state: State::Idle,
-        since: None,
-        cwd: login.join("src"),
-        pid: 7,
-        tty: "ttys007".into(),
-    };
     let page = json!({"pulls": {"nodes": [pull.clone()]}});
-    assert_eq!(clean_with(&world, Some(page), vec![agent]), 0, "an agent is there");
+    assert_eq!(clean_with(&world, Some(page), vec![agent(login.join("src"))]), 0, "an agent is there");
     fs::write(login.join("new.txt"), "x").unwrap();
     assert_eq!(clean(&world, slice::from_ref(&pull)), 0, "it isn't committed");
+    world.git(&["config", "status.showUntrackedFiles", "no"]);
+    assert_eq!(clean(&world, slice::from_ref(&pull)), 0, "the user doesn't want to see new files elsewhere");
+    world.git(&["config", "--unset", "status.showUntrackedFiles"]);
     fs::remove_file(login.join("new.txt")).unwrap();
     world.git(&["worktree", "lock", ".worktrees/login"]);
     assert_eq!(clean(&world, slice::from_ref(&pull)), 0, "the user has locked it");
@@ -101,6 +100,49 @@ fn a_folder_that_is_needed_stays() {
 
     world.sign_in();
     assert_eq!(clean(&world, &[pull]), 1);
+}
+
+#[test]
+fn what_is_committed_meanwhile_stays() {
+    let world = World::new();
+    world.sign_in();
+    let (login, tip) = work(&world, "login");
+    let page = json!({"pulls": {"nodes": [merged(12, "login", &tip)]}});
+    world.github.lock().unwrap().page = Some((page, String::new()));
+    let facts = world.sidestack.facts_at(&world.app()).unwrap();
+    let commit = || {
+        fs::write(login.join("late.txt"), "x").unwrap();
+        git(&login, &["add", "."]);
+        git(&login, &["commit", "-qm", "Late"]);
+        Ok(Vec::new())
+    };
+    assert_eq!(world.sidestack.clean_up(&facts, commit).unwrap(), 0);
+    assert!(login.join("late.txt").exists());
+    assert_eq!(world.git(&["log", "-1", "--format=%s", "login"]), "Late");
+}
+
+#[test]
+fn a_branch_of_the_user_stays_when_its_folder_goes() {
+    let world = World::new();
+    world.sign_in();
+    let (develop, tip) = work(&world, "develop");
+    let mut pull = merged(12, "develop", &tip);
+    pull["author"] = json!({"login": "zoe", "__typename": "User"});
+    let page = json!({"pulls": {"nodes": [pull]}});
+    // An agent that was started in the project's own folder doesn't keep the others.
+    assert_eq!(clean_with(&world, Some(page), vec![agent(world.app())]), 1);
+    assert!(!develop.exists());
+    assert_eq!(world.git(&["for-each-ref", "--format=%(objectname)", "refs/heads/develop"]), tip);
+}
+
+#[test]
+fn a_project_that_was_moved_meanwhile_is_left_alone() {
+    let world = World::new();
+    world.sign_in();
+    work(&world, "login");
+    let facts = world.sidestack.facts_at(&world.app()).unwrap();
+    fs::rename(world.app(), world.app().with_file_name("moved")).unwrap();
+    assert_eq!(world.sidestack.clean_up(&facts, || Ok(Vec::new())).map_err(|e| format!("{e:#}")), Ok(0));
 }
 
 #[test]

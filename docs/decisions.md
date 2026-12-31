@@ -965,14 +965,18 @@ which only the user deletes a folder, and decision 79, which left it to them aft
 - The app does it, not the agent that merges: most merges are clicks of the user, here or on GitHub, and an agent can't delete the folder
   that it runs in.
 - GitHub says what is merged. The main branch here doesn't have it before a `git pull`, and never has these commits when GitHub made one
-  out of them. So a branch goes when its last commit here was in a merged pull request of the same name, and nothing can be lost.
+  out of them. So a branch goes when its last commit here was in a merged pull request of the same name. That is looked at again right
+  before, as somebody may commit while GitHub is asked.
 - A folder stays while an agent is open in it, also an idle one: the user may still want to ask it something. It goes once that one is
   closed. It also stays when something isn't committed or git doesn't delete it, such as a locked one. The bin says why.
-- Folders for reviews go, too. A branch without a folder only goes when its pull request came from the app, as the user may go on with
-  one of their own, such as `develop`.
-- It looks when the app starts, when the user comes back to the window, with ⌘R, after a merge in the PRs tab, and when an agent begins
-  to do something else or ends. GitHub is asked only about projects that have such folders or branches. When it doesn't answer, nothing is
-  said: the next time does it, and the PRs tab shows the reason.
+- An agent that was started in the project's own folder, and made one with `sidestack branch`, doesn't keep that: nothing tells which one
+  it works in, as only its shell goes there. The user leaves such agents open for days, so all folders would pile up again. They are told
+  that it goes.
+- Folders for reviews go, too. A branch only goes when its pull request came from the app, with a folder or without, as the user may go on
+  with one of their own, such as `develop`.
+- It looks when the app starts, when the user comes back to the window, with ⌘R, after a merge in the PRs tab, and when an agent begins,
+  stops or ends, but not at each of its steps: GitHub only answers so many questions an hour. It is asked only about projects that have
+  such folders or branches. When it doesn't answer, nothing is said: the next time does it, and the PRs tab shows the reason.
 - What git ignores is deleted with the folder, such as builds, as the bin does.
 
 Not chosen:

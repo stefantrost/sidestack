@@ -2838,25 +2838,113 @@ mod tests {
         assert!(window.rt.find("ask-to-merge").is_none() && window.rt.find("error").is_none());
     }
 
+    /// Makes a folder for a branch with a commit. Returns what GitHub says about its pull request, by the app.
+    fn pull_of(hub: &crate::hub::World, branch: &str) -> Value {
+        let folder = hub.sidestack.branch_at(&hub.app(), branch).unwrap().path;
+        fs::write(folder.join("b.txt"), branch).unwrap();
+        crate::hub::git(&folder, &["add", "."]);
+        crate::hub::git(&folder, &["commit", "-qm", branch]);
+        let tip = crate::hub::git(&folder, &["rev-parse", "HEAD"]);
+        let mut pull = pull_with(&[]);
+        let more = json!({"branch": branch, "is_from_fork": false, "mergeable": "MERGEABLE", "status": "CLEAN",
+                          "author": {"login": "zoe-agents", "kind": "Bot", "__typename": "Bot"},
+                          "commits": {"nodes": [{"commit": {"oid": tip}}]}});
+        pull.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        pull
+    }
+
+    /// Has GitHub say that these are merged.
+    fn show_merged(github: &Mutex<crate::hub::GitHub>, pulls: &[&Value]) {
+        let page = json!({"pulls": {"totalCount": pulls.len(), "nodes": pulls}});
+        github.lock().unwrap().page = Some((page, PATCH.into()));
+    }
+
+    #[test]
+    fn github_is_asked_what_is_merged_when_an_agent_turns_and_not_at_each_step() {
+        let hub = crate::hub::World::new();
+        hub.sign_in();
+        pull_of(&hub, "work");
+        show_merged(&hub.github, &[]);
+        let note = hub.dir.path().join("data/agent");
+        fs::write(&note, "works").unwrap();
+        // Each step is a new message, and so another time.
+        let agents = |sidestack: &Sidestack| {
+            let is_working = fs::read_to_string(sidestack.data().join("agent")).unwrap() == "works";
+            let state = if is_working { State::Working } else { State::Asked };
+            let (project, tty) = ("code/app".into(), "ttys007".into());
+            let (tool, since) = (Tool::Omp, Some(jiff::Timestamp::now()));
+            Ok(vec![Agent { project, tool, state, since, cwd: sidestack.data().into(), pid: 7, tty }])
+        };
+        let github = hub.github.clone();
+        let asked = || github.lock().unwrap().asked;
+        let crate::hub::World { dir: home, sidestack, .. } = hub;
+        let env = Env { system_dark: true, scale: 2.0 };
+        let state = App::new(Ok(sidestack), Outside { agents, ..RECORD });
+        let mut window = Window { home, rt: app(state).headless_runtime((1040.0, 680.0), env) };
+        window.until("the agent", |s| s.projects.is_some() && !s.agents.is_empty());
+        window.until("the first question", |_| asked() > 0);
+        // What is asked in the background needs a moment.
+        let steps = |window: &mut Window| {
+            for _ in 0..5 {
+                let before = window.rt.state.agents[0].since;
+                window.rt.state.scan();
+                window.until("the next step", |s| s.agents[0].since != before);
+            }
+            thread::sleep(Duration::from_millis(300));
+            asked()
+        };
+        let before = steps(&mut window);
+        assert_eq!(steps(&mut window), before);
+        fs::write(&note, "asks").unwrap();
+        window.rt.state.scan();
+        window.until("another question", |_| asked() > before);
+    }
+
+    #[test]
+    fn a_project_that_cant_be_read_keeps_no_other_from_being_cleaned_up() {
+        let hub = crate::hub::World::new();
+        hub.sign_in();
+        let login = pull_of(&hub, "login");
+        show_merged(&hub.github, &[]);
+        // It is changed last, so it comes first. Git's times have no parts of seconds.
+        thread::sleep(Duration::from_millis(1100));
+        let broken = hub.app().with_file_name("a-broken");
+        fs::create_dir(&broken).unwrap();
+        fs::write(broken.join("a.txt"), "x").unwrap();
+        for args in [
+            &["init", "-qb", "main"][..],
+            &["remote", "add", "origin", "git@github.com:zoe/broken.git"],
+            &["add", "."],
+            &["commit", "-qm", "First"],
+        ] {
+            crate::hub::git(&broken, args);
+        }
+        let github = hub.github.clone();
+        let crate::hub::World { dir: home, sidestack, .. } = hub;
+        let env = Env { system_dark: true, scale: 2.0 };
+        let state = App::new(Ok(sidestack), RECORD);
+        let mut window = Window { home, rt: app(state).headless_runtime((1040.0, 680.0), env) };
+        window.until("the first scan", |s| s.projects.is_some());
+        window.click("code/app");
+        window.until("the folder", |s| s.worktrees().len() == 1);
+        assert_eq!(window.rt.state.projects.as_ref().unwrap()[0].project.name, "a-broken");
+        // Or the one at the start would find it.
+        window.until("the first question", |_| github.lock().unwrap().asked > 0);
+        fs::remove_dir_all(broken.join(".git")).unwrap();
+        show_merged(&github, &[&login]);
+        assert!(window.rt.state.outbox().send(News::Focused));
+        window.until("that it is gone", |s| s.worktrees().is_empty());
+        window.until("why the other isn't", |s| s.error.is_some());
+        let error = window.rt.state.error.clone().unwrap();
+        assert!(error.contains("Can't clean up after a merge in a-broken: "), "{error}");
+    }
+
     #[test]
     fn a_merge_leaves_no_folder_behind_once_its_agent_has_left() {
         let hub = crate::hub::World::new();
         hub.sign_in();
-        // Each with a commit, and what GitHub says about its pull request.
-        let pull_of = |branch: &str| {
-            let folder = hub.sidestack.branch_at(&hub.app(), branch).unwrap().path;
-            fs::write(folder.join("b.txt"), branch).unwrap();
-            crate::hub::git(&folder, &["add", "."]);
-            crate::hub::git(&folder, &["commit", "-qm", branch]);
-            let tip = crate::hub::git(&folder, &["rev-parse", "HEAD"]);
-            let mut pull = pull_with(&[]);
-            let more = json!({"branch": branch, "is_from_fork": false, "mergeable": "MERGEABLE", "status": "CLEAN",
-                              "commits": {"nodes": [{"commit": {"oid": tip}}]}});
-            pull.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
-            pull
-        };
         // By name, the one with the agent comes first.
-        let (mut busy, login) = (pull_of("busy"), pull_of("login"));
+        let (mut busy, login) = (pull_of(&hub, "busy"), pull_of(&hub, "login"));
         busy["number"] = json!(11);
         let github = hub.github.clone();
         let show = |merged: &[&Value]| {
