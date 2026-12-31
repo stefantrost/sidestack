@@ -216,7 +216,7 @@ while others are still working. For work without a ticket, use **New Session on 
   happens while Sidestack is open. Its sessions can't go on after that.
 - **What you may need stays**: a folder while an agent is open that was started in there, something isn't committed, or it has commits
   that weren't in the pull request. An agent that was started in your project's folder and made another one with `sidestack branch`
-  doesn't count. A branch stays if its pull request didn't come from your app, such as a `develop` of yours.
+  doesn't count. A branch stays with its folder if its pull request didn't come from your app, such as a `develop` of yours.
 - **On GitHub, the branch stays** unless you turn on **Automatically delete head branches** in the settings of the repository, under
   General.
 - **The bin deletes a folder** that you don't need for another reason. It refuses while something in there isn't committed. The branch

@@ -64,7 +64,9 @@ fn a_merged_pull_request_leaves_no_folder_and_no_branch() {
 
     assert_eq!(clean(&world, &[]), 0);
     // The main branch here doesn't have it yet, and never will have this very commit when GitHub made another one of it.
-    assert_eq!(clean(&world, &[merged(12, "login", &tip)]), 2);
+    let page = json!({"pulls": {"nodes": [merged(12, "login", &tip)]}});
+    // An agent that was started in the project's own folder doesn't keep the others.
+    assert_eq!(clean_with(&world, Some(page), vec![agent(world.app())]), 2);
     assert!(!login.exists() && !review.exists() && menu.exists());
     assert_eq!(branches(&world), "main\nmenu");
     assert_eq!(world.git(&["for-each-ref", "refs/sidestack"]), "");
@@ -122,16 +124,15 @@ fn what_is_committed_meanwhile_stays() {
 }
 
 #[test]
-fn a_branch_of_the_user_stays_when_its_folder_goes() {
+fn a_branch_of_the_user_stays_with_its_folder() {
     let world = World::new();
     world.sign_in();
     let (develop, tip) = work(&world, "develop");
     let mut pull = merged(12, "develop", &tip);
     pull["author"] = json!({"login": "zoe", "__typename": "User"});
-    let page = json!({"pulls": {"nodes": [pull]}});
-    // An agent that was started in the project's own folder doesn't keep the others.
-    assert_eq!(clean_with(&world, Some(page), vec![agent(world.app())]), 1);
-    assert!(!develop.exists());
+    // One that was made after the merge, to go on with the branch, looks just like that.
+    assert_eq!(clean(&world, &[pull]), 0);
+    assert!(develop.join("develop.txt").exists());
     assert_eq!(world.git(&["for-each-ref", "--format=%(objectname)", "refs/heads/develop"]), tip);
 }
 

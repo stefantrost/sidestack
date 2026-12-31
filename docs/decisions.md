@@ -973,7 +973,8 @@ which only the user deletes a folder, and decision 79, which left it to them aft
   it works in, as only its shell goes there. The user leaves such agents open for days, so all folders would pile up again. They are told
   that it goes.
 - Folders for reviews go, too. A branch only goes when its pull request came from the app, with a folder or without, as the user may go on
-  with one of their own, such as `develop`.
+  with one of their own, such as `develop`. Its folder stays with it, as one that was made to go on after the merge looks just like a
+  leftover. The bin is there for those.
 - It looks when the app starts, when the user comes back to the window, with ⌘R, after a merge in the PRs tab, and when an agent begins,
   stops or ends, but not at each of its steps: GitHub only answers so many questions an hour. It is asked only about projects that have
   such folders or branches. When it doesn't answer, nothing is said: the next time does it, and the PRs tab shows the reason.
