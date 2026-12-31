@@ -11,12 +11,14 @@ use anyhow::Result;
 use jiff::{SignedDuration, Timestamp};
 use rune::{Key, KeyEvent, Tx, WheelEvent, WheelForward};
 use rune_kit::diff::{DiffMode, PreparedDiff, parse};
+use sidestack_core::effect::{Commits, Effect};
 use sidestack_core::github::merging::Merging;
 use sidestack_core::github::pulls::{Found, Pull, Summary, Thread};
 use sidestack_core::github::{Connection, Repository, Visit};
 use sidestack_core::{Facts, Sidestack, Status};
 
 use super::commit::diff_key;
+use super::effect::Comparison;
 use super::merging::Step;
 use super::page::Answer;
 use super::writing::Whose;
@@ -68,6 +70,17 @@ pub struct PullsPage {
     pub opened: Option<OpenedPull>,
 }
 
+/// What is shown of a pull request, below its title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PullPart {
+    #[default]
+    Changes,
+    /// All that was said.
+    Talk,
+    /// What it does to the insights.
+    Insights,
+}
+
 pub struct OpenedPull {
     /// Number of the request whose answer is awaited or shown.
     request: u32,
@@ -79,8 +92,8 @@ pub struct OpenedPull {
     /// The same for how it can be merged.
     pub merging: Option<Result<Merging, String>>,
     pub step: Step,
-    /// Whether all that was said is shown, and not the changes.
-    pub shows_talk: bool,
+    pub part: PullPart,
+    pub comparison: Comparison,
     /// Resolved threads to show in full, by id.
     pub whole: HashSet<String>,
     /// Threads that are being resolved or opened again.
@@ -126,6 +139,8 @@ pub enum Pulled {
     Written(u32, Result<()>),
     /// A thread was resolved or opened again, by its id.
     Resolved(String, Result<()>),
+    /// What one does to the insights.
+    Compared(Commits, Result<Box<Effect>>),
     /// One was approved or merged, by its number.
     Done(Step, u64, Result<()>),
     /// The agent for a review was started.
@@ -240,7 +255,8 @@ impl App {
             read: None,
             merging: None,
             step: Step::None,
-            shows_talk: false,
+            part: PullPart::default(),
+            comparison: Comparison::default(),
             whole: HashSet::new(),
             resolving: HashSet::new(),
             left: Rc::default(),
@@ -303,6 +319,7 @@ impl App {
             Pulled::One(request, read) => self.take_pull(request, read),
             Pulled::Written(id, result) => self.take_written(id, result),
             Pulled::Resolved(thread, result) => self.take_resolved(&thread, result),
+            Pulled::Compared(commits, read) => self.take_effect(&commits, read),
             Pulled::Done(step, number, result) => self.take_done(step, number, result),
             Pulled::Started(whose, result) => self.take_started(&whose, result),
         }
@@ -338,6 +355,7 @@ impl App {
         opened.show(pull, merging);
         // Also puts the threads below their lines.
         self.drop_sent();
+        self.read_effect();
     }
 
     /// Has the wheel scroll the page of a pull request until its bar is at the top, and then what is `inside`, by its key.
@@ -364,14 +382,19 @@ impl App {
         }
     }
 
-    /// Goes from the changes to all that was said, or back.
-    pub fn show_talk(&mut self, shows_talk: bool, tx: &mut Tx) {
+    /// Goes from one part of the pull request to another.
+    pub fn show_part(&mut self, part: PullPart, tx: &mut Tx) {
         if self.shown_pull().is_some_and(|opened| opened.left.get() <= 0.5) {
             // What is above the bar has another height then.
             tx.scroll_to_bottom_instant(PULL_PAGE);
         }
-        if let Some(opened) = self.pulls.as_mut().and_then(|page| page.opened.as_mut()) {
-            opened.shows_talk = shows_talk;
+        if let Some(opened) = self.opened() {
+            opened.part = part;
+        }
+        if part == PullPart::Insights {
+            // It knows which lists are open.
+            self.insights.get_or_insert_default();
+            self.read_effect();
         }
     }
 

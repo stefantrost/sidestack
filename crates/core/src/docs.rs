@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use jiff::Timestamp;
 use serde::Serialize;
 
+use crate::git::{self, Blob};
 use crate::markdown::{Fences, checkbox, heading};
 use crate::todo;
 
@@ -101,6 +102,14 @@ pub fn main_docs(dir: &Path) -> Result<Vec<Doc>> {
         files.push(file);
     }
     Ok(docs)
+}
+
+/// The same as they are in a commit with these files, whatever is on disk. Also those that only lead to another one.
+pub(crate) fn main_docs_of(dir: &Path, files: &[Blob]) -> Result<Vec<Doc>> {
+    let main: Vec<&Blob> = files.iter().filter(|file| MAIN.contains(&&*file.path.to_lowercase())).collect();
+    let texts = git::contents(dir, &main.iter().map(|file| &*file.hash).collect::<Vec<_>>())?;
+    let doc = |(file, text): (&Blob, Option<String>)| Some(Doc { path: file.path.clone(), text: text? });
+    Ok(main.into_iter().zip(texts).filter_map(doc).collect())
 }
 
 /// The file or folder that `link` in the document `doc` leads to. All three are relative to the project

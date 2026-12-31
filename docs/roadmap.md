@@ -64,6 +64,10 @@ Not a goal: managing tasks, changing projects, or tracking employer projects.
 - Since 2026-12-30, a button on a pull request has a fresh agent review it (decision 81). Two agents have tried the instructions with a
   stand-in for GitHub, on the code of #3 and on that of the button itself. Each needed three minutes and had five findings, all of them
   true. Those about the button are fixed, those about #3 are a ticket. Look at the first real one on GitHub.
+- Since 2026-12-31, a pull request has a part Insights, which compares the code before and after it by the parts of the Insights tab
+  (decision 85). The user asked for it, but hasn't seen it yet. Tried on the pull requests of this project with a stand-in for GitHub: the
+  code after each one had as many lines as before the next, and after the last as many as the Insights tab shows. The real GitHub hasn't
+  been asked for the commits of one yet.
 - Since 2026-12-29, agents can push their branch and open a pull request with `sidestack pr` (decision 75). The first
   one is #1 of this project, for the PRs tab itself.
 - Since 2026-12-29, several agents can work on a project at once, each in a worktree in `.worktrees`, and end with a pull request
@@ -661,6 +665,7 @@ After this, the user reviews pull requests in Sidestack, and agents work on what
 - [x] A fresh agent reviews a pull request after a click, and writes its findings at their lines: `sidestack pr show` and `review`
 - [x] Agents answer the threads that they have dealt with and resolve them, in the name of the app: `sidestack pr resolve`
 - [x] Agents approve, as the app or in the user's name, if the user has chosen that: `sidestack pr approve`
+- [x] What a pull request does to the insights, part by part
 - [ ] Agents answer without resolving, and a button starts one on a pull request
 
 Done when: an agent has fixed something that the user or a coworker asked for in a comment, and answered there.
@@ -675,7 +680,9 @@ the browser. Comments are sent by `crates/core/src/github/writing.rs`, kept unti
 agent may merge, which `crates/core/tests/sending.rs` tests. `crates/core/src/reviewing.rs` prepares a review and checks what comes of it,
 with the instructions in `review-rules.md` beside it. `app/src/state/reviewing.rs` starts it and knows how far it is. The stand-in for
 GitHub with a real repository is `crates/core/tests/hub/mod.rs`, which the tests of the window use, too. Agents resolve and approve through
-`crates/core/src/settling.rs`, and `merging.rs` in the core decides in whose name.
+`crates/core/src/settling.rs`, and `merging.rs` in the core decides in whose name. What one does to the insights is measured by
+`crates/core/src/effect.rs`, with an `effect.rs` for the words in `describe/`, for the page in `app/src/pulls/`, and for what it keeps in
+`app/src/state/`.
 
 Found out (2026-12-29):
 
@@ -698,6 +705,9 @@ Found out (2026-12-29):
   title is as high as the window, and `scroll_pull` in `app/src/state/pulls.rs` has the wheel move the page first. Rune only brings
   things into view in the innermost of two such areas: what opens something further down also calls `scroll_to_bottom(PULL_PAGE)`.
 - To swipe in a test, use `wheel_event` with its phases, as `wheel` doesn't belong to a swipe that `wheel_began` has begun.
+- `baseRefOid` of a pull request is the main branch as of the last push to it. What `git merge-base` finds with that is where its changes
+  begin, also when the main branch was merged into it or has moved on: so it was for #2 to #7 of this project (2026-12-31).
+- Comparing one takes 0.5 s here. In a debug build, it takes about 10, so give scripts for the window time.
 - GitHub answers a request for a repository that the app doesn't have with `NOT_FOUND`, also when it exists. Public ones can always be
   read.
 

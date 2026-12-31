@@ -2399,6 +2399,7 @@ mod tests {
             "number": 12, "title": "Add login", "url": "https://github.com/zoe/alpha/pull/12", "state": "OPEN",
             "is_draft": false, "updated": "2026-01-01T10:00:00Z", "added": 1, "removed": 1, "head": "login",
             "base": "main", "decision": null, "author": null, "open_threads": {"nodes": []}, "commit": "c0ffee",
+            "base_commit": "decaf",
             "body": "Closes **#3**", "comments": nodes(&[said("Looks fine")]), "reviews": nodes(&[]),
             "threads": nodes(threads),
         })
@@ -3099,6 +3100,69 @@ mod tests {
         window.until("the fork", |s| s.shown_pull().is_some_and(|opened| opened.about.is_from_fork));
         window.click("agent-review");
         assert!(!window.shows("Starting…") && window.opened().len() == 2);
+    }
+
+    #[test]
+    fn a_pull_request_shows_what_it_does_to_the_insights_and_leads_to_the_change() {
+        let hub = crate::hub::World::new();
+        hub.sign_in();
+        let function = |name: &str, lines: usize| {
+            let body: String = (2..lines).map(|i| format!("    {name}({i});\n")).collect();
+            format!("fn {name}() {{\n{body}}}\n")
+        };
+        let write = |name: &str, text: &str| fs::write(hub.app().join(name), text).unwrap();
+        write("a.rs", &function("first", 60));
+        write("b.rs", &[function("above", 40), function("grows", 20)].concat());
+        hub.commit("Code", "one");
+        hub.push_main();
+        let base = hub.git(&["rev-parse", "HEAD"]);
+        hub.git(&["switch", "-qc", "work"]);
+        write("a.rs", &function("first", 59));
+        write("b.rs", &[function("above", 40), function("grows", 35)].concat());
+        hub.commit("Work", "one");
+        hub.make_pull();
+        let patch = hub.git(&["diff", &base, "HEAD"]) + "\n";
+        let mut pull = pull_with(&[]);
+        (pull["commit"], pull["base_commit"]) = (hub.git(&["rev-parse", "HEAD"]).into(), base.clone().into());
+        hub.git(&["switch", "-q", "main"]);
+        let github = hub.github.clone();
+        let show = |pull: &Value| {
+            let page = json!({"pull": pull, "pulls": {"totalCount": 1, "nodes": [pull]}});
+            github.lock().unwrap().page = Some((page, patch.clone()));
+        };
+        show(&pull);
+        let crate::hub::World { dir: home, sidestack, .. } = hub;
+        let env = Env { system_dark: true, scale: 2.0 };
+        let state = App::new(Ok(sidestack), RECORD);
+        let mut window = Window { home, rt: app(state).headless_runtime((1040.0, 680.0), env) };
+        window.until("the first scan", |s| s.projects.is_some());
+        window.click("code/app");
+        window.pick("pulls");
+        window.wait("the list", |w| w.rt.find("pull-12").is_some());
+        window.click("pull-12");
+        window.wait("the changes", |w| {
+            w.rt.find("show-effect").is_some() && !w.rt.state.diff.files().is_empty()
+        });
+
+        window.click("show-effect");
+        window.wait("the comparison", |w| w.rt.find("effect").is_some());
+        window.settle();
+        assert!(window.shows("+14 lines of code, and as many of tests as before."));
+        assert!(window.shows("Worse: 1 function with more than 30 lines is new or gets longer."));
+        assert!(window.shows("20 → 35") && window.shows("As before: Complexity, "));
+        // The first line that changed in there, not the top of the file.
+        window.click("effect-length-0");
+        window.settle();
+        let shown = &window.rt.state;
+        assert!(shown.shown_pull().unwrap().part == state::PullPart::Changes && shown.marked_file() == 1);
+        assert!(window.shows("grows(20);") && window.opened().is_empty());
+
+        // New commits are compared, too, once the page has them. Until then, it stays.
+        window.click("show-effect");
+        pull["commit"] = base.into();
+        show(&pull);
+        window.rt.state.refresh();
+        window.wait("the other commits", |w| w.shows("It changes nothing that the insights measure."));
     }
 
     #[test]

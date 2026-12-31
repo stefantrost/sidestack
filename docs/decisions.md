@@ -985,3 +985,31 @@ Not chosen:
 - Telling agents to do it in their instructions. They don't notice when the user merges, and may be gone by then.
 - Deleting the branch on GitHub. It has a setting for that, which also counts for merges elsewhere. The README names it.
 - A setting. What is deleted is on GitHub, and `git fetch` gets it back.
+
+## 85. What a pull request does to the insights (user, details by agent, 2026-12-31)
+The user wants to see in the PRs tab how the new code would change the parts of the Insights tab.
+
+- It is a third part of the pull request, beside the changes and the conversation. All that can be told from code is compared, in the order of
+  the Insights tab. A part that stays as it is has no list, only its name at the end. What comes from commits alone is left out, as the
+  code says nothing about it: churn, bug fixes, coupling, modules that change together and focus.
+- It compares with the commit that the changes begin at, like the changes themselves. So what others have brought to the main branch since
+  isn't blamed on the pull request. The price is that a loop which only comes from both together isn't seen before the merge.
+- Whether functions get worse goes by the limits of the gate (decision 53), and loops and rules by the gate itself. The share of all code
+  would hardly move with one pull request, and gets “better” with each small function. It only decides when some get better and others
+  worse. The rules are those that the pull request brings, for both sides.
+- A function is the same when it has its name in the same file, then its name in another one, then the same three numbers. Otherwise, each
+  one that was moved would be new and gone.
+- For hotspots, a pull request is one change, as it is after a merge.
+- A click leads to the changes, not to nvim: that would open the file as it is in the project's folder, which is another version.
+- The commits are read from git without checking them out. When they aren't here, Sidestack fetches them with the app's token once the user
+  opens this part, as an exception to decision 2 like the one for reviews (decision 81), and also when the pull request gets others while the
+  part is open. No branch or other name leads to them, so git deletes them by itself. It is fine for forks, too: the code is only
+  counted, and no agent reads it.
+
+Not chosen:
+
+- Reading the files from GitHub one by one. Loops, copies and rules need all of the code, not only what has changed.
+- Putting the patch from GitHub on top of the main branch here, which would need no fetch. That often lags behind, and GitHub sends no patch
+  that is too large.
+- The numbers of the whole tab, once for before and once for after. One would have to look for the difference.
+- A verdict in one number, or keeping a pull request from being merged. The gate does that for each commit already.

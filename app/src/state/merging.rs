@@ -33,7 +33,7 @@ impl OpenedPull {
 }
 
 impl App {
-    fn opened(&mut self) -> Option<&mut OpenedPull> {
+    pub(super) fn opened(&mut self) -> Option<&mut OpenedPull> {
         self.pulls.as_mut()?.opened.as_mut()
     }
 

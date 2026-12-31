@@ -52,7 +52,7 @@ impl Numbers {
     }
 
     /// `None` when there is nothing that could have it.
-    fn get(&self, measure: Measure) -> Option<f32> {
+    pub(crate) fn get(&self, measure: Measure) -> Option<f32> {
         let share = |part: usize, all: usize| (all > 0).then(|| part as f32 / all as f32);
         // How much is in the upper two classes.
         let above = |classes: &[usize; 4]| share(classes[2] + classes[3], classes.iter().sum());
@@ -102,6 +102,20 @@ impl Measure {
             Measure::Linked => 0.3,
         }
     }
+
+    fn is_same(self, before: f32, now: f32) -> bool {
+        (now - before).abs() < self.step()
+    }
+
+    /// Whether it gets better from one value to the other.
+    pub(crate) fn change(self, before: f32, now: f32) -> Change {
+        match self {
+            Measure::Lines => Change::Neither,
+            _ if self.is_same(before, now) => Change::Neither,
+            _ if now < before => Change::Better,
+            _ => Change::Worse,
+        }
+    }
 }
 
 /// Earlier versions of the code. They stay the same until there is a new commit.
@@ -138,16 +152,11 @@ impl Trend {
 
     /// Whether it hardly changed from the first version to now.
     pub fn is_same(&self) -> bool {
-        (self.now - self.first().1).abs() < self.measure.step()
+        self.measure.is_same(self.first().1, self.now)
     }
 
     pub fn change(&self) -> Change {
-        match self.measure {
-            Measure::Lines => Change::Neither,
-            _ if self.is_same() => Change::Neither,
-            _ if self.now < self.first().1 => Change::Better,
-            _ => Change::Worse,
-        }
+        self.measure.change(self.first().1, self.now)
     }
 }
 

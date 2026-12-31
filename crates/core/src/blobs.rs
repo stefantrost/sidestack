@@ -20,10 +20,15 @@ pub(crate) fn staged(dir: &Path) -> Result<Vec<Blob>> {
     Ok(about_code(git::staged(dir)?))
 }
 
-fn about_code(mut files: Vec<Blob>) -> Vec<Blob> {
-    files.retain(|Blob { path, size, .. }| {
-        (is_code(path) || is_manifest(path)) && !code_metrics::is_test(path) && *size <= LARGE
-    });
+fn about_code(files: Vec<Blob>) -> Vec<Blob> {
+    let mut files = with_tests(files);
+    files.retain(|file| !code_metrics::is_test(&file.path));
+    files
+}
+
+/// Those of all files of a commit that say something about the code or its tests.
+pub(crate) fn with_tests(mut files: Vec<Blob>) -> Vec<Blob> {
+    files.retain(|Blob { path, size, .. }| (is_code(path) || is_manifest(path)) && *size <= LARGE);
     files
 }
 

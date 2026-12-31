@@ -3,6 +3,7 @@
 mod branches;
 mod checking;
 mod commit;
+mod effect;
 mod map;
 mod menus;
 mod merging;
@@ -59,7 +60,7 @@ pub use merging::Step;
 pub use news::News;
 pub use page::{Details, InsightsPage, can_follow};
 pub use projects::{Naming, NewProject};
-pub use pulls::{GitHub, OpenedPull, PULL_PAGE, PullsPage, has_pulls, pull_key};
+pub use pulls::{GitHub, OpenedPull, PULL_PAGE, PullPart, PullsPage, has_pulls, pull_key};
 pub use reviewing::Review;
 pub use river::{RiverPage, Room, Zoom};
 pub use security::SecurityPage;

@@ -1,6 +1,7 @@
 //! What the code of a project and its history say about where work is hard. Why it is measured this way is
 //! in `docs/decisions.md`, number 49.
 
+use std::borrow::Borrow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::ErrorKind;
@@ -354,20 +355,22 @@ fn languages(files: &[File]) -> Vec<Language> {
 }
 
 /// See [`Insights::ignored`].
-fn ignored(files: &[File]) -> Option<Vec<(String, Spot)>> {
+pub(crate) fn ignored<F: Borrow<File>>(files: &[F]) -> Option<Vec<(String, Spot)>> {
     let mut ignored: Option<Vec<_>> = None;
-    for (file, spots) in files.iter().filter_map(|file| Some((file, file.ignored.as_ref()?))) {
+    let files = files.iter().map(Borrow::borrow);
+    for (file, spots) in files.filter_map(|file| Some((file, file.ignored.as_ref()?))) {
         let spots = spots.iter().map(|spot| (file.path.clone(), spot.clone()));
         ignored.get_or_insert_default().extend(spots);
     }
     ignored
 }
 
-fn copies(files: &[File]) -> (usize, Vec<Copied>) {
+/// How many lines are the same somewhere else, and see [`Insights::copies`].
+pub(crate) fn copies<F: Borrow<File>>(files: &[F]) -> (usize, Vec<Copied>) {
     let (copied, copies) = code_metrics::copies(files);
     let named = |copy: code_metrics::Copied| {
         let places = copy.places.into_iter().map(|place| {
-            let File { path, functions, .. } = &files[place.file];
+            let File { path, functions, .. } = files[place.file].borrow();
             let function = place.function.map(|function| functions[function].name.clone());
             CopyPlace { path: path.clone(), line: place.line, function }
         });

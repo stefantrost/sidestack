@@ -231,7 +231,7 @@ pub fn percent(part: usize, all: usize) -> Option<String> {
     share(part as f32 / all.max(1) as f32)
 }
 
-fn share(share: f32) -> Option<String> {
+pub(super) fn share(share: f32) -> Option<String> {
     let percent = 100.0 * share;
     (share > 0.0).then(|| if percent < 1.0 { "<1 %".into() } else { format!("{percent:.0} %") })
 }

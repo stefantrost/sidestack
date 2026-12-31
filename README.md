@@ -239,8 +239,24 @@ A click on one shows what it changes, with the comments below the lines they are
 click. `]`, `[`, `j` and `k` work as for a commit. **Conversation** has all that was said elsewhere: the description, general comments
 and reviews, and threads about code that has changed since. ⌘R asks GitHub again, and so does coming back to the window.
 
-Scroll down, and the title and description move away, so that the code has the whole page. The switch between **Changes** and
-**Conversation** stays at the top. To get back to the list from there, click **PRs** in the bar of the window.
+Scroll down, and the title and description move away, so that the code has the whole page. The switch between **Changes**,
+**Conversation** and **Insights** stays at the top. To get back to the list from there, click **PRs** in the bar of the window.
+
+### What it does to the insights
+
+**Insights** in a pull request compares the code before and after it, by the parts of the [Insights tab](#insights). The first line says
+which of them get better or worse. Below, each part that changes has a sentence and a list: files that grow or shrink, functions that get
+longer or harder to follow, new copies, ignored errors, broken rules, and links between modules. A click leads to that place in
+**Changes**.
+
+- **Gray is what stays, color is what changes**: blue is added, yellow and red are added where that makes it worse, and green goes away.
+- **Worse** and **Better** go by the same limits as the [check before each commit](#before-each-commit). Links only count from 0.3 more or
+  fewer for each module on average, and propagation cost from 3 % of a package.
+- **Only the pull request counts**, not what came to the main branch since. In **Hotspots**, it is one more change, however many commits
+  it has.
+- **What comes from commits alone isn't compared**, such as **Focus** and **Past bug fixes**.
+- **Your project's folder stays as it is.** If the code of the pull request isn't on your computer yet, Sidestack gets it from GitHub into
+  the project's git, without a branch. Git deletes it after a few weeks. For that, your app has to be installed in the repository.
 
 ### Comment
 
